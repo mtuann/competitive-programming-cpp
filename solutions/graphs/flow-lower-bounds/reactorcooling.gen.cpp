@@ -14,6 +14,8 @@
 //   4. a single pipe with l > 0 (NO) and with l = 0 (YES, flow 0)
 //   5. a directed triangle forced to 2 by one pipe and capped at 2 by another (YES)
 //   6. a directed triangle whose bounds do not overlap (NO)
+//   7. a directed triangle with bounds [1, 3] everywhere: the lower bounds already balance (need = 0, YES 1 1 1)
+//   8. a triangle forced to exactly 10^5 units (the top of the range)
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -71,6 +73,8 @@ bool edge(int c) {
         case 4: print(3, {{1, 2, 1, 1}, {2, 3, 0, 0}}); break;
         case 5: print(3, {{1, 2, 2, 5}, {2, 3, 0, 2}, {3, 1, 0, 100000}}); break;
         case 6: print(3, {{1, 2, 3, 5}, {2, 3, 0, 2}, {3, 1, 0, 100000}}); break;
+        case 7: print(3, {{1, 2, 1, 3}, {2, 3, 1, 3}, {3, 1, 1, 3}}); break;
+        case 8: print(3, {{1, 2, 100000, 100000}, {2, 3, 100000, 100000}, {3, 1, 99999, 100000}}); break;
         default: return false;
     }
     return true;

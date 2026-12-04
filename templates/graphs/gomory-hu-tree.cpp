@@ -1,214 +1,130 @@
-// Template: Gomory-Hu tree
-// Signal: one undirected weighted graph needs many pairwise min-cut answers,
-// or one offline task first compresses all pairwise min-cuts into one tree.
-// Assumes: vertices are 0-indexed, capacities are nonnegative long long, the
-// graph is undirected, and the exact first route is "build the cut tree"
-// rather than solving a later query layer.
-// Exposes: GomoryHuTree(n) with add_edge(u, v, cap) and build(), returning
-// parent/cut information plus the final weighted cut-tree edges.
-// Complexity: n - 1 max-flow runs, each on the full undirected graph.
-// Main trap: only valid for undirected graphs; pairwise answers come from
-// taking the minimum edge weight on a tree path, not summing weights.
+// Template: Gomory-Hu tree (Gusfield's algorithm: n - 1 max flows, no contraction)
+// Signal: one undirected graph with capacities and the minimum cut of MANY pairs: "for every pair", "q queries
+//   min cut(u, v)", "count pairs with min cut <= x", "the all-pairs max-flow matrix".
+// Assumes: vertices 1..n as read from the input (GomoryHu gh(n)); undirected edges with capacities >= 0
+//   (long long); parallel edges add up, self-loops are ignored; call build() once after all add_edge calls.
+// Exposes: GomoryHu with add_edge(u, v, c); build(): the tree is parent[v] (vertex 1 is the root, parent[1] = 0)
+//   and weight[v] = the capacity of the tree edge v - parent[v]; min_cut(u, v): the smallest weight on the tree path
+//   = the minimum u-v cut of the graph, O(n) per query. Removing the tree edge v - parent[v] splits the tree into two
+//   parts; that vertex partition is a minimum v-parent[v] cut of the graph (the cut-tree property).
+// Complexity: n - 1 Dinic runs on the whole graph (O(n * V^2 E) worst case, far less in practice); memory O(n + m).
+// Main trap: reparenting only the vertices after s (that gives correct values but not the cuts); forgetting the
+//   swap when parent[t] lies on s's side; summing the weights on a path instead of taking the minimum; running it on
+//   a directed graph (no cut tree exists in general).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/gomory-hu/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/gomory-hu/mcquery/
 
 #include <algorithm>
-#include <cassert>
-#include <iostream>
+#include <climits>
+#include <cstdio>
 #include <queue>
 #include <utility>
 #include <vector>
 
 using namespace std;
 
-struct GomoryHuTree {
-    struct OriginalEdge {
-        int u = 0;
-        int v = 0;
-        long long cap = 0;
+struct GomoryHu {
+    struct Edge {
+        int to, rev;
+        long long cap, init;
     };
+    int n;
+    vector<vector<Edge>> g;
+    vector<int> level, ptr, parent;
+    vector<long long> weight;
 
-    struct TreeEdge {
-        int u = 0;
-        int v = 0;
-        long long cut = 0;
-    };
+    explicit GomoryHu(int n) : n(n), g(n + 1), level(n + 1), ptr(n + 1) {}
 
-    struct Dinic {
-        struct Edge {
-            int to = 0;
-            int rev = 0;
-            long long cap = 0;
-        };
-
-        int n = 0;
-        vector<vector<Edge> > g;
-        vector<int> level;
-        vector<int> ptr;
-
-        explicit Dinic(int n) : n(n), g(n), level(n), ptr(n) {}
-
-        void add_directed(int u, int v, long long cap) {
-            Edge a{v, static_cast<int>(g[v].size()), cap};
-            Edge b{u, static_cast<int>(g[u].size()), 0};
-            g[u].push_back(a);
-            g[v].push_back(b);
-        }
-
-        void add_undirected(int u, int v, long long cap) {
-            add_directed(u, v, cap);
-            add_directed(v, u, cap);
-        }
-
-        bool bfs(int s, int t) {
-            fill(level.begin(), level.end(), -1);
-            queue<int> q;
-            level[s] = 0;
-            q.push(s);
-            while (!q.empty()) {
-                int u = q.front();
-                q.pop();
-                for (const Edge& e : g[u]) {
-                    if (e.cap > 0 && level[e.to] == -1) {
-                        level[e.to] = level[u] + 1;
-                        q.push(e.to);
-                    }
-                }
-            }
-            return level[t] != -1;
-        }
-
-        long long dfs(int u, int t, long long pushed) {
-            if (u == t || pushed == 0) {
-                return pushed;
-            }
-            for (int& cid = ptr[u]; cid < static_cast<int>(g[u].size()); ++cid) {
-                Edge& e = g[u][cid];
-                if (e.cap == 0 || level[e.to] != level[u] + 1) {
-                    continue;
-                }
-                long long tr = dfs(e.to, t, min(pushed, e.cap));
-                if (tr == 0) {
-                    continue;
-                }
-                e.cap -= tr;
-                g[e.to][e.rev].cap += tr;
-                return tr;
-            }
-            return 0;
-        }
-
-        long long max_flow(int s, int t) {
-            long long flow = 0;
-            const long long kInf = (1LL << 60);
-            while (bfs(s, t)) {
-                fill(ptr.begin(), ptr.end(), 0);
-                while (long long pushed = dfs(s, t, kInf)) {
-                    flow += pushed;
-                }
-            }
-            return flow;
-        }
-
-        vector<char> reachable_from(int s) const {
-            vector<char> vis(n, 0);
-            queue<int> q;
-            q.push(s);
-            vis[s] = 1;
-            while (!q.empty()) {
-                int u = q.front();
-                q.pop();
-                for (const Edge& e : g[u]) {
-                    if (e.cap > 0 && !vis[e.to]) {
-                        vis[e.to] = 1;
-                        q.push(e.to);
-                    }
-                }
-            }
-            return vis;
-        }
-    };
-
-    int n = 0;
-    vector<OriginalEdge> edges;
-    vector<int> parent;
-    vector<long long> cut_to_parent;
-    vector<vector<pair<int, long long> > > tree;
-
-    explicit GomoryHuTree(int n)
-        : n(n), parent(n, -1), cut_to_parent(n, 0), tree(n) {}
-
-    void add_edge(int u, int v, long long cap) {
-        assert(0 <= u && u < n);
-        assert(0 <= v && v < n);
-        assert(u != v);
-        assert(cap >= 0);
-        edges.push_back({u, v, cap});
+    void add_edge(int u, int v, long long c) {  // undirected: one arc pair, capacity c both ways
+        if (u == v) return;
+        g[u].push_back({v, static_cast<int>(g[v].size()), c, c});
+        g[v].push_back({u, static_cast<int>(g[u].size()) - 1, c, c});
     }
 
-    vector<TreeEdge> build() {
-        if (n == 0) {
-            return {};
+    bool bfs(int s, int t) {
+        fill(level.begin(), level.end(), -1);
+        queue<int> q;
+        level[s] = 0;
+        q.push(s);
+        while (!q.empty()) {
+            int u = q.front();
+            q.pop();
+            for (const Edge &e : g[u])
+                if (e.cap > 0 && level[e.to] == -1) level[e.to] = level[u] + 1, q.push(e.to);
         }
-        fill(parent.begin(), parent.end(), 0);
-        fill(cut_to_parent.begin(), cut_to_parent.end(), 0);
-        parent[0] = -1;
+        return level[t] != -1;
+    }
 
-        for (int s = 1; s < n; ++s) {
+    long long dfs(int u, int t, long long pushed) {
+        if (u == t) return pushed;
+        for (int &i = ptr[u]; i < static_cast<int>(g[u].size()); ++i) {
+            Edge &e = g[u][i];
+            if (e.cap == 0 || level[e.to] != level[u] + 1) continue;
+            long long d = dfs(e.to, t, min(pushed, e.cap));
+            if (d == 0) continue;
+            e.cap -= d;
+            g[e.to][e.rev].cap += d;
+            return d;
+        }
+        return 0;
+    }
+
+    // Max flow from s to t on fresh capacities; afterwards level[v] != -1 exactly for the vertices reachable from s
+    // in the residual graph (the s side of a minimum s-t cut), because the last BFS failed.
+    long long max_flow(int s, int t) {
+        for (auto &adj : g)
+            for (Edge &e : adj) e.cap = e.init;
+        long long flow = 0;
+        while (bfs(s, t)) {
+            fill(ptr.begin(), ptr.end(), 0);
+            while (long long d = dfs(s, t, LLONG_MAX)) flow += d;
+        }
+        return flow;
+    }
+
+    void build() {
+        parent.assign(n + 1, 1);
+        weight.assign(n + 1, 0);
+        if (n >= 1) parent[1] = 0;
+        for (int s = 2; s <= n; ++s) {
             int t = parent[s];
-            Dinic dinic(n);
-            for (const OriginalEdge& e : edges) {
-                dinic.add_undirected(e.u, e.v, e.cap);
-            }
-
-            cut_to_parent[s] = dinic.max_flow(s, t);
-            vector<char> side = dinic.reachable_from(s);
-
-            for (int v = s + 1; v < n; ++v) {
-                if (parent[v] == t && side[v]) {
-                    parent[v] = s;
-                }
-            }
-
-            if (parent[t] != -1 && side[parent[t]]) {
+            long long f = max_flow(s, t);  // X = {v : level[v] != -1} is s's side of a minimum s-t cut
+            weight[s] = f;
+            for (int i = 1; i <= n; ++i)
+                if (i != s && level[i] != -1 && parent[i] == t) parent[i] = s;
+            if (parent[t] != 0 && level[parent[t]] != -1) {  // t's parent is on s's side: s takes t's place
                 parent[s] = parent[t];
                 parent[t] = s;
-                swap(cut_to_parent[s], cut_to_parent[t]);
+                weight[s] = weight[t];
+                weight[t] = f;
             }
         }
+    }
 
-        for (int i = 0; i < n; ++i) {
-            tree[i].clear();
+    long long min_cut(int u, int v) const {  // smallest weight on the tree path u - v (u != v)
+        vector<int> depth(n + 1, -1);
+        auto dep = [&](auto &&self, int x) -> int {
+            if (depth[x] != -1) return depth[x];
+            return depth[x] = parent[x] == 0 ? 0 : self(self, parent[x]) + 1;
+        };
+        long long best = LLONG_MAX;
+        int du = dep(dep, u), dv = dep(dep, v);
+        while (u != v) {
+            if (du >= dv) best = min(best, weight[u]), u = parent[u], --du;
+            else best = min(best, weight[v]), v = parent[v], --dv;
         }
-        vector<TreeEdge> result;
-        result.reserve(max(0, n - 1));
-        for (int v = 1; v < n; ++v) {
-            result.push_back({v, parent[v], cut_to_parent[v]});
-            tree[v].push_back({parent[v], cut_to_parent[v]});
-            tree[parent[v]].push_back({v, cut_to_parent[v]});
-        }
-        return result;
+        return best;
     }
 };
 
 int main() {
-    GomoryHuTree gh(3);
-    gh.add_edge(0, 1, 3);
-    gh.add_edge(1, 2, 2);
-    gh.add_edge(0, 2, 4);
-
-    vector<GomoryHuTree::TreeEdge> tree = gh.build();
-    sort(tree.begin(), tree.end(), [](const GomoryHuTree::TreeEdge& a,
-                                      const GomoryHuTree::TreeEdge& b) {
-        if (a.u != b.u) {
-            return a.u < b.u;
-        }
-        return a.v < b.v;
-    });
-
-    for (const auto& e : tree) {
-        cout << e.u << ' ' << e.v << ' ' << e.cut << '\n';
-    }
+    // The worked example of the topic page (Gomory and Hu's 6-vertex network, 1-based).
+    GomoryHu gh(6);
+    int es[9][3] = {{1, 2, 1}, {1, 3, 7}, {2, 3, 1}, {2, 4, 3}, {2, 5, 2}, {3, 5, 4}, {4, 5, 1}, {4, 6, 6}, {5, 6, 2}};
+    for (auto &e : es) gh.add_edge(e[0], e[1], e[2]);
+    gh.build();
+    for (int v = 2; v <= 6; ++v) printf("%d - %d : %lld\n", v, gh.parent[v], gh.weight[v]);
+    printf("min_cut(1, 6) = %lld\n", gh.min_cut(1, 6));
     return 0;
 }

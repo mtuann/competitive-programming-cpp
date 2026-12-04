@@ -1,0 +1,680 @@
+---
+title: "k Shortest Paths"
+description: "The k shortest walks from s to t with Eppstein's method in its contest form: the shortest-path tree to t, sidetrack edges, persistent leftist heaps along the tree, and a best-first search over heap states (Library Checker K-Shortest Walk in full). Then Yen's algorithm with Lawler's deviation index for k shortest simple paths, A* and why it blows up, and fracturing search as the common frame."
+level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 100
+prerequisites:
+  - topics/graphs/shortest-paths
+  - topics/data-structures/pairing-leftist-heap
+related:
+  - topics/data-structures/persistent-data-structures
+  - topics/data-structures/persistent-treap
+  - topics/data-structures/heaps-and-ordered-sets
+  - topics/graphs/mst
+  - topics/graphs/graph-modeling
+templates:
+  - templates/graphs/k-shortest-walks-eppstein.cpp
+  - templates/graphs/yen-k-shortest-simple-paths.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "New page (wave 4c; roadmap W8 row 'k-shortest paths (Yen, Eppstein via persistent heaps), fracturing search', no other roadmap mention). pageType technique. Core: k shortest walks by Eppstein's method in the contest form (reverse Dijkstra tree, sidetracks delta = w + d[v] - d[u], H[v] = merge(H0[v], H[next(v)]) with a persistent leftist heap, best-first search over heap states with at most 3 children). Motivating problem Library Checker K-Shortest Walk: statement, limits (N, M, K up to 3 * 10^5, c up to 10^7, 0-based, time limit 5 s), sample and the reference / wrong solutions read from yosupo06/library-checker-problems (graph/k_shortest_walk) on 2026-12-03; the sample output 2 2 3 -1 -1 recomputed by hand and by both brute forces. Proofs: the sidetrack representation (walk <-> sidetrack sequence, telescoping length), the heap contents lemma (induction in settle order, persistence), the state tree (unique path to every sequence, non-decreasing costs) and the fracturing-search theorem. Index convention: vertices 1..n in the templates (graphs convention); the Library Checker solution shifts the 0-based judge vertices once after reading (shown). Going Deeper: Yen's algorithm and Lawler's deviation index as a partition (proved; template yen-k-shortest-simple-paths.cpp with a run of 11 spur searches on the example), A* k shortest walks and its blow-ups (measured: 2^(L+1) + 1 pops on L layers of tied parallel edges, endless on a zero-weight cycle with ties by vertex number, n * k pops on the judge's loop test), the per-vertex cap, fracturing search (USACO Guide; Robotic Cow Herd, k-th MST), negative weights, undirected graphs, counting walks under a budget (P2483), Eppstein's original bounds. Figure plan: overview yes (tree plus sidetracks with their delta), step figures 7, visualizer yes (KspViz: bespoke EngineDemo on the shared 4c GraphDemoView; runs solve() line by line with the template's node pool, so the same heap nodes and ties), counterexample figure yes (the judge sample: the sidetrack 1->3 has delta 0). Every printed number is asserted in viz/k-shortest-paths/ksp.test.ts (d, next, deltas, heap contents, the 8 walks and lengths 5 6 6 7 8 8 9 9, 10 pushes, the queues after walks 1 and 2, step indices, 300 random inputs vs the pop-k brute force). Kits: kshortestwalk (11 edge cases, 4 max shapes, brute = Dijkstra popping each vertex up to K times), flightroutes (CSES 1196, statement fetched from CSES 2026-12-03; 6 edge cases, 3 max shapes); template tests k-shortest-walks-eppstein.test.cpp (6000 random graphs vs two brute forces, a 3 * 10^5 cycle with lengths near 9 * 10^17, 10^5 parallel edges) and yen-k-shortest-simple-paths.test.cpp (5000 random graphs vs DFS over all simple paths, every path checked simple, distinct and of the stated length). Max tests at most 0.30 s (clang -O2) against 5 s; peak memory 98 MB. Injected bugs: see Generate Tests And Compare. VNOJ: none (no VNOI Wiki article on k shortest paths). Open questions: tiers of POJ / Luogu / DMOJ / QOJ / Library Checker problems are by feel; the summaries of Luogu P2483, P4467, POJ 2449, CCO 2020 Shopping Plans and BOI 2019 Olympiads were checked against saved statements (P2483: a route stops at N the first time; POJ 2449 does not state the empty-walk rule, which comes from accepted solutions); new VI terms (cạnh rẽ nhánh, cây đường đi ngắn nhất, đường đi đơn, tìm kiếm tốt nhất trước, đỉnh rẽ, vị trí tách, tìm kiếm phân mảnh) need glossary entries."
+---
+
+import KspFrame from '~/components/viz/k-shortest-paths/KspFrame.svelte';
+import KspViz from '~/components/viz/k-shortest-paths/KspViz.svelte';
+import { kspFrames, kspSample, kspSideStep } from '~/components/viz/k-shortest-paths/ksp';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const ix = kspFrames();
+export const sampleSide = kspSideStep(kspSample);
+
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (100 min):* the whole page.
+
+Dijkstra gives the shortest route from $s$ to $t$. Some problems want the second, the tenth, or the $300\,000$-th: every route counted, cheapest first. Listing them one by one with a heap of partial routes explodes. The fix keeps one shortest-path tree to $t$ and describes every other walk by its **detours** from that tree; persistent heaps share those detours between vertices, and a best-first search reads the walks off in order.
+
+## At A Glance
+
+- **Use when:** "the $k$ shortest routes / walks from $s$ to $t$", "the $i$-th cheapest itinerary, cities may repeat", "equal prices count as different routes", "how many cheapest routes fit into a budget, taken in order"; $n, m, k$ up to about $3 \cdot 10^5$. When routes must not repeat a vertex ("simple", "loopless"), it is the [Yen variant](#yens-algorithm-k-shortest-simple-paths).
+- **Do not use when:**
+  - only the shortest route is wanted, or the number of shortest routes: [Shortest Paths](../shortest-paths/) and its [shortest-path DAG](../shortest-paths/#counting-and-reconstructing-shortest-paths);
+  - $k \le 10$ or so and $n + m$ is moderate: popping every vertex up to $k$ times in Dijkstra is enough ([brute force](#brute-force-pop-every-vertex-up-to-k-times));
+  - the $k$-th smallest of something that is not a path (sums, spanning trees, subsets): the same search frame, [fracturing search](#fracturing-search-the-common-frame), with that problem's own children;
+  - walks of exactly $L$ edges, or counting walks: matrix powers ([Linear Recurrence](../../math/linear-recurrence/)).
+- **Key idea:** take the shortest-path tree **to** $t$ (reverse Dijkstra, distances $d$). Every other edge $u \to v$ is a **sidetrack** costing $\delta = w + d[v] - d[u] \ge 0$ extra. A walk is the tree path plus its sidetracks in order, of length $d[s] + \sum \delta$. Keep, for every vertex $v$, a heap $H[v]$ of the sidetracks leaving the tree path $v \to t$: $H[v] = H_0[v] \cup H[\text{next}(v)]$, built in $O(\log m)$ new nodes by a **persistent** leftist heap. Then a best-first search over heap nodes, each with at most three children, pops the walks in order.
+- **Complexity:** $O(m \log m + k \log k)$ time; memory $O(m + n \log m)$ heap nodes of 24 bytes plus $O(k)$ queue entries: under 150 MB in the worst case and 98 MB measured at the judge's limits ([numbers](#how-far-it-scales)).
+- **Template:** [k-shortest-walks-eppstein.cpp](#the-template): `KShortestWalks g(n)`, `g.add_edge(u, v, w)`, `g.solve(s, t, k)` returns the lengths in order. **Convention:** vertices $1..n$ read directly, weights $\ge 0$, walks may repeat vertices and edges, equal lengths count separately, $s = t$ allowed (the empty walk is first). For simple paths: [yen-k-shortest-simple-paths.cpp](#the-template-for-simple-paths).
+- **Main trap:** excluding the tree edge of a vertex by anything other than its **edge id** (by its head, or every edge with $\delta = 0$), forgetting the sidetracks that leave $t$, and `int` lengths ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. turn every $s$-$t$ walk into a sequence of sidetracks and back, and compute its length from the $\delta$s;
+  2. build the heaps $H[v]$ with a persistent leftist heap and run the best-first search;
+  3. solve K-Shortest Walk ($k$ up to $3 \cdot 10^5$) and stress-test it;
+  4. (Going Deeper) list the $k$ shortest **simple** paths with Yen and Lawler, explain why plain A* can blow up, and apply fracturing search to other "$k$ best" problems.
+
+## Before You Start
+
+- **Dijkstra and the reverse graph** ([Shortest Paths](../shortest-paths/), [distances to one target](../shortest-paths/#distances-to-one-target-reverse-the-graph)): one Dijkstra on the reversed edges gives $d[v] = \mathrm{dist}(v, t)$ for every $v$; the edges $u \to v$ with $d[u] = w + d[v]$ are the tight ones.
+- **Leftist heap** ([Pairing Heap / Leftist Heap](../../data-structures/pairing-leftist-heap/)): merge walks down the right spines, which have at most $\log_2(N + 1)$ nodes, so merge is $O(\log N)$.
+- **Persistence** ([Persistent Data Structures](../../data-structures/persistent-data-structures/), [Persistent Leftist Heap](../../data-structures/pairing-leftist-heap/#persistent-leftist-heap)): copy every node you would change; old versions stay valid and share the untouched nodes.
+- **Best-first search with a priority queue** ([Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)): pop the cheapest candidate, push its successors.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. On edges $1 \to 2$ (2), $2 \to 3$ (2), $1 \to 3$ (5), what is $\mathrm{dist}(v, 3)$ for $v = 1, 2, 3$, and which one Dijkstra run computes all three?
+2. A leftist heap has 1000 nodes. At most how many nodes are on its right spine, and so how many nodes does a persistent merge with a single node copy?
+3. How many different walks from 1 to 3 are there in the graph of question 1 if we add the edge $3 \to 1$ (1)?
+
+<Hint title="Answers">
+1. $4, 2, 0$: Dijkstra from 3 on the reversed edges ([reverse the graph](../shortest-paths/#distances-to-one-target-reverse-the-graph)).
+2. At most $\lfloor \log_2 1001 \rfloor = 9$; the merge copies the nodes on its path, at most $9 + 1 = 10$ ([Pairing Heap / Leftist Heap, Lemma 1](../../data-structures/pairing-leftist-heap/#lemma-1-a-short-right-spine-means-a-big-tree)).
+3. Infinitely many: every walk may go round $1 \to \dots \to 3 \to 1$ again. That is why the problem asks for the $k$ **shortest**.
+</Hint>
+
+**Key terms**
+
+- **walk:** a sequence of edges, each starting where the previous one ends; vertices and edges may repeat. A **simple path** (loopless path) repeats no vertex.
+- **shortest-path tree to $t$:** for every vertex $v \ne t$ that can reach $t$, one chosen edge $\text{tree}[v]$ that starts a shortest $v \to t$ path; $\text{next}(v)$ is its head.
+- **sidetrack:** an edge that is not the chosen tree edge of its tail (both ends must reach $t$); its cost is $\delta(e) = w(e) + d[v] - d[u] \ge 0$.
+- **persistent leftist heap:** a leftist heap whose merge copies the changed nodes, so every earlier version stays usable.
+- **best-first search:** repeatedly pop the cheapest state from a priority queue and push its children; here it pops the walks in non-decreasing length.
+- **fracturing search:** finding the $k$ best objects by arranging them in a tree in which a parent is never worse than its children, then running a best-first search on that tree.
+
+## Motivating Problem: K-Shortest Walk
+
+> You are given a directed graph with $N$ vertices and $M$ edges, not necessarily simple (loops and parallel edges allowed). Edge $i$ goes from $a_i$ to $b_i$ with weight $c_i$. For $i = 1..K$ print $x_i$, the length of the $i$-th shortest walk from $s$ to $t$, or $-1$ if it does not exist. Walks with the same length are different walks.
+>
+> Limits: $1 \le N, M \le 3 \cdot 10^5$, $1 \le K \le 3 \cdot 10^5$, $0 \le c_i \le 10^7$, $0 \le s, t \lt N$. Time limit 5 s.
+
+This is [Library Checker K-Shortest Walk](https://judge.yosupo.jp/problem/k_shortest_walk) (statement read from the problem repository, 2026-12-03). **Input:** `N M s t K`, then $M$ lines `u v c`; vertices are **0-based**. **Output:** $K$ lines.
+
+| Sample input | Output |
+| --- | --- |
+| `4 5 0 3 5`<br />`0 1 1`<br />`1 2 1`<br />`2 3 1`<br />`0 2 1`<br />`1 3 1` | `2`<br />`2`<br />`3`<br />`-1`<br />`-1` |
+
+By hand: the graph has no cycle, so there are finitely many walks from 0 to 3: $0 \to 2 \to 3$ (2), $0 \to 1 \to 3$ (2) and $0 \to 1 \to 2 \to 3$ (3). The fourth and fifth do not exist. Note that the two walks of length 2 are printed twice: the problem counts walks, not lengths.
+
+## From Brute Force To The Idea
+
+### Notation
+
+Vertices $1..n$ (the solution shifts the judge's 0-based vertices once). $d[v]$ is the shortest distance from $v$ **to** $t$, unknown when $v$ cannot reach $t$. For each $v \ne t$ with known $d[v]$, $\text{tree}[v]$ is one edge $v \to \text{next}(v)$ with $w + d[\text{next}(v)] = d[v]$; following these edges from any vertex leads to $t$ along a shortest path. $L_1 \le L_2 \le \dots$ are the walk lengths we want.
+
+### Brute Force: Pop Every Vertex Up To k Times
+
+Run Dijkstra on states (vertex, length so far) without the "visited" check, but let each vertex be popped at most $k$ times. The $j$-th pop of $v$ is the $j$-th shortest walk from $s$ to $v$, so the pops of $t$ are $L_1, \dots, L_k$ (CSES Flight Routes, [Shortest Paths](../shortest-paths/#k-shortest-routes)). Each pop pushes the out-edges of its vertex: $O(k (n + m) \log(km))$. With $k \le 10$ that is fine; at this problem's limits it is $3 \cdot 10^5 \cdot 6 \cdot 10^5 = 1.8 \cdot 10^{11}$ heap operations. The kits use it as the brute force.
+
+### The Idea: Detours From One Tree
+
+Fix the shortest-path tree to $t$. A walk from $s$ to $t$ either follows the tree all the way (length $d[s]$) or at some vertex $u$ takes another edge $e = u \to v$. Taking $e$ instead of the tree costs
+
+$$
+\delta(e) = w(e) + d[v] - d[u] \ge 0
+$$
+
+(non-negative because $d[u] \le w(e) + d[v]$). After the detour the walk is at $v$ and may follow the tree again or detour again. So:
+
+1. a walk is determined by its **sidetracks** $e_1, e_2, \dots, e_j$ in order, and its length is $d[s] + \delta(e_1) + \dots + \delta(e_j)$ ([Lemma 1](#lemma-1-walks-are-sidetrack-sequences));
+2. after the sidetrack $e_i$ (head $v$), the next sidetrack must leave a vertex of the tree path $v \to t$. Call that set $H[v]$: it is $H_0[v]$ (the sidetracks leaving $v$ itself) plus $H[\text{next}(v)]$;
+3. store $H[v]$ as a min-heap by $\delta$. A **persistent** merge builds $H[v]$ from $H[\text{next}(v)]$ without destroying it, in $O(\log m)$ new nodes;
+4. search states are heap nodes: "the walk whose last sidetrack is this node". A state has at most three children: its two heap children (another, not cheaper, last sidetrack) and the root of $H[\text{head}]$ (one more sidetrack). Children never cost less than their parent, so a priority queue pops the walks in order.
+
+<KspFrame step={ix.side} lang="en" />
+
+What to notice: the worked example after the tree is built. The tree edges (solid) form the path $1 \to 2 \to 3 \to 4 \to 5$ of length $d[1] = 5$; each dashed edge is a sidetrack labeled with its $\delta$. The walk $1 \to 3 \to 5$ uses the sidetracks $1 \to 3$ and $3 \to 5$: its length is $5 + 1 + 2 = 8$, with no search over paths at all.
+
+### How Far It Scales
+
+**Time.** One reverse Dijkstra, $O(m \log m)$. Sorting the sidetracks of each vertex, $O(m \log m)$. One persistent merge per vertex, $O(\log m)$ each. The search pops $k$ states and pushes at most three per pop: $O(k \log k)$. At the limits that is about $10^7$ basic steps; the kit's max tests run in at most 0.30 s against 5 s.
+
+**Memory.** The heap nodes are `{long long key; int head, l, r, rk;}`, 24 bytes. The sidetracks of a vertex become a sorted chain ($m$ nodes in total, nothing copied); each merge then copies the chain's root and the right spine of $H[\text{next}(v)]$, at most $\lfloor \log_2(3 \cdot 10^5 + 1) \rfloor = 18$ nodes. Worst case $1 + 3 \cdot 10^5 + 19 \cdot 3 \cdot 10^5 \approx 6.0 \cdot 10^6$ nodes $\approx 144$ MB; the kit's max tests create at most $10^6$ nodes (24 MB) and peak at 98 MB of total memory, against Library Checker's default 1 GiB. The search queue holds at most $2k + 1$ entries of 16 bytes. The merge recursion is at most 20 levels deep (the two right spines).
+
+**Values.** Distances reach $3 \cdot 10^5 \cdot 10^7 = 3 \cdot 10^{12}$. On the judge's loop test (one cycle through all $3 \cdot 10^5$ vertices, weight $10^7$, $t$ just before $s$) the $K$-th walk winds around $K - 1$ times: $L_K = (299\,999 + 299\,999 \cdot 300\,000) \cdot 10^7 = 899\,999\,999\,990\,000\,000 \approx 9 \cdot 10^{17}$, which fits `long long` (up to $9.22 \cdot 10^{18}$) but not `int` ([mistake 5](#common-mistakes)).
+
+| K-Shortest Walk ($N = M = K = 3 \cdot 10^5$) | Work | Fits in 5 seconds? |
+| --- | --- | --- |
+| every walk by length (DFS, plain A*) | exponential, or endless with zero-weight cycles ([A*](#a-k-shortest-walks-and-why-it-blows-up)) | no |
+| pop every vertex up to $K$ times (the brute force) | up to $N \cdot K = 9 \cdot 10^{10}$ pops on the loop test | no |
+| Eppstein's method (the template) | $O(M \log M + K \log K)$, about $10^7$ | yes: at most 0.30 s measured |
+
+## Worked Example, Step By Step
+
+Five vertices, $s = 1$, $t = 5$, eight edges: $1 \to 2$ (1), $1 \to 3$ (3), $2 \to 3$ (1), $2 \to 4$ (3), $3 \to 4$ (1), $3 \to 5$ (5), $4 \to 5$ (2), $4 \to 2$ (1). The edge $4 \to 2$ closes cycles, so there are infinitely many walks; we ask for $k = 8$. Each figure is one step of the [visualizer](#guided-exercise) and shows the state **after** it.
+
+### Step 1: The Shortest-Path Tree To t
+
+<KspFrame step={ix.settleLast} lang="en" />
+
+What to notice: the reverse Dijkstra settles $5, 4, 3, 2, 1$ with $d = 0, 2, 3, 4, 5$, and the tree edges are $4 \to 5$, $3 \to 4$, $2 \to 3$, $1 \to 2$. The shortest walk is the tree path, length $d[1] = 5$.
+
+### Step 2: The Sidetracks
+
+The [overview figure](#the-idea-detours-from-one-tree) is this step: $\delta(1 \to 3) = 3 + 3 - 5 = 1$, $\delta(2 \to 4) = 3 + 2 - 4 = 1$, $\delta(3 \to 5) = 5 + 0 - 3 = 2$, $\delta(4 \to 2) = 1 + 4 - 2 = 3$.
+
+What to notice: every $\delta$ is $\ge 0$, and a tree edge would have $\delta = 0$; but a sidetrack may also have $\delta = 0$ (the [counterexample](#counterexample-skipping-every-edge-of-cost-0)).
+
+### Step 3: The Heaps Along The Tree
+
+<KspFrame step={ix.heapLast} lang="en" />
+
+What to notice: the heaps were built in settle order: $H[5] = \{\}$, $H[4] = \{3\}$, $H[3] = \{2, 3\}$, $H[2] = \{1, 2, 3\}$, and now $H[1] = \{1, 1, 2, 3\}$: the sidetracks leaving $1, 2, 3, 4$, the tree path from 1. $H[2]$ is still intact inside it (persistence), and $H[4]$ is part of every heap.
+
+### Step 4: The First Walk
+
+<KspFrame step={ix.first} lang="en" />
+
+What to notice: walk 1 is the tree path, length 5. The queue receives one state, the root of $H[1]$ (sidetrack $1 \to 3$), with length $5 + 1 = 6$.
+
+### Step 5: Pop The Root Of H[1]
+
+<KspFrame step={ix.pop1} lang="en" />
+
+What to notice: walk 2 is $1 \to 3 \to 4 \to 5$ (length 6). Two states enter the queue: the heap child $2 \to 4$ (replace the last sidetrack: $6 - 1 + 1 = 6$) and the root of $H[3]$, the head of $1 \to 3$ (add a sidetrack: $6 + 2 = 8$).
+
+### Step 6: A Tie
+
+<KspFrame step={ix.pop2} lang="en" />
+
+What to notice: walk 3 also has length 6, $1 \to 2 \to 4 \to 5$. Equal lengths are different walks and are printed twice, as in the motivating problem.
+
+### Step 7: A Walk Through A Cycle
+
+<KspFrame step={ix.pop4} lang="en" />
+
+What to notice: walk 5 takes the sidetrack $4 \to 2$ and runs the cycle $2 \to 3 \to 4 \to 2$ once: $1 \to 2 \to 3 \to 4 \to 2 \to 3 \to 4 \to 5$, length $5 + 3 = 8$. The search never treats cycles specially; they are just sidetracks.
+
+### Step 8: Eight Walks
+
+<KspFrame step="last" lang="en" />
+
+What to notice: the lengths are $5, 6, 6, 7, 8, 8, 9, 9$. The search popped 7 states after the first walk and pushed 10 in total: about $k$ pops and at most $3k$ pushes, whatever the graph.
+
+## Guided Exercise
+
+The visualizer opens on the worked example. Edit $n$, $s$, $t$, $k$ and the edges (`u v w`, separated by commas) and press Run; predict before stepping.
+
+1. Before stepping: what is $\delta$ of each dashed edge, and what are the first four lengths?
+2. Set $k = 12$. What are walks 9 to 12? Which sidetrack sequence gives the first walk of length 10?
+3. Add the edge `1 5 5`. Where does it go, which $\delta$ does it get, and which lengths change?
+4. Enter $n = 2$, $s = 1$, $t = 2$, edges `1 2 1, 2 1 1`, $k = 5$. Why does $H[2]$ matter here?
+5. Enter $n = 4$, $s = 1$, $t = 4$, edges `1 2 1, 2 3 1, 3 4 1, 1 3 1, 2 4 1` (the judge sample). Which sidetrack has $\delta = 0$?
+
+<KspViz client:visible lang="en" />
+
+<Hint title="Check 1">
+$\delta = 1$ ($1 \to 3$), $1$ ($2 \to 4$), $2$ ($3 \to 5$), $3$ ($4 \to 2$). Lengths $5, 6, 6, 7$: the tree path, then one sidetrack of cost 1 (two of them), then $3 \to 5$.
+</Hint>
+
+<Hint title="Check 2">
+$9, 10, 10, 10$. The first 10 in the queue order is the sequence $4 \to 2,\ 3 \to 5$ ($3 + 2$); $1 \to 3,\ 4 \to 2,\ 2 \to 4$ ($1 + 3 + 1$) and $2 \to 4,\ 4 \to 2,\ 2 \to 4$ also cost 5. Order among equal lengths does not matter for the output.
+</Hint>
+
+<Hint title="Check 3">
+$1 \to 5$ is tight ($5 + d[5] = 5 = d[1]$), and the reverse Dijkstra meets it first (vertex 5 is settled first), so it becomes the tree edge of 1; $1 \to 2$ turns into a sidetrack with $\delta = 1 + 4 - 5 = 0$. Exactly one walk is new, $1 \to 5$ itself: the lengths become $5, 5, 6, 6, 7, 8, 8, 9$. The tree changed, the walks did not, apart from the new one.
+</Hint>
+
+<Hint title="Check 4">
+$d = (1, 0)$; the only tree edge is $1 \to 2$. The edge $2 \to 1$ leaves $t$: it is a sidetrack in $H[2]$ with $\delta = 1 + 1 - 0 = 2$. Walks: $1, 3, 5, 7, 9$, each one more round $2 \to 1 \to 2$. Without the sidetracks leaving $t$ only the first walk exists ([mistake 3](#common-mistakes)).
+</Hint>
+
+<Hint title="Check 5">
+$d = (2, 1, 1, 0)$, tree $1 \to 2$, $2 \to 4$, $3 \to 4$. The edge $1 \to 3$ costs $1 + 1 - 2 = 0$: it is tight, but it is not the tree edge of 1. Lengths $2, 2, 3$, then nothing ([counterexample](#counterexample-skipping-every-edge-of-cost-0)).
+</Hint>
+
+## Why It Works
+
+Weights are non-negative, so $d$ and the tree exist (Dijkstra). Only vertices with known $d$ matter: an edge on an $s$-$t$ walk starts and ends at vertices that reach $t$.
+
+### Lemma 1: Walks Are Sidetrack Sequences
+
+**Lemma 1.** Map an $s$-$t$ walk to the list of its edges that are not tree edges, in order: $e_1, \dots, e_j$. This is a bijection between $s$-$t$ walks and sequences of sidetracks in which, with $v_0 = s$ and $v_i$ the head of $e_i$, the tail of $e_{i+1}$ lies on the tree path from $v_i$ to $t$. The walk's length is $d[s] + \sum_i \delta(e_i)$.
+
+*Proof.* Between two consecutive sidetracks, and after the last one, the walk uses only tree edges. Every vertex other than $t$ has exactly one tree edge and $t$ has none, so from $v_i$ the tree edges are forced: the walk runs along the tree path from $v_i$ until it takes $e_{i+1}$ (whose tail is therefore on that path), and after $e_j$ it runs the tree path to $t$ and stops there. So the sequence determines the walk, and every valid sequence gives a walk. For the length, a tree edge $u \to v$ has $w = d[u] - d[v]$ and a sidetrack has $w = \delta + d[u] - d[v]$; summing $w$ along the walk, the $d$ terms telescope to $d[s] - d[t] = d[s]$.
+
+### Lemma 2: What H[v] Contains
+
+**Lemma 2.** After the build, the heap $H[v]$ contains every sidetrack that leaves a vertex of the tree path from $v$ to $t$, each exactly once, ordered by $\delta$; building $H[v]$ does not change any $H[u]$ built before.
+
+*Proof.* Induction in the settle order of the reverse Dijkstra. $t$ is settled first and has no tree edge: $H[t] = H_0[t]$, the sidetracks leaving $t$. A vertex $v \ne t$ is settled after $\text{next}(v)$, because $\text{tree}[v]$ was set while relaxing from the settled vertex $\text{next}(v)$; the path from $v$ is $v$ followed by the path from $\text{next}(v)$, and $H[v] = \text{merge}(H_0[v], H[\text{next}(v)])$. The persistent merge copies every node it changes, so $H[\text{next}(v)]$ is unchanged, and the copies keep the leftist and heap properties of the ordinary merge ([Pairing Heap / Leftist Heap, Lemma 2](../../data-structures/pairing-leftist-heap/#lemma-2-merge)). The sorted chain $H_0[v]$ is itself a leftist heap: every node has an empty right child.
+
+### Lemma 3: The State Tree
+
+A **state** is a sequence of sidetracks $e_1, \dots, e_j$ together with the heap node of $e_j$ in $H[v_{j-1}]$; its cost is the walk's length. The root is the empty sequence (cost $d[s]$), whose one child is the root of $H[s]$. A state $x$ has at most three children: its left and right child in the same heap (same prefix, a different last sidetrack) and the root of $H[\text{head}(e_j)]$ (one more sidetrack).
+
+**Lemma 3.** Every valid sidetrack sequence is reached from the root by exactly one chain of children, and a child never costs less than its parent.
+
+*Proof.* By Lemma 2, $e_1$ appears exactly once in the heap $H[s]$, so there is one downward route from its root to it; then one step to the root of $H[v_1]$ and one downward route to $e_2$, and so on. Every step is forced, so the chain is unique. Costs: a heap child $y$ of $x$ has $\delta(y) \ge \delta(x)$ (heap order), so replacing $x$ by $y$ does not decrease the length; appending a sidetrack adds $\delta \ge 0$.
+
+### Theorem: The Search Pops The Walks In Order
+
+**Theorem.** The search outputs $L_1 \le L_2 \le \dots \le L_k$, each walk exactly once.
+
+*Proof.* This is [fracturing search](#fracturing-search-the-common-frame) on the tree of Lemma 3. Each state enters the queue once (when its unique parent is popped) and is popped at most once. Suppose a state $x$ is popped while a state $y$ with smaller cost is never popped before it. Some ancestor of $y$ is in the queue at that moment (the root was pushed, and each popped ancestor pushes the next one); its cost is at most the cost of $y$, smaller than that of $x$, so the queue would have popped it first. Contradiction. With Lemma 1 every walk is one state, so the pops are the walks in non-decreasing length.
+
+### Counterexample: Skipping Every Edge Of Cost 0
+
+The exclusion must remove exactly one edge per vertex, the tree edge. A rule that drops every edge with $\delta = 0$ ("they are on shortest paths anyway") is wrong whenever a vertex has two tight out-edges. The judge sample shows it:
+
+<KspFrame step={sampleSide} input={kspSample} lang="en" />
+
+What to notice: the tree from 1 is $1 \to 2 \to 4$ (Dijkstra settles 2 before 3). The edge $1 \to 3$ is tight ($1 + d[3] = 2 = d[1]$), so $\delta(1 \to 3) = 0$, but it is not the tree edge of 1. It describes the walk $1 \to 3 \to 4$ of length 2. Skipping it prints `2 3 -1` instead of `2 2 3`: Lemma 1 needs **every** non-tree edge.
+
+## Implementation
+
+| Operation | Cost | Precondition |
+| --- | --- | --- |
+| `KShortestWalks g(n)` | $O(1)$ | vertices $1..n$ |
+| `add_edge(u, v, w)` | $O(1)$ | $w \ge 0$; loops and parallel edges allowed |
+| `solve(s, t, k)` | $O(m \log m + k \log k)$ | call once per object; returns $\min(k, \#\text{walks})$ lengths in order |
+
+### The Template
+
+<CodeFromFile path="templates/graphs/k-shortest-walks-eppstein.cpp" mark="52-61,74-85,90-94,97-106,109-120" />
+
+- **Lines 52–61:** the persistent merge of [Persistent Leftist Heap](../../data-structures/pairing-leftist-heap/#persistent-leftist-heap): copy the smaller root, merge into its right child, swap children if the right spine got longer. Nodes are indices into a pool (the vector may reallocate during the recursion, so no references).
+- **Lines 74–85:** reverse Dijkstra. `tree[u] = id` stores the **edge id**; `order` records the settle order, in which every vertex comes after its `next`.
+- **Lines 90–94:** the sidetracks: every edge whose ends both reach $t$, except the tree edge of its tail (compared by id), with key $\delta$. Edges leaving $t$ are included ($t$ has no tree edge).
+- **Lines 97–106:** $H_0[v]$ as a sorted chain (largest first, so the smallest ends on top), then one persistent merge with $H[\text{next}(v)]$.
+- **Lines 109–120:** the search. A queue entry is (length, node). Popping prints a length; the two heap children replace the last sidetrack (`len - key + child key`), the root of `H[head]` appends one.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/graphs/k-shortest-paths/kshortestwalk.cpp" mark="114-129" />
+
+Implementation notes:
+
+- The struct is the template's. The judge's vertices are 0-based; `main` adds 1 to every vertex once, right after reading, and calls `solve(s + 1, t + 1, K)`.
+- Missing walks print `-1`: `solve` returns fewer than $K$ lengths when the queue runs dry.
+- Up to $3 \cdot 10^5$ output lines: build one string and write it once.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it (the kit's edge cases, 0-based as the judge). Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. Skipping every edge with $\delta = 0$.**
+
+```cpp
+if (e.w + d[e.v] - d[e.u] == 0) continue;   // WRONG: only the tree edge itself is not a sidetrack
+```
+
+Test: the sample prints `2 3 -1 -1 -1` instead of `2 2 3 -1 -1` (edge case 1; [counterexample](#counterexample-skipping-every-edge-of-cost-0)).
+
+**2. Excluding the tree edge by its head.**
+
+```cpp
+if (e.v == edges[tree[e.u]].v) continue;     // WRONG: parallel edges u -> v are different walks
+```
+
+Test: three parallel edges $0 \to 1$ of weight 5 with $K = 4$ print `5 -1 -1 -1` instead of `5 5 5 -1` (edge case 5). Library Checker keeps this exact bug as one of its wrong solutions.
+
+**3. No sidetracks out of $t$.**
+
+```cpp
+if (tree[e.u] < 0) continue;                 // WRONG: t has no tree edge, all its out-edges are sidetracks
+```
+
+A walk may pass $t$ and come back. Test: $0 \to 1$, $1 \to 0$ (weight 1), $s = 0$, $t = 1$ prints `1 -1 -1 -1 -1` instead of `1 3 5 7 9` (edge case 6); a self-loop at $s = t$ loses all walks after the empty one (edge case 2).
+
+**4. Edges into vertices that cannot reach $t$.**
+
+```cpp
+if (d[e.u] == UNREACHED || id == tree[e.u]) continue;   // WRONG: d[e.v] may be unknown (-1) too
+```
+
+Then $\delta$ is computed with $d[v] = -1$ and may be negative. Test: $0 \to 1$, $1 \to 3$, $0 \to 2$, $2 \to 2$ (all weight 1), $s = 0$, $t = 3$: prints `2 0 -1` instead of `2 -1 -1` (edge case 8).
+
+**5. `int` lengths.**
+
+```cpp
+priority_queue<pair<int, int>, vector<pair<int, int>>, greater<>> q;   // WRONG: lengths pass 2^31
+```
+
+Test: two vertices joined both ways with weight $10^7$, $K = 3 \cdot 10^5$: answer 108 is $2.15 \cdot 10^9$, printed as $-2\,144\,967\,296$ (edge case 10). Real answers reach $9 \cdot 10^{17}$.
+
+## Generate Tests And Compare
+
+$k$-shortest-walk code fails on ties, parallel edges, walks through $t$, dead ends and big lengths, rarely on random graphs. The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| K-Shortest Walk (motivating) | Dijkstra popping every vertex up to $K$ times | 11 |
+| CSES Flight Routes | the same, $k \le 10$ | 6 |
+| `k-shortest-walks-eppstein.cpp` | the same, plus a DFS listing every walk up to a length bound | in the `.test.cpp` |
+| `yen-k-shortest-simple-paths.cpp` | a DFS over all simple paths | in the `.test.cpp` |
+
+<CodeFromFile path="solutions/graphs/k-shortest-paths/kshortestwalk.gen.cpp" mark="12-23" />
+
+The marked lines are the edge list. Small inputs have up to 6 vertices and 10 edges; odd seeds use weights 0 to 2, so ties and zero-weight cycles are common. Max inputs have $N = M = K = 3 \cdot 10^5$ in four shapes by seed: random with a planted $s$-$t$ path, the judge's loop (one cycle, answers up to $9 \cdot 10^{17}$), a long path with random back edges (deep heaps along the tree), and a dense graph on 550 vertices with weights 0 and 1 (huge ties). `--max 3` runs the last three; seed 4 is the random shape.
+
+<CodeFromFile path="solutions/graphs/k-shortest-paths/kshortestwalk.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh kshortestwalk 500` in `solutions/graphs/k-shortest-paths` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/graphs/k-shortest-walks-eppstein.cpp templates/graphs/k-shortest-walks-eppstein.test.cpp templates/graphs/yen-k-shortest-simple-paths.cpp templates/graphs/yen-k-shortest-simple-paths.test.cpp solutions/graphs/k-shortest-paths --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: [mistake 1](#common-mistakes) failed the template test on the judge sample and the solution on edge case 1; [mistake 2](#common-mistakes) failed edge case 5; [mistake 3](#common-mistakes) failed edge case 2 (a self-loop at $s = t$); [mistake 4](#common-mistakes) failed edge case 8; [mistake 5](#common-mistakes) failed edge case 10, and `int` distances in Flight Routes failed its edge case 5 (a chain with prices $10^9$). In the template, pushing a heap child with `len + key` instead of `len - key + key` failed the worked example, and building $H[v]$ from $H_0[v]$ alone (no merge with $H[\text{next}(v)]$) failed it too. In Yen's template, not inheriting the banned edges at the deviation vertex, not blocking the root's vertices, and forgetting the root's length each failed the worked example (duplicate paths, a non-simple path, wrong lengths). Dropping the leftist child swap kept every answer right: it only costs time, which no test of this size measures.
+
+**When a k-shortest test fails,** print $d$, the tree edge of every vertex, the sidetracks with their $\delta$, and the first wrong answer's sidetrack sequence (keep it next to the node in the queue while debugging). A missing walk points at the sidetrack set (mistakes 1 to 4); an extra or negative one at $d$ or the overflow (mistakes 4 and 5).
+
+**Edge-case checklist for k shortest walks:**
+
+- $s = t$ (the empty walk is first), with and without a cycle through $s$;
+- $t$ unreachable; fewer walks than $k$; edges into dead ends;
+- parallel edges, self-loops, a zero-weight cycle (infinitely many equal walks);
+- walks that pass $t$ and return; ties between different sidetrack sets;
+- answers above $2^{31}$ (a long cycle, large weights).
+
+The generators cover all of them.
+
+## Going Deeper
+
+The core listed walks. This layer covers simple paths (Yen's algorithm with Lawler's improvement), the A* approach and why it fails in the worst case, fracturing search as the frame behind both, and the remaining variants: negative weights, undirected graphs, budgets, and Eppstein's original bounds.
+In Chinese: OI Wiki, [k 短路](https://oi-wiki.org/graph/kth-path/) (Chinese), covers A* and the persistent heap method.
+
+## Variants
+
+### Yen's Algorithm: k Shortest Simple Paths
+
+When a route must not repeat a vertex, sidetracks do not work: Lemma 1 produces walks, and a filter "skip walks with a repeated vertex" may have to skip exponentially many. Yen's algorithm (1971) builds the simple paths one by one.
+
+**Yen's form.** Keep the accepted paths $A_1, A_2, \dots$ and a candidate set $B$. To find $A_{j+1}$, take $A_j = (v_0, \dots, v_\ell)$ and for every **spur vertex** $v_i$ ($0 \le i \lt \ell$): the **root** is $v_0 \dots v_i$; remove the root's vertices except $v_i$, and remove the edge leaving $v_i$ of every accepted path that starts with this root; run Dijkstra from $v_i$ to $t$; root plus that path is a candidate. $A_{j+1}$ is the cheapest candidate in $B$ (duplicates removed).
+
+**Lawler's note (1972).** The spur vertices before the point where $A_j$ left its parent were already tried when the parent was processed. Store with every candidate its **deviation index** $\text{dev}$ and spur only from $i \ge \text{dev}$. In partition form, which is what the template does:
+
+- a candidate stands for the set $S(R, B)$ of simple $s$-$t$ paths that start with the root $R$ (ending at vertex number $\text{dev}$) and do not continue with an edge in $B$; its path $P$ is the cheapest member;
+- after $P$ is accepted, $S(R, B) \setminus \{P\}$ splits into the sets "follow $P$ for $i$ edges, then leave it" for $i = \text{dev}, \dots, \ell - 1$: root $P[0..i]$, banned edges $B \cup \{P_i\}$ when $i = \text{dev}$ and $\{P_i\}$ otherwise, where $P_i$ is the $i$-th edge of $P$;
+- the cheapest member of each part is its root plus a Dijkstra path from $v_i$ that avoids the root's other vertices and starts with an allowed edge.
+
+*Proof.* A path $Q \ne P$ in $S(R, B)$ agrees with $P$ on the first $\text{dev}$ edges; let $i$ be the first index where it takes a different edge. $i \lt \ell$: $Q$ cannot extend $P$ or stop inside it, because a simple path meets $t$ only at its end. So $Q$ is in exactly one part. Dijkstra's path is a tree path, hence simple, and it avoids the root, so root plus spur is simple; it is the cheapest member because every member of the part is root plus a $v_i$-$t$ path in the same restricted graph. The parts are disjoint and each candidate is the cheapest of its part, so popping candidates by length is [fracturing search](#fracturing-search-the-common-frame) again, and each simple path appears once. Comparing edges by id makes parallel edges different paths, as in the core.
+
+*Example.* On the worked example ($s = 1$, $t = 5$) Yen finds all five simple paths: $1 \to 2 \to 3 \to 4 \to 5$ (5); then $1 \to 3 \to 4 \to 5$ and $1 \to 2 \to 4 \to 5$ (6); $1 \to 2 \to 3 \to 5$ (7); $1 \to 3 \to 5$ (8). The walks of length 8 and 9 through $4 \to 2$ repeat vertex 2 or 3 and do not appear. The first path spurs at 4 vertices, $1 \to 3 \to 4 \to 5$ at 3 (from dev 0), $1 \to 2 \to 4 \to 5$ at 2 (from dev 1), the last two at 1 each: 11 Dijkstra runs; without Lawler's index it would be $4 + 3 + 3 + 3 + 2 = 15$.
+
+**Cost.** Each accepted path spurs at most $n - 1$ times, one Dijkstra each: $O(k n (m + n \log n))$ with a Fibonacci heap, $O(k n\, m \log m)$ with the binary heap of the template; memory $O(k n)$ for the candidates.
+
+#### The Template For Simple Paths
+
+<CodeFromFile path="templates/graphs/yen-k-shortest-simple-paths.cpp" mark="101-116" />
+
+- Lines 102–104 block the vertices before $\text{dev}$ and add up the root's length.
+- Lines 105–113: one Dijkstra per spur vertex; the banned set inherits the candidate's own bans only at $i = \text{dev}$.
+- Lines 114–115 grow the root by one vertex.
+
+**Pitfall:** banning only $P_i$ at $i = \text{dev}$ (forgetting the inherited bans) outputs the same path again; not blocking the root's vertices outputs non-simple paths; forgetting the root's length gives wrong lengths. The template test caught each of these on the worked example. In Yen's original form, banning only the edge of $A_j$ instead of the edges of every accepted path with the same root can bring an accepted path back as a candidate.
+
+### A* k Shortest Walks, And Why It Blows Up
+
+The classic short solution (POJ 2449 *Remmarguts' Date*) is A*: states (vertex, length so far), priority length plus $d[v]$ (exact distance to $t$, so the heuristic is consistent), no visited check; the $j$-th time $t$ is popped gives $L_j$. It is correct, and a state is popped only if its priority is at most $L_k$. But the number of such states is not bounded by a function of $k$:
+
+- **Ties.** $L$ layers joined by two parallel edges of weight 1: $2^L$ walks of the same length. Breaking ties by the smaller vertex number pops every prefix layer by layer before $t$: measured $2^L + 1$ pops for $k = 2$ ($1\,048\,577$ at $L = 20$).
+- **Zero-weight cycles.** $1 \to 2$, $2 \to 1$ of weight 0 and $1 \to 3$ of weight 1: every state has priority 1, and with ties broken by the smaller vertex the search circles between 1 and 2 forever and never pops $t = 3$.
+- **Long walks.** Even without ties, the pops are the distinct prefixes of the first $k$ walks: $n \cdot k$ on the judge's loop test, $9 \cdot 10^{10}$.
+
+The **cap** "pop every vertex at most $k$ times" (the [brute force](#brute-force-pop-every-vertex-up-to-k-times)) fixes the first two: a capped vertex is never expanded again, so at most $n k$ pops, $O(k (n + m) \log(km))$. It is the right tool for $k \le 10$ (CSES Flight Routes), still too slow for $k = 3 \cdot 10^5$. The Luogu P2483 statement itself warns that A* can be made to fail within its limits (tests against it were added in 2018) and points to the persistent-heap method.
+
+**Pitfall:** the POJ 2449 statement does not say whether the empty walk counts when $s = t$; accepted solutions do not count it (ask for $k + 1$ walks then). Library Checker counts it. Read which one the statement means, and check the samples when it is silent.
+
+### Fracturing Search: The Common Frame
+
+Both the core search and Yen-Lawler are instances of one technique (USACO Guide: *fracturing search*). To list the $k$ best objects of a huge set:
+
+1. find the best object (the **root**);
+2. give every object a small set of children, so that every object except the root has exactly one parent, and no child is better than its parent; equivalently, split "everything in my subtree except me" into a few parts, each with its best member as the child;
+3. run a best-first search from the root: $k$ pops and $O(kD)$ pushes for at most $D$ children, $O(kD \log(kD))$.
+
+| Problem | Object | Children of an object | $D$ |
+| --- | --- | --- | --- |
+| k shortest walks (core) | a sidetrack sequence | two heap children, one appended heap root | 3 |
+| k shortest simple paths (Yen-Lawler) | a simple path | "follow me for $i$ edges, then leave" for $i \ge \text{dev}$ | $n$ |
+| k-th MST (USACO Camp 2018) | a spanning tree | "keep my first $i - 1$ edges, forbid edge $i$" | $n - 1$ |
+| Robotic Cow Herd (USACO 2016 Dec Platinum) | a choice of one model per location | "raise the current location by one model" or "move to the next location", over locations sorted by their first gap | 2 or 3 |
+
+When only the $k$-th value is needed and it is an integer in $[0, A]$, a DFS that stops after $k$ objects counts "how many objects cost at most $x$" in $O(kD)$, and a binary search on $x$ finds the $k$-th value in $O(kD \log A)$ without a priority queue.
+
+**Pitfall:** the children must **partition**: if two parents may produce the same object, the search outputs it twice (Yen without its bans); if a child can be better than its parent, the order breaks.
+
+### Negative Weights
+
+Lemma 1 needs only $d[u] \le w + d[v]$ on every edge and $d$ finite where it matters, so it holds with negative edges and no negative cycle: compute $d$ by Bellman-Ford (or SPFA) instead of Dijkstra, then the rest is unchanged, since every $\delta \ge 0$. With a negative cycle on some $s$-$t$ walk there is no $L_1$. The template's Dijkstra assumes $w \ge 0$. Yen needs non-negative weights in every spur search too (or Johnson's potentials, [Shortest Paths](../shortest-paths/#special-cases-and-optimizations)).
+
+### Undirected Graphs
+
+Add both directions. Walks may now go back and forth along one edge; that is a sidetrack like any other. For simple paths in undirected graphs, Katoh, Ibaraki and Mine (1982) give $O(k (m + n \log n))$, a factor $n$ faster than Yen; contest limits rarely need it.
+
+### Counting Walks Under A Budget
+
+"Each route must be different and the total cost must stay within a budget; how many routes at most?" (Luogu P2483: $N \le 5000$, $M \le 2 \cdot 10^5$, real costs $1 \le e_i \le E \le 10^7$). Taking the cheapest walks first is optimal, so run the search and subtract each popped length until the next one does not fit. The answer is at most $E / L_1$, so $k$ is bounded by the input. Two details from the statement: a route ends the first time it reaches $N$, so a walk may not pass through $t$ (do not add the edges that leave $t$, which removes every sidetrack out of $t$); and the costs are real, so compare with a small epsilon and keep $d$ in `double`.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| $k$ shortest walks, $k$ up to $3 \cdot 10^5$ | Eppstein's method (the core) |
+| $k \le 10$, $n + m$ up to a few $10^5$ | [pop every vertex up to $k$ times](#brute-force-pop-every-vertex-up-to-k-times) |
+| simple (loopless) paths, small $n$ and $k$ | [Yen with Lawler's index](#yens-algorithm-k-shortest-simple-paths) |
+| ties must be broken lexicographically by vertex sequence | Yen, comparing (length, sequence) in the candidate queue |
+| negative edges, no negative cycle | [Bellman-Ford for $d$](#negative-weights), then the core |
+| "how many walks fit in a budget" | [the core plus a running sum](#counting-walks-under-a-budget) |
+| the $k$ best objects of another kind | [fracturing search](#fracturing-search-the-common-frame) with that problem's children |
+
+## Special Cases And Optimizations
+
+- **$s = t$.** The empty walk has length 0 and is $L_1$; the template returns it. Subtract it when the statement excludes it.
+- **$t$ unreachable from $s$.** `solve` returns an empty vector; print $-1$ (or what the statement says) $k$ times.
+- **Ties.** Lengths are well defined; which walk is printed for a tied length depends on the heap's tie order. Problems that print the walks themselves need a stated rule (Yen with lexicographic comparison) or accept any.
+- **Printing the walks.** Store in each queue entry a pointer to its parent entry (an index into a log of popped states) and the sidetrack; rebuild the walk by following the tree between sidetracks. That costs $O(\text{walk length})$ per walk printed.
+- **Memory.** The persistent heaps are the main cost (up to $6 \cdot 10^6$ nodes at the limits). Keys fit in `long long`; `head` and child indices in `int`. A pairing heap is not persistent-friendly (its pop is amortized), and a skew heap's amortized bound fails under persistence; a leftist heap's worst-case $O(\log n)$ merge is what makes sharing safe.
+- **A* with the cap.** For moderate $k$ the capped A* (priority $g + d[v]$) is shorter to write than the heaps and visits fewer states than the capped Dijkstra; both are $O(k (n + m) \log)$.
+
+## Connections And History
+
+- **Shortest paths.** The core needs only one reverse Dijkstra ([Shortest Paths](../shortest-paths/)); everything else is in the $\delta$s, which are reduced costs with potential $d$, the same reweighting as Johnson's algorithm.
+- **Persistent heaps.** The heaps $H[v]$ are the standard application of the [persistent leftist heap](../../data-structures/pairing-leftist-heap/#persistent-leftist-heap): each vertex shares all of its parent's heap and adds $O(\log m)$ nodes, like the versions of a [persistent segment tree](../../data-structures/persistent-data-structures/) or a [persistent treap](../../data-structures/persistent-treap/).
+- **Fracturing search and $k$-best enumeration.** The search is Lawler's general procedure for the $k$ best solutions of a discrete optimization problem (1972), also used by Murty (1968) for ranking assignments; the [MST](../mst/) and second-best structures give the $k$-th MST in the same frame.
+- **History.** W. Hoffman and R. Pavley, "A method for the solution of the Nth best path problem", *JACM* 6 (1959), the first $k$-shortest-path method. J. Y. Yen, "Finding the K shortest loopless paths in a network", *Management Science* 17 (1971) 712–716. E. L. Lawler, "A procedure for computing the K best solutions to discrete optimization problems and its application to the shortest path problem", *Management Science* 18 (1972) 401–405. D. Eppstein, "Finding the k shortest paths", *SIAM J. Computing* 28 (1998) 652–673 (FOCS 1994): with a 4-ary heap of heaps and Frederickson's heap selection (1993) it finds the $k$ shortest walks in $O(m + n \log n + k)$, implicitly and unsorted, and $O(m + n \log n + k \log k)$ in order. The contest form here replaces his tree heaps with one persistent leftist heap per vertex. For simple paths, N. Katoh, T. Ibaraki, H. Mine, *Networks* 12 (1982) (undirected), and J. Hershberger, M. Maxel, S. Suri, *ACM Trans. Algorithms* 3 (2007) (directed, faster in practice). A*: P. Hart, N. Nilsson, B. Raphael (1968).
+
+## Check Yourself
+
+1. Edges $1 \to 2$ (2), $2 \to 3$ (2), $1 \to 3$ (5), $3 \to 1$ (1); $s = 1$, $t = 3$. Compute $d$, the tree, every $\delta$, and the first four walk lengths.
+
+<Hint title="Answer">
+$d = (4, 2, 0)$; tree $1 \to 2$, $2 \to 3$. Sidetracks: $1 \to 3$: $5 + 0 - 4 = 1$; $3 \to 1$: $1 + 4 - 0 = 5$ (it leaves $t$). Walks: $4$; $5$ ($1 \to 3$); $9$ ($3 \to 1$ then the tree: $4 + 5$); $10$ ($1 \to 3$, $3 \to 1$: $4 + 1 + 5$). So $4, 5, 9, 10$.
+</Hint>
+
+2. Find the bug and a tiny input that shows it.
+
+```cpp
+for (int v = 1; v <= n; ++v) {            // build the heaps
+    /* ... chain = H0[v] ... */
+    H[v] = merge(chain, tree[v] < 0 ? 0 : H[edges[tree[v]].v]);
+}
+```
+
+<Hint title="Answer">
+The heaps are built in vertex order, not in settle order: $H[\text{next}(v)]$ may still be empty when $H[v]$ is built. Example: $1 \to 2 \to 3$ (weights 1) with $s = 1$, $t = 3$, and a self-loop $2 \to 2$ (1): $H[1]$ is built before $H[2]$, so it misses the loop; the output is $d[1]$ and then nothing, instead of $d[1], d[1] + 1, \dots$
+</Hint>
+
+3. Is Lemma 1 still valid if the tree is replaced by **any** spanning in-tree to $t$ (each vertex one edge toward $t$, not necessarily shortest)?
+
+<Hint title="Answer">
+The bijection still holds (it only uses "one tree edge per vertex"), and the length is still $d'[s] + \sum \delta'$ with $d'$ the tree distances. But $\delta'$ may be negative, so heap children may be cheaper than their parents and the search no longer pops in order. Shortest distances are what make every $\delta \ge 0$.
+</Hint>
+
+4. With $k = 3 \cdot 10^5$, how many queue entries can the search hold at most, and why does it not matter that some heaps are shared by many vertices?
+
+<Hint title="Answer">
+At most $1 + 2k$: each of the $k$ pops removes one entry and adds at most three. Sharing is fine because nodes are never changed after creation (persistence): a node reached from $H[v]$ and from $H[u]$ has the same children in both, and Lemma 3 counts paths of choices, not nodes.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "k shortest walks", "Yen", or name the better tool.
+
+   - (a) Print the costs of the 10 cheapest flight routes from city 1 to city $n$; cities may repeat; $n \le 10^5$.
+   - (b) Print the $k$-th shortest route that never visits a city twice; $n \le 50$, $k \le 200$.
+   - (c) How many different shortest routes are there from 1 to $n$?
+   - (d) Print the $k$ smallest sums of choosing one element from each of $n$ sorted arrays.
+   - (e) $k = 3 \cdot 10^5$ cheapest walks in a graph with $3 \cdot 10^5$ edges.
+   - (f) The cheapest route that uses exactly 7 flights.
+
+<Hint title="Answer">
+(a) k shortest walks; with $k = 10$ the capped Dijkstra also works. (b) Yen (with ties broken by the vertex sequence, as Luogu P4467 asks). (c) a trap: count on the [shortest-path DAG](../shortest-paths/#counting-and-reconstructing-shortest-paths). (d) a trap for this page but the same frame: [fracturing search](#fracturing-search-the-common-frame) on choices (Robotic Cow Herd). (e) k shortest walks, Eppstein's method (the core). (f) a trap: a DP over (vertex, number of edges), or Bellman-Ford with exactly 7 rounds.
+</Hint>
+
+6. (Going Deeper) In Yen's algorithm with Lawler's index, why is it safe not to spur at vertices before $\text{dev}$?
+
+<Hint title="Answer">
+Every path that leaves $P$ before vertex $\text{dev}$ also leaves $P$'s parent there or earlier, so it lies in another part of the partition, which was created when the parent (or an ancestor) was accepted. Spurring there again would produce those paths a second time.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. This is a theory-heavy topic with few contest problems: the list below is nearly complete for the classic statements. Library Checker, POJ, Luogu, USACO, DMOJ and QOJ problems have no Codeforces-style ratings, so their tiers are by feel. No VNOJ problem fits: VNOI Wiki has no article on $k$ shortest paths.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'Flight Routes', url: 'https://cses.fi/problemset/task/1196', note: 'k up to 10 cheapest walks: the capped Dijkstra or the template; solved with a kit (Brute Force: Pop Every Vertex Up To k Times)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'POJ', name: '2449 - Remmarguts\' Date', url: 'http://poj.org/problem?id=2449', note: 'the K-th shortest walk, N and K up to 1000; A* passes; accepted solutions do not count the empty walk when S = T (A* k Shortest Walks)' },
+		{ judge: 'USACO', name: '2016 December Platinum - Robotic Cow Herd', url: 'https://usaco.org/index.php?page=viewproblem2&cpid=674', note: 'the k cheapest choices of one model per location, without a graph (Fracturing Search)' },
+		{ judge: 'Library Checker', name: 'K-Shortest Walk', url: 'https://judge.yosupo.jp/problem/k_shortest_walk', note: 'the motivating problem, solved in full above' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Luogu', name: 'P2483 - 【模板】k 短路 / [SDOI2010] 魔法猪学院', url: 'https://www.luogu.com.cn/problem/P2483', note: 'as many different walks from 1 to N as the energy E allows, real costs; a walk stops the first time it reaches N; the statement warns A* can be made to fail (Counting Walks Under A Budget)' },
+		{ judge: 'Luogu', name: 'P4467 - [SCOI2007] k短路', url: 'https://www.luogu.com.cn/problem/P4467', note: 'the k-th shortest simple path, n up to 50, k up to 200, ties broken by the vertex sequence; print the path or No (Yen\'s Algorithm)' },
+		{ judge: 'DMOJ', name: 'CCO 2020 P6 - Shopping Plans', url: 'https://dmoj.ca/problem/cco20p6', note: 'the K cheapest item sets when each type j needs between x_j and y_j items, N, M, K up to 2 * 10^5: nested fracturing searches (Fracturing Search)' },
+		{ judge: 'QOJ', name: 'BOI 2019 - Olympiads', url: 'https://qoj.ac/contest/2090/problem/11449', note: 'the C-th best K-member team, a team scoring the sum over K events of its best member, K up to 6, C up to 2000: Lawler partition over chosen members (Fracturing Search)' },
+	]}
+/>
+
+For *Remmarguts' Date*:
+
+<Hint n={1}>
+Reverse Dijkstra from $T$ gives an exact heuristic. Run A* (or the template) and read the $K$-th pop of $T$; print $-1$ if there is none.
+</Hint>
+
+<Hint n={2}>
+The statement is silent about $S = T$, but accepted solutions do not count the empty route: ask for $K + 1$ walks then. With $N \le 1000$, $M \le 10^5$ and $K \le 1000$ the capped search is fast enough.
+</Hint>
+
+For *Robotic Cow Herd*:
+
+<Hint n={1}>
+Sort each location's models, add up the cheapest of every location (the root), and replace each location's list by the gaps to its cheapest model. Sort the locations by their first gap.
+</Hint>
+
+<Hint n={2}>
+A state is (location $i$, model $j$ at $i$, cost). Children: the next model at $i$; the next location with its first gap; and "undo $i$'s first gap, take the next location's" when $j$ is the first model. Each robot then has one parent and children are never cheaper. Sum the $K$ popped costs.
+</Hint>
+
+For *P2483*:
+
+<Hint n={1}>
+The template with `double` weights, without the edges that leave $N$ (a conversion stops the first time it reaches $N$): $d$ by Dijkstra from $N$ on reversed edges, sidetracks, persistent heaps. Pop walks and subtract their lengths from $E$ while they fit; count them.
+</Hint>
+
+<Hint n={2}>
+Taking the cheapest walks first is optimal, and the answer is at most $E / L_1$, so the search stops early. The statement warns that A* can be made to fail within these limits, and tests against it were added in 2018.
+</Hint>
+
+For *P4467*:
+
+<Hint n={1}>
+$n \le 50$: Yen is fast enough. The candidate queue compares (length, vertex sequence) so that equal lengths come out in lexicographic order of the sequence.
+</Hint>
+
+<Hint n={2}>
+With lexicographic ties, each spur search must return the lexicographically smallest shortest path from $v_i$ to $t$: compute the distances to $t$ in the restricted graph (Dijkstra on the reversed edges), then walk from $v_i$ always to the smallest neighbor along a tight edge. Print `No` when fewer than $k$ paths exist.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="k Shortest Paths: contest checklist">
+
+**Key takeaways:**
+
+- Reverse Dijkstra from $t$; tree edge per vertex by **edge id**; $\delta = w + d[v] - d[u] \ge 0$.
+- Walk = tree path + sidetracks; length $d[s] + \sum \delta$ ([Lemma 1](#lemma-1-walks-are-sidetrack-sequences)).
+- $H[v] = \text{merge}(H_0[v], H[\text{next}(v)])$, persistent, in settle order.
+- Search state = heap node; children: two heap children (replace), root of $H[\text{head}]$ (append).
+- Simple paths: Yen with Lawler's deviation index.
+
+**Recognition cues:** "$k$ cheapest routes", "$i$-th shortest walk", "equal costs count twice", "how many routes fit in a budget".
+
+**Core to know by heart:**
+
+```cpp
+if (d[e.u] < 0 || d[e.v] < 0 || id == tree[e.u]) continue;
+side[e.u].push_back({e.w + d[e.v] - d[e.u], e.v});
+// for v in settle order: H[v] = merge(H0[v], H[next(v)])   (persistent)
+// pop (len, x): print len; push (len - key(x) + key(c), c) for c in {l, r};
+//               push (len + key(H[head(x)]), H[head(x)])
+```
+
+**Before submitting:**
+
+- tree edge by id, not by head or $\delta = 0$ ([mistakes 1–2](#common-mistakes)); sidetracks leaving $t$ ([mistake 3](#common-mistakes));
+- skip edges into dead ends ([mistake 4](#common-mistakes)); `long long` everywhere ([mistake 5](#common-mistakes));
+- $s = t$: does the empty walk count?; fewer than $k$ walks: print $-1$.
+
+**Limits ↔ complexity:** $O(m \log m + k \log k)$: $n, m, k \le 3 \cdot 10^5$ in well under a second; Yen $O(k n\, m \log m)$: $n \le$ a few hundred.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The judge sample: list the walks by hand; then add $4 \to 2$ to the worked example and ask "how many walks now?".
+2. (10 min) The brute force (capped Dijkstra) and why it is $n k$ pops on a long cycle.
+3. (10 min) The tree to $t$, sidetracks and $\delta$; Lemma 1 by telescoping on the worked example.
+4. (10 min) The heaps $H[v]$ in settle order (persistence), the three children of a state, and the visualizer up to walk 5.
+5. (10 min) The template's sidetrack loop and search; mistakes 1–3 with their tiny tests.
+
+**Homework:** Flight Routes, K-Shortest Walk, Check Yourself 1–4.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Lemma 3 and the theorem: fracturing search on a tree with non-decreasing costs.
+7. (15 min) Yen with Lawler's index on the worked example (11 spur searches); the partition proof.
+8. (10 min) A*: the tied layers and the zero-weight cycle; the cap per vertex.
+9. (5 min) Run the kits; inject mistakes 1 and 3.
+
+**Homework:** Remmarguts' Date and Robotic Cow Herd; strong students try P2483 or P4467.
+
+**Board example:** the worked example, $d = (5, 4, 3, 2, 0)$, $\delta = 1, 1, 2, 3$, lengths $5, 6, 6, 7, 8, 8, 9, 9$.
+
+**Questions to ask:** "Why is $\delta \ge 0$?" "Why must the tree edge be compared by id?" "What changes if the walk may not repeat a vertex?"
+
+**Typical mistakes:** Common Mistakes 1 ($\delta = 0$ skipped), 2 (by head), 3 (no sidetracks out of $t$), 5 (`int`); in Yen, the inherited bans forgotten.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- D. Eppstein, [Finding the k shortest paths](https://ics.uci.edu/~eppstein/pubs/Epp-SJC-98.pdf), *SIAM J. Computing* 28(2) (1998) 652–673 (sidetracks, the heap of the tree path, the bounds).
+- J. Y. Yen, Finding the K shortest loopless paths in a network, *Management Science* 17(11) (1971) 712–716; E. L. Lawler, A procedure for computing the K best solutions to discrete optimization problems and its application to the shortest path problem, *Management Science* 18(7) (1972) 401–405.
+- USACO Guide, [Fracturing Search](https://usaco.guide/adv/fracturing-search) (the general frame, the k-th MST, Robotic Cow Herd; lists K-Shortest Walk as an application).
+- Library Checker, [K-Shortest Walk](https://judge.yosupo.jp/problem/k_shortest_walk) and its [problem repository](https://github.com/yosupo06/library-checker-problems/tree/master/graph/k_shortest_walk) (statement, tests, the reference solution with a persistent leftist heap, and the wrong solutions that exclude the tree edge by its head).
+- OI Wiki, [k 短路](https://oi-wiki.org/graph/kth-path/) (Chinese): A* and the persistent heap method.
+- P. E. Hart, N. J. Nilsson, B. Raphael, A formal basis for the heuristic determination of minimum cost paths, *IEEE Trans. Systems Science and Cybernetics* 4(2) (1968) (A*).
+
+**Repo anchors:**
+
+- Templates: [k-shortest-walks-eppstein.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/k-shortest-walks-eppstein.cpp) and [yen-k-shortest-simple-paths.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/yen-k-shortest-simple-paths.cpp), each with its `.test.cpp`
+- [k Shortest Paths ladder](../../../practice/ladders/graphs/k-shortest-paths/): [K-Shortest Walk](../../../practice/ladders/graphs/k-shortest-paths/kshortestwalk/), [Flight Routes](../../../practice/ladders/graphs/k-shortest-paths/flightroutes/)
+- [k Shortest Paths hot sheet](../../../notebook/k-shortest-paths-hot-sheet/), [Shortest Paths hot sheet](../../../notebook/shortest-paths-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Persistent Treap](../../data-structures/persistent-treap/) (more persistence), [MST](../mst/) (the $k$-th MST in the fracturing frame), [Min-Cost Flow](../min-cost-flow/) (the $k$ shortest **edge-disjoint** paths are a min-cost flow of value $k$, not this page).

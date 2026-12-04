@@ -1,38 +1,34 @@
+// Reactor Cooling (Codeforces acmsguru 194, also LOJ 115): feasible circulation with lower bounds; print one.
+// Solution: the LowerBoundFlow template (templates/graphs/flow-lower-bounds.cpp), vertices 1..N as read.
+// Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/flow-lower-bounds/
+
 #include <algorithm>
+#include <cstdio>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <queue>
 #include <vector>
 
 using namespace std;
 
-/*
-Problem: Reactor Cooling
-Judge: Codeforces acmsguru
-URL: https://codeforces.com/problemsets/acmsguru/problem/99999/194
-Topic: flow with lower bounds
-*/
-
 struct Dinic {
     struct Edge {
-        int to;
-        int rev;
+        int to, rev;
         long long cap;
     };
-
-    int n;
     vector<vector<Edge>> g;
     vector<int> level, ptr;
 
-    explicit Dinic(int n) : n(n), g(n), level(n), ptr(n) {}
+    explicit Dinic(int n) : g(n), level(n), ptr(n) {}
 
+    // returns the index of the forward arc in g[u]
     int add_edge(int u, int v, long long cap) {
-        int idx = static_cast<int>(g[u].size());
-        Edge a{v, static_cast<int>(g[v].size()), cap};
-        Edge b{u, idx, 0};
-        g[u].push_back(a);
-        g[v].push_back(b);
-        return idx;
+        int i = static_cast<int>(g[u].size());
+        int j = static_cast<int>(g[v].size()) + (u == v);
+        g[u].push_back({v, j, cap});
+        g[v].push_back({u, i, 0});
+        return i;
     }
 
     bool bfs(int s, int t) {
@@ -43,30 +39,19 @@ struct Dinic {
         while (!q.empty()) {
             int u = q.front();
             q.pop();
-            for (const Edge &e : g[u]) {
-                if (e.cap == 0 || level[e.to] != -1) {
-                    continue;
-                }
-                level[e.to] = level[u] + 1;
-                q.push(e.to);
-            }
+            for (const Edge &e : g[u])
+                if (e.cap > 0 && level[e.to] == -1) level[e.to] = level[u] + 1, q.push(e.to);
         }
         return level[t] != -1;
     }
 
     long long dfs(int u, int t, long long pushed) {
-        if (u == t || pushed == 0) {
-            return pushed;
-        }
+        if (u == t || pushed == 0) return pushed;
         for (int &cid = ptr[u]; cid < static_cast<int>(g[u].size()); ++cid) {
             Edge &e = g[u][cid];
-            if (e.cap == 0 || level[e.to] != level[u] + 1) {
-                continue;
-            }
+            if (e.cap == 0 || level[e.to] != level[u] + 1) continue;
             long long tr = dfs(e.to, t, min(pushed, e.cap));
-            if (tr == 0) {
-                continue;
-            }
+            if (tr == 0) continue;
             e.cap -= tr;
             g[e.to][e.rev].cap += tr;
             return tr;
@@ -75,94 +60,80 @@ struct Dinic {
     }
 
     long long max_flow(int s, int t) {
-        const long long INF = numeric_limits<long long>::max() / 4;
         long long flow = 0;
         while (bfs(s, t)) {
             fill(ptr.begin(), ptr.end(), 0);
-            while (long long pushed = dfs(s, t, INF)) {
-                flow += pushed;
-            }
+            while (long long pushed = dfs(s, t, numeric_limits<long long>::max() / 4)) flow += pushed;
         }
         return flow;
-    }
-
-    long long edge_flow(int u, int idx) const {
-        const Edge &e = g[u][idx];
-        return g[e.to][e.rev].cap;
     }
 };
 
 struct LowerBoundFlow {
-    struct OriginalEdge {
-        int from;
-        int to;
-        long long lower;
-        long long upper;
-        int residual_idx;
-    };
+    static constexpr long long INF = numeric_limits<long long>::max() / 4;
+    int n, SS, TT;
+    Dinic d;
+    vector<long long> bal;               // bal[v] = (lower bounds into v) - (lower bounds out of v)
+    vector<int> from, idx;               // edge id -> tail and arc index in d.g[tail]
+    vector<long long> lo;
 
-    int n;
-    int ss;
-    int tt;
-    Dinic dinic;
-    vector<long long> balance;
-    vector<OriginalEdge> edges;
+    explicit LowerBoundFlow(int n) : n(n), SS(n + 1), TT(n + 2), d(n + 3), bal(n + 3, 0) {}
 
-    explicit LowerBoundFlow(int n)
-        : n(n), ss(n + 1), tt(n + 2), dinic(n + 3), balance(n + 1, 0) {}
-
-    int add_edge(int u, int v, long long lower, long long upper) {
-        int idx = dinic.add_edge(u, v, upper - lower);
-        balance[u] -= lower;
-        balance[v] += lower;
-        edges.push_back({u, v, lower, upper, idx});
-        return static_cast<int>(edges.size()) - 1;
+    int add_edge(int u, int v, long long l, long long h) {
+        from.push_back(u), lo.push_back(l);
+        idx.push_back(d.add_edge(u, v, h - l));  // only the part above the lower bound is free
+        bal[u] -= l;                             // u must send l more than it receives...
+        bal[v] += l;                             // ...and v receives l more than it sends
+        return static_cast<int>(lo.size()) - 1;
     }
 
-    bool feasible_circulation() {
+    // flow on edge id = lower bound + what the reduced edge carries (the capacity its reverse arc gained)
+    long long flow(int id) const {
+        const Dinic::Edge &e = d.g[from[id]][idx[id]];
+        return lo[id] + d.g[e.to][e.rev].cap;
+    }
+
+    bool feasible() {
         long long need = 0;
         for (int v = 1; v <= n; ++v) {
-            if (balance[v] > 0) {
-                dinic.add_edge(ss, v, balance[v]);
-                need += balance[v];
-            } else if (balance[v] < 0) {
-                dinic.add_edge(v, tt, -balance[v]);
-            }
+            if (bal[v] > 0) d.add_edge(SS, v, bal[v]), need += bal[v];
+            if (bal[v] < 0) d.add_edge(v, TT, -bal[v]);
         }
-        return dinic.max_flow(ss, tt) == need;
+        return d.max_flow(SS, TT) == need;       // every SS edge saturated <=> a feasible circulation exists
     }
 
-    long long edge_flow(int id) const {
-        const OriginalEdge &e = edges[id];
-        return e.lower + dinic.edge_flow(e.from, e.residual_idx);
+    // the edges t -> s and s -> t turn an s-t flow of any value (net outflow of s) into a circulation;
+    // after the check they are removed again
+    optional<long long> st_flow(int s, int t, bool maximize) {
+        int a = add_edge(t, s, 0, INF), b = add_edge(s, t, 0, INF);
+        if (!feasible()) return nullopt;
+        long long base = flow(a) - flow(b);      // value of one feasible s-t flow
+        for (int id : {a, b}) {
+            Dinic::Edge &e = d.g[from[id]][idx[id]];
+            e.cap = d.g[e.to][e.rev].cap = 0;    // delete the closing edge and its reverse arc
+        }
+        for (int k = 0; k < 2; ++k) from.pop_back(), idx.pop_back(), lo.pop_back();
+        return maximize ? base + d.max_flow(s, t) : base - d.max_flow(t, s);
     }
+    optional<long long> max_flow(int s, int t) { return st_flow(s, t, true); }
+    optional<long long> min_flow(int s, int t) { return st_flow(s, t, false); }
 };
 
 int main() {
-    ios::sync_with_stdio(false);
-    cin.tie(nullptr);
-
     int n, m;
-    if (!(cin >> n >> m)) {
-        return 0;
-    }
-
+    if (scanf("%d %d", &n, &m) != 2) return 0;
     LowerBoundFlow lb(n);
-    for (int i = 0; i < m; ++i) {
+    for (int k = 0; k < m; ++k) {
         int u, v;
-        long long lower, upper;
-        cin >> u >> v >> lower >> upper;
-        lb.add_edge(u, v, lower, upper);
+        long long l, c;
+        scanf("%d %d %lld %lld", &u, &v, &l, &c);
+        lb.add_edge(u, v, l, c);
     }
-
-    if (!lb.feasible_circulation()) {
-        cout << "NO\n";
+    if (!lb.feasible()) {
+        puts("NO");
         return 0;
     }
-
-    cout << "YES\n";
-    for (int i = 0; i < m; ++i) {
-        cout << lb.edge_flow(i) << '\n';
-    }
+    puts("YES");
+    for (int k = 0; k < m; ++k) printf("%lld\n", lb.flow(k));
     return 0;
 }

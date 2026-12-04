@@ -1,285 +1,636 @@
 ---
-title: "Gomory-Hu Tree"
-description: "Gomory-Hu trees: answer every pairwise minimum cut of an undirected weighted graph using n - 1 max-flow runs compressed into one tree."
+title: "Gomory–Hu Tree"
+description: "The minimum cut of every pair of vertices in an undirected graph from n - 1 max flows, stored as one weighted tree whose path minima are the answers: the uncrossing lemma, Gomory and Hu's proof, Gusfield's contraction-free algorithm, and the query layers built on top (path minimum, DSU counting, distinct values)."
 level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 95
 prerequisites:
   - topics/graphs/flow
 related:
-  - topics/graphs/trees
   - topics/graphs/global-min-cut
+  - topics/graphs/min-cut-modeling
+  - topics/graphs/trees
+  - topics/data-structures/dsu
   - topics/graphs/flow-lower-bounds
   - topics/graphs/min-cost-flow
-  - topics/data-structures/dsu
+templates:
+  - templates/graphs/gomory-hu-tree.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType technique), wave 4c. Kept from the old page: the scope (one undirected graph with capacities, many pairwise minimum cuts, n - 1 max flows instead of one per pair), the anti-cues (directed graphs, a single s-t pair, lower bounds or min-cost, graphs that change online), path minima not sums, residual reachability as the cut side, the query layers afterwards (path minimum, DSU threshold counting, tree DP), the MCQUERY note, the references (Gomory and Hu's paper, UC Davis notes, CF 343E). Correctness fixes: (1) the old template reparented only the vertices after s but still swapped; on 20000 random graphs its tree failed the cut-tree property 6264 times, so the page's claim that it builds a Gomory–Hu tree was wrong; the new template is Gusfield's full rule (every vertex of X hanging on t, plus the swap), and its test checks both the path minima and that every tree edge splits off a minimum cut; (2) the old page linked 'Library Checker - Gomory-Hu Tree' (judge.yosupo.jp/problem/gomory_hu_tree), which does not exist: removed; (3) the old page stated the path-minimum property and n - 1 flows without proof: Why It Works proves the triangle inequality, the path minimum, the uncrossing lemma and Gomory and Hu's construction; Gusfield's simulation is cited with a proof sketch and backed by the tests; (4) the shorter loop seen in contest libraries (only later vertices, no swap) is now explained as an equivalent flow tree: right values, wrong cuts (counterexample: the star, figure). Figure plan: overview yes (the finished tree of the worked example), step figures 6 (graph-algo frames of the template's rounds on Gomory and Hu's 6-vertex network), counterexample figure yes (the short loop on the star), visualizer yes (GomoryHuViz: the cut of each round on the graph, the tree in a forest panel). Every printed number is asserted in viz/gomory-hu/gomory-hu.test.ts (tree 2-5:7 3-1:8 4-2:6 5-3:6 6-4:8, swap step, the star, 400 random graphs against brute force for values and cuts). Kits: mcquery (VNOJ, same as Luogu P3329; 7 edge), mincuttree (Luogu P4897; 6 edge), allpairsmaxflow (UVa 11594; 5 edge); template test (6000 random graphs, the star, a 400-vertex cycle with 1e12 capacities). Max tests at most 0.29 s after the first run. Statements checked 2026-12-03: MCQUERY (VNOJ), P4897, P4123, P3329 (saved Luogu copies), CF 343E (saved copy), UVa 11594 (official PDF). VNOJ: MCQUERY (verified: false); the VNOI Wiki has no Gomory–Hu article."
 ---
 
-Gomory-Hu tree is the graph lane you reach for when one undirected weighted graph hides:
+import GraphAlgoFrame from '~/components/viz/engines/graph-algo/GraphAlgoFrame.svelte';
+import GomoryHuViz from '~/components/viz/gomory-hu/GomoryHuViz.svelte';
+import { ghDef, ghFrames, ghLaterOnlyDef } from '~/components/viz/gomory-hu/gomory-hu';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-```text
-many pairwise min-cut questions,
-and repeating one max-flow from scratch for every pair is clearly too expensive.
-```
+export const ix = ghFrames();
 
-It sits one layer above plain max flow.
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (95 min):* the whole page.
 
-- [Maximum Flow](../flow/) teaches one `s-t` cut.
-- this lane teaches how `n - 1` carefully chosen max-flow runs can compress **all-pairs min-cut** information into one weighted tree
-
-The repo's first exact route is intentionally narrow:
-
-- **undirected weighted graph**
-- **build one Gomory-Hu tree**
-- **no dynamic updates**
-- **no directed-graph generalization**
-- **query handling layered afterward**
-
-That is enough to teach the core cut-tree worldview without overpromising every later application at once.
+One network of pipes, and a question for **every** pair of junctions: how much can flow from one to the other? With $n = 150$ junctions that is $11\,175$ pairs, so $11\,175$ max flows. Gomory and Hu showed in 1961 that $n - 1$ max flows are enough: the answers of all pairs fit in one weighted **tree** on the same vertices, and the answer for a pair is the lightest edge on its tree path.
 
 ## At A Glance
 
-- **Use when:** one undirected graph needs many pairwise min-cut answers or one offline task whose whole compression is "replace all pairwise cuts by one tree"
-- **Core worldview:** run `n - 1` max-flow computations and reparent vertices by the reachable side of each min cut
-- **Main tools:** max-flow / min-cut, residual reachability, parent array, cut values, tree path minimum
-- **Typical complexity:** `n - 1` max-flow runs plus whatever tree-query layer comes afterward
-- **Main trap:** using this on directed graphs, or when the task only needs one source-sink cut and plain max flow is already the right endpoint
+- **Use when:** an **undirected** graph with non-negative capacities and the minimum cut (= maximum flow) of **many** pairs: "for every pair", "$Q$ queries $\mathrm{mincut}(u, v)$", "count the pairs whose minimum cut is at most $x$", "the all-pairs max-flow matrix", "how many different minimum cut values"; $n$ up to a few hundred, so that $n - 1$ max flows fit.
+- **Do not use when:**
+  - one pair $s$, $t$ is asked: one [Maximum Flow](../flow/);
+  - the cheapest cut of the whole graph, no pair named: [Global Minimum Cut](../global-min-cut/) is simpler and faster (the lightest tree edge would also do);
+  - the graph is **directed**: $\lambda(s, t) \ne \lambda(t, s)$ in general and no cut tree exists ([Directed Graphs](#directed-graphs));
+  - flows with lower bounds or costs: [Flow With Lower Bounds](../flow-lower-bounds/), [Min-Cost Flow](../min-cost-flow/);
+  - edges change between the queries: the tree is built once for one graph.
+- **Key idea:** minimum cuts obey a triangle inequality, $\lambda(a, c) \ge \min(\lambda(a, b), \lambda(b, c))$, so a tree whose edges carry the right values answers every pair by a **path minimum**. Such a tree is built with one max flow per tree edge: cut a pair $s$, $t$; minimum cuts can always be chosen **not crossing** the cuts already found, so the vertices sort themselves into the two sides.
+- **Complexity:** $n - 1$ max flows (Dinic on the whole graph each time); memory $O(n + m)$ for the graph and the tree, plus $O(n^2)$ if all pair values are stored as a table ([numbers](#how-far-it-scales)). A query is $O(n)$ on the tree, or $O(1)$ from the table.
+- **Template:** [gomory-hu-tree.cpp](#the-template): `GomoryHu gh(n)`, `gh.add_edge(u, v, c)`, `gh.build()`, then `gh.parent[v]`, `gh.weight[v]` and `gh.min_cut(u, v)`. **Convention:** vertices $1..n$ as read from the input, vertex 1 is the root; undirected; parallel edges add up.
+- **Main trap:** taking the **sum** of the weights on the tree path instead of the minimum; reusing the residual capacities of the previous max flow; moving only the vertices numbered after $s$ and dropping the swap, which keeps the values but loses the cuts ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. build a Gomory–Hu tree with $n - 1$ max flows and answer any pair by a path minimum;
+  2. prove the triangle inequality, the path-minimum property and the uncrossing lemma behind the construction;
+  3. solve MCQUERY (count pairs with a cut at most $x$) with a DSU over the tree edges, and stress-test it;
+  4. (Going Deeper) tell a cut tree from a flow-equivalent tree, count distinct cut values, and solve the ordering problem of *Pumping Stations*.
 
-Strong contest signals:
+## Before You Start
 
-- "all pairs `(s, t)`"
-- "many min-cut queries on the same undirected graph"
-- "for every pair of vertices, ask something about their min cut"
-- "compress repeated cuts into one tree"
+- **Max flow and minimum cut** ([Maximum Flow](../flow/)): Dinic, the max-flow min-cut theorem, and the fact that the vertices reachable from $s$ in the final residual graph form a minimum $s$-$t$ cut ([Claim 3](../flow/#claim-3-no-augmenting-path-means-maximum-flow-and-the-reachable-set-is-a-minimum-cut)); an undirected edge is two arcs ([Undirected Edges](../flow/#undirected-edges)).
+- **Trees** ([Trees](../trees/)): parent arrays, the unique path between two vertices.
+- **Disjoint sets** ([DSU](../../data-structures/dsu/)): merging components and their sizes, for the counting layer.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the graph is directed
-- only one or a few `s-t` cut answers are needed
-- the real task is lower-bounded circulation or min-cost flow, not repeated min-cut structure
-- the graph changes online
+1. In the path $1 - 2 - 3$ with capacities $5$ and $2$, what is the maximum flow from $1$ to $3$? From $1$ to $2$?
+2. After Dinic finishes, which vertices form the $s$ side of a minimum cut?
+3. A tree has $n$ vertices. How many pairs of vertices are there, and how many edges?
 
-## Prerequisites
+<Hint title="Answers">
+1. $2$ (the edge $2 - 3$ is the bottleneck) and $5$.
+2. The vertices reachable from $s$ along arcs with positive residual capacity.
+3. $n(n-1)/2$ pairs and $n - 1$ edges: a tree is a very compact way to store a function on pairs, if the function allows it.
+</Hint>
 
-- [Maximum Flow](../flow/)
-- [Trees](../trees/)
+**Key terms**
 
-Helpful neighboring topics:
+- $\lambda(s, t)$: the weight of a minimum $s$-$t$ cut, equal to the maximum flow between $s$ and $t$. In an undirected graph $\lambda(s, t) = \lambda(t, s)$.
+- **cut** $(X, V \setminus X)$ and its weight $d(X)$: the total capacity of the edges with one end in $X$. An **$s$-$t$ cut** has $s \in X$, $t \notin X$.
+- **crossing:** two cuts $X$ and $Y$ cross if all four of $X \cap Y$, $X \setminus Y$, $Y \setminus X$, $V \setminus (X \cup Y)$ are nonempty.
+- **cut tree** (Gomory–Hu tree): a tree $T$ on the vertices of $G$ with edge weights such that for every tree edge $u - v$, removing it splits $T$ into two parts that form a **minimum $u$-$v$ cut of $G$**, of weight equal to the edge's weight.
+- **flow-equivalent tree:** a weighted tree on the same vertices where only the values agree: $\lambda(s, t)$ is the path minimum, but the parts need not be minimum cuts.
+- **round** of Gusfield's algorithm: one max flow between a vertex $s$ and its current parent $t$, then moving vertices in the tree.
 
-- [Randomized / Global Min-Cut](../global-min-cut/)
-- [Flow With Lower Bounds](../flow-lower-bounds/)
-- [Min-Cost Flow](../min-cost-flow/)
-- [DSU](../../data-structures/dsu/) for the first flagship query-counting rep after the tree is built
+## Motivating Problem: MinCut Query
 
-## Problem Model And Notation
+> An undirected graph has $n$ vertices and $m$ edges with capacities; several edges may join the same pair. For each query number $x$, count the unordered pairs $(s, t)$ of different vertices whose minimum cut $\lambda(s, t)$ is at most $x$.
+>
+> Input: $T$ test cases. Each test: `n m`, then $m$ lines `u v c`, then $q$ and $q$ lines with one integer $x$. Output: one count per query, and an empty line between two tests. Limits: set 1 has $T \le 15$, $n \le 40$, $m \le 400$, $q \le 10$; set 2 has $T \le 20$, $n \le 150$, $m \le 3000$, $q \le 30$; capacities at most $10^6$. Time limit 3.82 s, memory 512 MB.
 
-We work on one **undirected weighted graph**:
+This is [VNOJ MCQUERY](https://oj.vnoi.info/problem/mcquery) (Code Craft 09); [Luogu P3329](https://www.luogu.com.cn/problem/P3329) (ZJOI 2011) is the same problem with a 1 s limit.
+
+| Sample input | Sample output |
+| --- | --- |
+| `1`<br />`5 0`<br />`1`<br />`0` | `10` |
+
+By hand: five vertices and no edge. Every pair is already separated, so every $\lambda(s, t) = 0$, and all $\binom{5}{2} = 10$ pairs count for $x = 0$.
+
+## From Brute Force To The Idea
+
+### Notation
+
+$G = (V, E)$ is undirected with $n$ vertices and capacities $c(e) \ge 0$. For $X \subseteq V$, $d(X)$ is the total capacity of the edges leaving $X$; $d(X) = d(V \setminus X)$. For two vertices,
 
 $$
-G = (V, E), \quad |V| = n
+\lambda(s, t) = \min_{s \in X,\ t \notin X} d(X) = \text{the maximum } s\text{-}t \text{ flow}.
 $$
 
-where each edge has nonnegative capacity.
+### Brute Force: One Max Flow Per Pair
 
-For any two vertices `s` and `t`, define:
+Run a max flow for each of the $n(n-1)/2$ pairs. For MCQUERY's set 2 that is $11\,175$ flows per test and $223\,500$ for 20 tests, each on 3000 edges: far over 3.82 s. The kits use an even slower brute force, every vertex subset, as the reference for $n \le 10$.
 
-```text
-minCut(s, t) = minimum capacity of a cut separating s and t
+### How Many Different Answers Can There Be?
+
+Try a few graphs and list all $\lambda(s, t)$: the same values repeat again and again. The reason is a triangle inequality ([Lemma 1](#lemma-1-the-triangle-inequality)):
+
+$$
+\lambda(a, c) \ge \min\bigl(\lambda(a, b), \lambda(b, c)\bigr) \quad \text{for all } a, b, c.
+$$
+
+So among the three values of a triangle, the two smallest are equal. Functions with this property are exactly the path minima of a weighted tree (a maximum spanning tree of the complete graph with weights $\lambda$ works), so there are **at most $n - 1$ different values**. The question is how to find that tree without knowing all $\lambda$ first.
+
+### The Idea: Cut, Then Never Cross
+
+1. Pick two vertices $s$, $t$ and compute one minimum $s$-$t$ cut $(X, V \setminus X)$: that is one tree edge $s - t$ with weight $\lambda(s, t)$, and every vertex goes to the side of $s$ or of $t$.
+2. Inside one side, pick two new vertices and cut again. The new cut might cut through the other side, but there is always a minimum cut that **does not** ([Lemma 3](#lemma-3-uncrossing)), so the other side can be treated as one block.
+3. After $n - 1$ cuts every vertex stands alone, and the tree of cuts is a cut tree.
+
+Gusfield (1990) showed that the "treat as one block" step needs no contraction: run each max flow on the whole graph and keep the tree in a parent array. For $s = 2, 3, \dots, n$, with $t$ the current parent of $s$:
+
+- compute the max flow $f$ between $s$ and $t$ and the side $X$ of $s$;
+- every other vertex of $X$ whose parent is $t$ now hangs on $s$;
+- if the parent of $t$ is in $X$, then $s$ takes the place of $t$ in the tree.
+
+The picture is the finished tree of the worked example: the forest panel on the right is the tree (vertex 1 is the root), the green edges on the graph are tree edges that happen to be graph edges too.
+
+<GraphAlgoFrame def={ghDef} step={ix.last} lang="en" />
+
+### How Far It Scales
+
+| Quantity | Formula | MCQUERY set 2 | Luogu P4897 | UVa 11594 |
+| --- | --- | --- | --- | --- |
+| max flows per graph | $n - 1$ | 149 per test, 2980 in all | 500 | 199 per case |
+| one max flow | Dinic on $n$ vertices, $m$ edges | $n = 150$, $m = 3000$ | $n = 501$, $m = 1500$ | $n = 200$, up to 19 900 pipes |
+| memory | graph $O(n + m)$, tree $O(n)$, table $O(n^2)$ | 0.1 MB | table of $501^2$ `long long`: 2 MB | output matrix only |
+| measured, slowest kit max test | | 0.29 s | 0.13 s | 0.15 s |
+
+Measured with `clang++ -O2` on the kits' max tests, after the first run. Dinic's worst case $O(V^2 E)$ is far from what these graphs need; the real cost is "$n - 1$ times one max flow", so if one max flow on the graph is fast, the tree is fast.
+
+## Worked Example, Step By Step
+
+The graph is the 6-vertex network from Gomory and Hu's paper (vertices 1 to 6). Each frame shows one round: $s$ in the active color, $t$ in red, the side $X$ of $s$ shaded, the edges of the minimum cut highlighted. The panel is the tree so far: an arrow points to the parent, `w=` is the weight of the edge to the parent. At the start every vertex hangs on 1.
+
+### Step 1: Round s = 2
+
+<GraphAlgoFrame def={ghDef} step={ix.flows[0]} lang="en" />
+
+**What to notice:** $t = 1$. The max flow from 2 to 1 is 6, and the vertices still reachable from 2 afterwards are $X = \{2, 4, 5, 6\}$. The cut edges are $1 - 2$ (1), $2 - 3$ (1) and $3 - 5$ (4): $1 + 1 + 4 = 6$. Vertex 1 itself is not the only possible cut: its degree is 8.
+
+### Step 2: The Side Of s Moves Under s
+
+<GraphAlgoFrame def={ghDef} step={ix.flows[0] + 1} lang="en" />
+
+**What to notice:** 4, 5 and 6 are in $X$ and hung on $t = 1$, so they move under $s = 2$. The tree edge $2 - 1$ gets weight 6. Vertex 3 is not in $X$ and stays on 1.
+
+### Step 3: Round s = 3
+
+<GraphAlgoFrame def={ghDef} step={ix.flows[1] + 1} lang="en" />
+
+**What to notice:** $t = 1$ again. Now $X = \{2, 3, 4, 5, 6\}$: the cut is vertex 1 alone, weight 8. Vertex 2 is in $X$ and hung on 1, so 2 (and with it its whole subtree) moves under 3. The tree is now the path $1 - 3 - 2$ with 4, 5, 6 below 2.
+
+### Step 4: Round s = 5 Finds A Cut On The Other Side
+
+<GraphAlgoFrame def={ghDef} step={ix.flows[3]} lang="en" />
+
+**What to notice:** round 4 ($s = 4$, $t = 2$, $X = \{4, 6\}$, weight 6) moved 6 under 4. In round 5, $s = 5$ and $t = 2$, and the max flow is 7 with $X = \{1, 3, 5\}$: the side of 5 contains the **parent** of 2, vertex 3. The cut edges are $1 - 2$, $2 - 3$, $2 - 5$, $4 - 5$, $5 - 6$: $1 + 1 + 2 + 1 + 2 = 7$.
+
+### Step 5: The Swap
+
+<GraphAlgoFrame def={ghDef} step={ix.swap} lang="en" />
+
+**What to notice:** since $3 = \mathrm{parent}(2)$ lies in $X$, the cut between 5 and 2 separates 2 from its parent; 5 must sit **between** them. So 5 takes 2's place: 5 hangs on 3 with 2's old weight 6, and 2 hangs on 5 with the new weight 7. Without this swap the tree edge $5 - 2$ would not be a cut of the graph.
+
+### Step 6: The Finished Tree
+
+<GraphAlgoFrame def={ghDef} step={ix.last} lang="en" />
+
+**What to notice:** round 6 ($s = 6$, $t = 4$) cuts vertex 6 alone with weight 8. The tree is the path $1 \overset{8}{-} 3 \overset{6}{-} 5 \overset{7}{-} 2 \overset{6}{-} 4 \overset{8}{-} 6$. So $\lambda(1, 6) = \min(8, 6, 7, 6, 8) = 6$, $\lambda(2, 5) = 7$, $\lambda(1, 3) = 8$. Five max flows answered all 15 pairs, and each tree edge is a real minimum cut: removing $3 - 5$ leaves $\{1, 3\}$, and $d(\{1, 3\}) = 1 + 1 + 4 = 6$. This is the tree in Gomory and Hu's paper.
+
+## Guided Exercise
+
+The visualizer opens on the worked example. Edit the edges (`u-v:w`, vertices 1..10, weights 0..20) and press Run; predict before stepping.
+
+1. Before stepping: in round $s = 2$, is the side $X$ just $\{2\}$? Compare $\lambda(2, 1)$ with the degree of 2.
+2. In round $s = 4$, why is $t = 2$ and not 1?
+3. Enter the star `1-4:1 2-4:1 3-4:1`. Write down every round, the moves and the final tree.
+4. Enter the path `1-2:5 2-3:1 3-4:4`. Predict the tree before running.
+5. Enter `n=4 1-2:3 3-4:2` (two components). Which tree edge has weight 0?
+
+<GomoryHuViz client:visible lang="en" />
+
+<Hint title="Check 1">
+No: the degree of 2 is $1 + 1 + 3 + 2 = 7$, more than $\lambda(2, 1) = 6$. The best cut takes 4, 5 and 6 along, so their edges to 2 no longer count.
+</Hint>
+
+<Hint title="Check 2">
+In round 1, vertex 4 was in the side of 2 and hung on 1, so it moved under 2. The parent of a vertex is always the vertex whose cut it last fell into.
+</Hint>
+
+<Hint title="Check 3">
+Rounds 2 and 3 cut a leaf alone (weight 1, $X = \{2\}$ and $\{3\}$). Round 4: $t = 1$, $X = \{2, 3, 4\}$, weight 1; 2 and 3 hang on 1 and are in $X$, so they move under 4. Final tree: $2 - 4$, $3 - 4$, $4 - 1$, all weight 1: the star itself, as it must be.
+</Hint>
+
+<Hint title="Check 4">
+A tree graph is its own cut tree: $\lambda(u, v)$ is the lightest edge between them. The rounds give $2 - 1$ (5), $3 - 2$ (1), $4 - 3$ (4).
+</Hint>
+
+<Hint title="Check 5">
+Round 3 ($s = 3$, $t = 1$) has flow 0 and $X = \{3, 4\}$, so 4 moves under 3; the edge $3 - 1$ gets weight 0. Every pair across the components has $\lambda = 0$ through that edge.
+</Hint>
+
+## Why It Works
+
+All capacities are non-negative. The proofs use one fact about cut weights, **submodularity**: for all $A, B \subseteq V$,
+
+$$
+d(A) + d(B) \ge d(A \cap B) + d(A \cup B).
+$$
+
+Check it edge by edge: an edge contributes to the right side at most as often as to the left, and an edge between $A \setminus B$ and $B \setminus A$ contributes twice on the left and never on the right.
+
+### Lemma 1: The Triangle Inequality
+
+For any three vertices, $\lambda(a, c) \ge \min(\lambda(a, b), \lambda(b, c))$.
+
+*Proof.* Take a minimum $a$-$c$ cut $X$ ($a \in X$, $c \notin X$). If $b \notin X$, then $X$ is also an $a$-$b$ cut, so $\lambda(a, b) \le d(X)$. If $b \in X$, then $X$ is a $b$-$c$ cut, so $\lambda(b, c) \le d(X)$. Either way the minimum is at most $d(X) = \lambda(a, c)$. $\square$
+
+By induction along a sequence $v_0, v_1, \dots, v_k$: $\lambda(v_0, v_k) \ge \min_i \lambda(v_i, v_{i+1})$.
+
+### Lemma 2: A Cut Tree Answers Every Pair By A Path Minimum
+
+If $T$ is a cut tree of $G$, then for all $s \ne t$, $\lambda(s, t)$ is the smallest weight on the path from $s$ to $t$ in $T$.
+
+*Proof.* Let the path be $s = v_0, v_1, \dots, v_k = t$. Each tree edge $v_i - v_{i+1}$ has weight $\lambda(v_i, v_{i+1})$ by the definition, so Lemma 1 gives $\lambda(s, t) \ge$ the path minimum. Conversely, remove the lightest edge $e$ of the path: the two parts of $T$ put $s$ and $t$ on different sides (the path is the only connection), and by the definition they form a cut of $G$ of weight $w(e)$. So $\lambda(s, t) \le w(e)$. $\square$
+
+### Lemma 3: Uncrossing
+
+Let $X$ be the $x$ side of a minimum $x$-$y$ cut, and let $s, t \in X$. Then some minimum $s$-$t$ cut does not split $V \setminus X$: one of its sides contains $V \setminus X$ entirely or misses it entirely.
+
+*Proof.* Take any minimum $s$-$t$ cut $Y$ with $s \in Y$.
+
+- If $y \notin Y$: by submodularity $d(Y \cap X) + d(Y \cup X) \le d(Y) + d(X)$. The set $Y \cup X$ contains $x$ but not $y$, so it is an $x$-$y$ cut and $d(Y \cup X) \ge d(X)$. Hence $d(Y \cap X) \le d(Y)$. And $Y \cap X$ contains $s$, not $t$ (as $t \notin Y$): a minimum $s$-$t$ cut that misses $V \setminus X$.
+- If $y \in Y$: apply submodularity to $Y$ and $\bar X = V \setminus X$: $d(Y \cup \bar X) + d(Y \cap \bar X) \le d(Y) + d(\bar X)$. The set $Y \cap \bar X$ contains $y$ but not $x$, so $d(Y \cap \bar X) \ge \lambda(x, y) = d(\bar X)$. Hence $d(Y \cup \bar X) \le d(Y)$, and $Y \cup \bar X$ contains $s$, not $t$ (as $t \in X$, $t \notin Y$): a minimum $s$-$t$ cut that contains $V \setminus X$. $\square$
+
+### Theorem: Every Undirected Graph Has A Cut Tree (Gomory And Hu)
+
+The original algorithm keeps a tree $\mathcal T$ whose nodes are **groups** of vertices (a partition of $V$); each tree edge carries a pair of **representatives** $a$, $b$, one from each of its two end groups. Invariant: removing the edge splits $\mathcal T$ in two, the vertices of the two halves form a minimum $a$-$b$ cut of $G$, and the edge's weight is $\lambda(a, b)$. Start with one group $V$ and no edges.
+
+**One step.** Pick a group $S$ with two vertices $s \ne t$. Removing $S$ from $\mathcal T$ leaves components; let $U_1, \dots, U_k$ be their vertex sets. Contract each $U_j$ into one vertex and compute a minimum $s$-$t$ cut $Z$ in the contracted graph. Split $S$ into $S \cap Z$ and $S \setminus Z$, join them by an edge with representatives $s$, $t$ and weight $d(Z)$, and attach each component $U_j$ to the half on its side of $Z$.
+
+*The cut found is a minimum cut of $G$.* The edge between $S$ and $U_j$ has representatives $x_j \in S$, $y_j \in U_j$, and $V \setminus U_j$ is the $x_j$ side of a minimum $x_j$-$y_j$ cut that contains $s$ and $t$. By Lemma 3, some minimum $s$-$t$ cut of $G$ does not split $U_j$; uncrossing with respect to $U_j$ only moves all of $U_j$ in or out, so doing it for $j = 1, \dots, k$ in turn gives a minimum $s$-$t$ cut that splits none of them. That cut exists in the contracted graph, and every cut of the contracted graph is a cut of $G$ of the same weight, so $d(Z) = \lambda(s, t)$. Hence the new edge satisfies the invariant.
+
+*The old edges stay valid.* The split of $\mathcal T$ at an old edge still has the same two vertex sets ($U_j$ and the rest). Only its representative $x_j$ may now be in the wrong half: if $U_j$ was attached to $S \cap Z$ but $x_j \in S \setminus Z$, the new representative is $s$, and we must show $\lambda(s, y_j) = \lambda(x_j, y_j)$. The cut $U_j$ separates $s$ from $y_j$, so $\lambda(s, y_j) \le \lambda(x_j, y_j)$. Conversely, let $W$ be any $s$-$y_j$ cut ($s \in W$, $y_j \notin W$):
+
+- if $x_j \in W$, then $W$ is an $x_j$-$y_j$ cut: $d(W) \ge \lambda(x_j, y_j)$;
+- if $t \notin W$, then $W$ is an $s$-$t$ cut: $d(W) \ge \lambda(s, t) = d(Z) \ge \lambda(x_j, y_j)$, because $Z$ separates $y_j \in U_j \subseteq Z$ from $x_j \notin Z$;
+- otherwise $t \in W$, $x_j \notin W$: submodularity with $\bar Z = V \setminus Z$ gives $d(W \cup \bar Z) \le d(W) + d(\bar Z) - d(W \cap \bar Z) \le d(W)$, since $W \cap \bar Z$ contains $t$, not $s$, so $d(W \cap \bar Z) \ge \lambda(s, t) = d(\bar Z)$. And $W \cup \bar Z$ contains $x_j$ but not $y_j$: $d(W) \ge \lambda(x_j, y_j)$.
+
+(The case where $U_j$ goes to $S \setminus Z$ and $x_j \in S \cap Z$ is the same with $t$ for $s$.) After $n - 1$ steps every group is a single vertex, the representatives are the end vertices themselves, and the invariant is exactly the definition of a cut tree. $\square$
+
+### Gusfield: The Same Splits Without Contraction
+
+Gusfield (1990) proved that the steps above can be simulated with max flows on the **original** graph and a parent array. At the start of round $s$, the vertex $t = \mathrm{parent}(s)$ and the not yet processed vertices hanging on $t$ play the role of one group; the max flow between $s$ and $t$ on all of $G$ gives a minimum $s$-$t$ cut $X$, and Lemma 3 is what lets the algorithm use $X$ as if the other groups had been contracted. The reparenting rule (vertices of $X$ on $t$ move to $s$) attaches the groups to the right half, and the swap handles the case where the edge to $t$'s own parent must move to $s$. We do not reproduce the whole proof here; the template's test checks both properties on 6000 random graphs (every pair's path minimum against brute force, and every tree edge's part against its weight), and the visualizer's test does the same on 400 more.
+
+### Counterexample: Moving Only The Later Vertices
+
+A shorter loop appears in some contest libraries: in round $s$, only vertices $i \gt s$ with parent $t$ in $X$ move to $s$, and there is no swap. Its path minima are still the correct values (Gusfield's paper proves this too: it builds a **flow-equivalent tree**), but its tree edges need not be minimum cuts. The star $3 - 4$, $1 - 4$, $4 - 2$ with weight 1:
+
+<GraphAlgoFrame def={ghLaterOnlyDef} step="last" lang="en" />
+
+Rounds 2 and 3 cut a leaf alone; round 4 finds $X = \{2, 3, 4\}$, but 2 and 3 are numbered before 4 and stay on 1. The tree is a star around 1 with weights 1, and every path minimum is 1, which is right. But the tree edge $4 - 1$ splits off $\{4\}$ alone, and in the graph $d(\{4\}) = 3$, not 1. A problem that only needs values (MCQUERY, P4897) survives this; a problem that needs the cuts themselves, or relies on the tree's shape (*Pumping Stations* recurses on the cuts), does not.
+
+## Implementation
+
+| Operation | Cost | Precondition |
+| --- | --- | --- |
+| `GomoryHu gh(n)` | $O(n)$ | vertices $1..n$ |
+| `add_edge(u, v, c)` | $O(1)$ | $c \ge 0$; parallel edges add up; $u = v$ is ignored |
+| `build()` | $n - 1$ max flows | once, after all edges |
+| `parent[v]`, `weight[v]` | | tree edge $v - $ `parent[v]` for $v \ge 2$; `parent[1] = 0` |
+| `min_cut(u, v)` | $O(n)$ | $u \ne v$; after `build()` |
+
+### The Template
+
+<CodeFromFile path="templates/graphs/gomory-hu-tree.cpp" mark="76-77,90-101,113-116" />
+
+- **Lines 76–77** restore every capacity before each max flow: the residual graph of the previous round must not leak into the next.
+- **Lines 90–93** are one round: $t$ is the current parent of $s$, and after Dinic the BFS levels tell the side $X$ (`level[v] != -1` means reachable from $s$, because the last BFS failed to reach $t$).
+- **Lines 94–95** move every vertex of $X$ that hangs on $t$ under $s$.
+- **Lines 96–101** are the swap: if the parent of $t$ is in $X$, then $s$ takes $t$'s place and the two weights are exchanged.
+- **Lines 113–116** walk $u$ and $v$ up to their meeting point and take the **minimum** weight.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/graphs/gomory-hu/mcquery.cpp" mark="127-143,149-150" />
+
+Implementation notes:
+
+- The struct is the template's; vertices are already $1..n$.
+- The counting layer: sort the tree edges from heavy to light and add them with a DSU. When an edge of weight $w$ joins parts of sizes $a$ and $b$, the $a \cdot b$ pairs it connects for the first time have path minimum exactly $w$ (every edge added before is heavier). Prefix sums over the values sorted ascending answer "at most $x$" with one `upper_bound`.
+- Self-loops never cross a cut; `add_edge` drops them. Disconnected pairs give tree edges of weight 0 by themselves.
+- Print the empty line between tests, not after the last one.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it.
+
+**1. The sum of the path instead of the minimum.**
+
+```cpp
+best += weight[u];                     // WRONG: a cut along the path is one edge, the lightest
 ```
 
-A **Gomory-Hu tree** is a weighted tree on the same vertex set such that for every pair `s, t`:
+Test: the P4897 sample prints `7 4 4` instead of `3 4 4` (mincuttree edge case 1).
 
-```text
-minCut(s, t) = minimum edge weight on the unique tree path from s to t
+**2. Not resetting the capacities between rounds.**
+
+```cpp
+long long max_flow(int s, int t) {     // WRONG: starts from the residual graph of the previous round
+    long long flow = 0;
 ```
 
-So the cut family of the original graph is compressed into one tree.
+Test: the P4897 sample prints `2 2 2` (edge case 1).
 
-The exact starter in this repo assumes:
+**3. Moving vertices without checking their parent.**
 
-- vertices are `0 .. n - 1`
-- the graph is undirected
-- capacities are `long long`
-- you want to build the cut tree itself first
-
-## From Brute Force To The Right Idea
-
-### Brute Force
-
-If the statement asks many pairwise min-cut questions, the brute-force instinct is:
-
-- pick one pair `(s, t)`
-- run max flow
-- repeat for every pair
-
-That is hopeless once the query count becomes quadratic.
-
-### The Real Compression
-
-The key theorem says:
-
-- for an undirected graph, all pairwise min-cuts can be represented by one weighted tree
-
-So the real question becomes:
-
-```text
-how do I build that tree without solving all O(n^2) pairs?
+```cpp
+if (i != s && level[i] != -1) parent[i] = s;   // WRONG: only the vertices that hang on t move
 ```
 
-The answer is:
+A vertex of $X$ that hangs on another vertex belongs to a different group. Test: MCQUERY small seed 7 differs from the brute force.
 
-- only `n - 1` max-flow runs
-- one parent array
-- and residual reachability after each cut
+**4. Moving only later vertices, or forgetting the swap.** The values may survive ([Counterexample](#counterexample-moving-only-the-later-vertices)), but the tree edges are no longer cuts. A kit that only checks values does not see it: the template's test caught both versions by checking every tree edge's part against its weight (the star is the smallest witness).
 
-### Why Residual Reachability Matters
+**5. The DSU in the wrong order.** Adding tree edges from light to heavy attributes the pairs to the wrong value.
 
-Suppose we run one max flow between vertex `s` and its current parent `p`.
+Test: MCQUERY edge case 3 (`1 1 5`, `2 2 7`, `1 2 3` on 3 vertices, queries 0, 2, 3, 4) prints `1 1 3 3` instead of `2 2 3 3`.
 
-After the flow is maximum:
+**6. Adding each undirected edge twice.** UVa 11594 gives a symmetric matrix; reading both `a[i][j]` and `a[j][i]` as edges doubles every capacity. Test: the sample (allpairsmaxflow edge case 1).
 
-- the vertices still reachable from `s` in the residual graph are exactly one side of a minimum `s-p` cut
+**7. `int` capacities.** MCQUERY's cuts reach $3000 \cdot 10^6$, and the queries $x$ go beyond $2^{31}$: `long long` for capacities, flows and queries.
 
-That reachable-side information tells us which later vertices should now live under `s` instead of under `p`.
+## Generate Tests And Compare
 
-So the max-flow value gives the cut weight, and the residual graph gives the tree-structure update.
+A Gomory–Hu solution fails on the tree rule, the reset between rounds, the path minimum and the query layer. The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
 
-## Core Invariants And Why They Work
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| MCQUERY (motivating, several tests) | every vertex subset for every pair | 7 |
+| Luogu P4897 (queries on a connected graph, vertices $0..n$) | every vertex subset for every pair | 6 |
+| UVa 11594 (the all-pairs matrix, `Case #x:`) | every vertex subset for every pair | 5 |
+| `gomory-hu-tree.cpp` | path minima against brute force; every tree edge's part against its weight | in the `.test.cpp` |
 
-## 1. The Tree Lives On The Same Vertex Set
+<CodeFromFile path="solutions/graphs/gomory-hu/mcquery.gen.cpp" mark="9-16" />
 
-The Gomory-Hu tree has:
+The marked lines are the edge list. Small inputs have 1 to 3 tests with at most 7 vertices and weights 0..6, so many cuts are equal (ties are where tree rules go wrong). Max inputs have $T = 20$, $n = 150$, $m = 3000$: random weights up to $10^6$, a dense graph on a spanning path, or two dense halves joined by one light edge.
 
-- the same vertices as the original graph
-- only `n - 1` weighted edges
+<CodeFromFile path="solutions/graphs/gomory-hu/mcquery.brute.cpp" />
 
-It is not a condensation graph or a state graph.
+Run it: `bash ../../../scripts/stress.sh mcquery 500` in `solutions/graphs/gomory-hu` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/graphs/gomory-hu-tree.cpp templates/graphs/gomory-hu-tree.test.cpp solutions/graphs/gomory-hu --max 3` from the repo root.
 
-It is a compressed certificate for all pairwise min-cuts.
+**What the kit caught.** With bugs injected on purpose: the path sum ([mistake 1](#common-mistakes)) and the missing reset ([mistake 2](#common-mistakes)) failed P4897 edge case 1, the sample; the light-to-heavy DSU ([mistake 5](#common-mistakes)) failed MCQUERY edge case 3; reparenting without the parent check ([mistake 3](#common-mistakes)) failed a small MCQUERY test (seed 7); each pipe added twice ([mistake 6](#common-mistakes)) failed UVa edge case 1. In the template test, moving only later vertices, dropping the swap and skipping the reset all failed the cut-tree check, and a path maximum instead of a minimum failed the value check.
 
-## 2. Each Iteration Solves One Parent Cut
+**When a Gomory–Hu test fails,** print the tree after each round (parent and weight of every vertex) next to the brute force's $\lambda$ of each tree edge's endpoints. A wrong value right after its round points at the flow or the reset; a value that was right and later "moves" to the wrong place points at the reparenting or the swap.
 
-Maintain a parent array.
+**Edge-case checklist for Gomory–Hu:**
 
-For each vertex `s > 0`:
+- $n = 1$ (no pairs) and $n = 2$ with no edge;
+- disconnected graphs (tree edges of weight 0);
+- self-loops and parallel edges;
+- a star and a path (the tree equals the graph);
+- many equal capacities (ties);
+- capacities whose sums pass $2^{31}$.
 
-- let `t = parent[s]`
-- compute one minimum `s-t` cut
-- store its value as the cut value for `s`
+The generators cover all of them.
 
-This does **not** yet solve every pair directly.
+## Going Deeper
 
-It builds enough local structure that the final parent edges form the global cut tree.
+The core built one cut tree and counted pairs on it. This layer adds the other query layers (a table, distinct values, the ordering problem *Pumping Stations*), the difference between cut trees and flow-equivalent trees, directed graphs and history.
+In Chinese: OI Wiki, [最小割](https://oi-wiki.org/graph/flow/min-cut/) (Chinese; the section 最小割树).
 
-## 3. Residual Reachability Decides Reparenting
+## Variants
 
-After the `s-t` max flow finishes:
+### All Pairs As A Table
 
-- let `side[v]` mean "`v` is reachable from `s` in the residual graph"
+For many queries (P4897: $Q \le 10^5$ on 501 vertices), fill an $n \times n$ table once: from each vertex $a$, one DFS over the tree carries the minimum so far. $O(n^2)$ time and memory, then $O(1)$ per query. UVa 11594 asks for the table itself.
 
-Then every later vertex currently parented by `t` but lying on the `s` side can be reparented to `s`.
+### Counting Pairs By Threshold
 
-That is the structural heart of the algorithm.
+MCQUERY's DSU layer, the [Full Solution](#full-solution-of-the-motivating-problem) above: tree edges from heavy to light, $a \cdot b$ pairs per edge. The same loop answers "the sum of $\lambda$ over all pairs" ($\sum w \cdot a \cdot b$) or "the number of pairs with $\lambda \ge x$".
 
-## 4. Tree Path Minimum Equals Original Pairwise Min Cut
+### Distinct Cut Values
 
-Once the tree is built, for every pair `u, v`:
+Luogu P4123 (CQOI 2016) asks how many different values $\lambda(s, t)$ takes. By Lemma 2 every value is the weight of some tree edge, and every tree edge's weight is the value of its endpoints. So the answer is the number of **distinct tree edge weights**: build the tree and put the weights in a set. ($N \le 850$, $M \le 8500$: 849 max flows.)
 
-```text
-minCut(u, v) = minimum edge weight on the unique path in the cut tree
+### Ordering The Vertices: Pumping Stations
+
+Codeforces 343E asks for an order $v_1, \dots, v_n$ of the vertices maximizing $\sum_i \lambda(v_i, v_{i+1})$, and the order itself ($n \le 200$, $m \le 1000$).
+
+**Claim.** The maximum is the sum of the tree's edge weights, reached by: take the lightest tree edge $e$, split the tree there into parts $A$ and $B$, order $A$ recursively, then $B$ recursively, and concatenate.
+
+*Why.* The construction gets $S_A + S_B + w(e)$: the pair at the junction crosses $e$, the global minimum, so its value is $w(e)$. For the upper bound, cut any order into maximal runs inside $A$ and inside $B$; with $k \ge 1$ switches, each switch pair has value exactly $w(e)$. Deleting the $B$ runs joins the $A$ runs into an order of $A$, and each of the $k - 1$ new junctions (counted over both sides) has value at least $w(e)$, the smallest of all. So the order's sum is at most $S_A + S_B - (k - 1) w(e) + k\, w(e)$, where $S_A$, $S_B$ bound the two restricted orders by induction. The path minima inside $A$ stay inside $A$'s subtree, so the induction is on trees alone.
+
+### Cut Tree Or Flow-Equivalent Tree
+
+Both answer values by path minima. Only a cut tree also gives, for every pair, an actual minimum cut (the part split off by the lightest path edge), and only a cut tree may be split at an edge and recursed on as the graph's cut structure. Gusfield's paper gives both methods; the template builds the cut tree, which costs nothing extra.
+
+### Directed Graphs
+
+Lemma 1 still holds for directed max flows (the same proof works), but $\lambda(s, t) \ne \lambda(t, s)$ in general: with one arc $a \to b$ of capacity 5, $\lambda(a, b) = 5$ and $\lambda(b, a) = 0$, and a tree with one weight per edge cannot hold both. Directed graphs have no cut tree; all ordered pairs need up to $n(n-1)$ max flows.
+
+### Vertex Capacities, Other Cut Functions
+
+Removing vertices instead of edges: split each vertex into an arc ([Vertex Capacities](../flow/#vertex-capacities-splitting)). The split graph is directed, so the tree is lost; for few pairs, run flows directly. Gomory and Hu's argument only used symmetry and submodularity of $d$, so the same proof gives a cut tree for every symmetric submodular cut function.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| one pair $s$, $t$ | [Maximum Flow](../flow/) |
+| the cheapest cut of the whole graph | [Global Minimum Cut](../global-min-cut/) |
+| many pairs, values only, undirected | the template + path minimum, or a table |
+| count or sum pairs by value | the template + DSU from heavy to light |
+| how many distinct values | the template + a set of weights |
+| the cuts themselves, or recursing on the tree | the template (a cut tree, not the short loop) |
+| directed graph | one max flow per ordered pair |
+
+## Special Cases And Optimizations
+
+- **Disconnected graphs.** No special case: a round whose flow is 0 creates a tree edge of weight 0. A shortcut is to build one tree per component and join them with weight 0.
+- **$n = 1$.** No round runs; `build()` keeps `parent[1] = 0`.
+- **Parallel edges and self-loops.** `add_edge` adds parallel edges as separate arc pairs (their capacities add up in every cut) and drops self-loops.
+- **Faster rounds.** Each max flow runs on the whole graph; that is the price of no contraction. When $n - 1$ flows are too slow, contracting the groups as in Gomory and Hu's original keeps the graphs smaller, at the cost of much more code.
+- **Unit capacities.** For simple unweighted graphs, faster all-pairs edge-connectivity algorithms exist (a research topic); contests stay with $n - 1$ Dinic runs, which are fast on unit capacities anyway.
+
+## Connections And History
+
+- **Max flow.** Each round is one [Maximum Flow](../flow/) plus its reachable set ([Claim 3](../flow/#claim-3-no-augmenting-path-means-maximum-flow-and-the-reachable-set-is-a-minimum-cut)).
+- **Global minimum cut.** The lightest tree edge is the global minimum cut; [Stoer–Wagner](../global-min-cut/) finds it without flows.
+- **Maximum spanning trees.** The triangle inequality makes $\lambda$ an "ultrametric-like" function: the maximum spanning tree of the complete graph weighted by $\lambda$ is a flow-equivalent tree ([Minimum Spanning Tree](../mst/), reversed).
+- **DSU and Kruskal.** The counting layer is Kruskal's loop from heavy to light ([DSU](../../data-structures/dsu/)).
+- **History.** R. E. Gomory and T. C. Hu, "Multi-terminal network flows", *Journal of the SIAM* 9(4) (1961): the triangle inequality, the uncrossing lemma and the contraction algorithm. D. Gusfield, "Very simple methods for all pairs network flow analysis", *SIAM Journal on Computing* 19(1) (1990): the contraction-free cut tree and the flow-equivalent tree.
+
+## Check Yourself
+
+1. Use the worked example's tree $1 \overset{8}{-} 3 \overset{6}{-} 5 \overset{7}{-} 2 \overset{6}{-} 4 \overset{8}{-} 6$. What are $\lambda(1, 2)$, $\lambda(4, 5)$ and $\lambda(2, 5)$? Give a minimum cut for $\lambda(1, 2)$.
+
+<Hint title="Answer">
+$\lambda(1, 2) = \min(8, 6, 7) = 6$, $\lambda(4, 5) = \min(6, 7) = 6$, $\lambda(2, 5) = 7$. For $1$ and $2$, remove the lightest path edge $3 - 5$: the part $\{1, 3\}$ is a minimum cut, $d(\{1, 3\}) = 1 + 1 + 4 = 6$.
+</Hint>
+
+2. Why can $n(n-1)/2$ pairs have at most $n - 1$ different values of $\lambda$?
+
+<Hint title="Answer">
+Every value is a path minimum in the cut tree (Lemma 2), hence the weight of one of its $n - 1$ edges.
+</Hint>
+
+3. Find the bug and a tiny input that shows it.
+
+```cpp
+for (int s = 2; s <= n; ++s) {
+    int t = parent[s];
+    weight[s] = max_flow(s, t);
+    for (int i = s + 1; i <= n; ++i)
+        if (level[i] != -1 && parent[i] == t) parent[i] = s;
+}
 ```
 
-That means the expensive graph work is over.
+<Hint title="Answer">
+This is the short loop: only later vertices move, and there is no swap. Its values are correct, so a value-only check passes; the tree is not a cut tree. On the star `3-4`, `1-4`, `4-2` (weight 1) it hangs 2, 3, 4 all on 1, and the tree edge $4 - 1$ splits off $\{4\}$, whose cut is 3, not 1.
+</Hint>
 
-Afterward, many tasks become ordinary tree problems:
+4. In a directed graph with the single arc $a \to b$ of capacity 5, what are $\lambda(a, b)$ and $\lambda(b, a)$? Why does that rule out a cut tree?
 
-- path minimum queries
-- offline threshold counting with DSU
-- divide-and-conquer or tree DP on the cut tree
+<Hint title="Answer">
+$5$ and $0$. A tree edge $a - b$ (or any path between them) has one minimum for both directions, so it cannot store two different values.
+</Hint>
 
-## Variant Chooser
+5. **Which statement fits this technique?** For each, say "Gomory–Hu" or name the better tool.
 
-### Use Plain Max Flow Instead When
+   - (a) For every pair of junctions, print the maximum flow between them (undirected pipes, $n \le 200$).
+   - (b) The maximum flow from the source 1 to the sink $n$.
+   - (c) The fewest roads to destroy so that some two cities are disconnected.
+   - (d) For each of $10^5$ queries $(u, v)$ in one-way streets, the maximum flow from $u$ to $v$.
+   - (e) How many different values does $\lambda(s, t)$ take over all pairs?
+   - (f) After each query a new pipe is added, then $\lambda(u, v)$ is asked.
 
-- only one `s-t` cut matters
-- the answer is directly one source-sink value or one cut certificate
-- the graph is directed
+<Hint title="Answer">
+(a) Gomory–Hu (UVa 11594). (b) a trap: one [Maximum Flow](../flow/). (c) a trap: [Global Minimum Cut](../global-min-cut/) (Gomory–Hu works but is slower). (d) a trap: [directed](#directed-graphs), no cut tree. (e) Gomory–Hu, the distinct tree weights (P4123). (f) a trap: the graph changes; one tree per version is $n - 1$ flows per query.
+</Hint>
 
-### Use Randomized / Global Min-Cut Instead When
+6. (Going Deeper) In *Pumping Stations*, why is the pair at the junction of the two halves worth exactly the lightest tree edge, no matter which vertices end and start the halves?
 
-- the graph is undirected
-- there is still no pairwise query layer
-- you only need one cheapest disconnection cut for the whole graph
+<Hint title="Answer">
+The two vertices lie on different sides of the lightest edge $e$, so their tree path contains $e$, and $e$ is the smallest weight in the whole tree: the path minimum is $w(e)$.
+</Hint>
 
-### Use Gomory-Hu When
+## Practice Ladder
 
-- the graph is undirected
-- many pairs matter
-- the whole trick is to pay the max-flow cost once per tree edge, not once per query pair
+Each note names the section the problem trains. Luogu and UVa have no Codeforces-style ratings: their tiers are by feel; MCQUERY is a VNOJ pick (unverified badge until the teacher confirms it).
 
-### Layer Another Tree Technique Afterward When
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Luogu', name: 'P4897 - 【模板】最小割树（Gomory-Hu Tree） (Template: Gomory-Hu Tree)', url: 'https://www.luogu.com.cn/problem/P4897', note: 'the template plus an all-pairs table (All Pairs As A Table); vertices 0..n; solved with a kit' },
+		{ judge: 'UVa', name: '11594 - All Pairs Maximum Flow', url: 'https://onlinejudge.org/external/115/11594.pdf', note: 'print the whole matrix; the input matrix is symmetric, add each pipe once (mistake 6); solved with a kit' },
+	]}
+/>
 
-- the cut tree is built, but the actual output wants:
-  - path minima
-  - threshold counting
-  - offline pair aggregation
-  - one tree DP over the cut tree
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'VNOJ', name: 'MCQUERY - MinCut Query', url: 'https://oj.vnoi.info/problem/mcquery', verified: false, note: 'the motivating problem, solved in full above (same problem: Luogu P3329 [ZJOI2011]); tree plus DSU from heavy to light' },
+		{ judge: 'Luogu', name: 'P4123 - [CQOI2016] 不同的最小割 (Distinct Minimum Cuts)', url: 'https://www.luogu.com.cn/problem/P4123', note: 'the number of distinct values is the number of distinct tree weights (Distinct Cut Values); N up to 850' },
+	]}
+/>
 
-The first repo flagship does exactly that with DSU counting:
+For *Distinct Minimum Cuts*:
 
-- [MCQUERY](../../../practice/ladders/graphs/gomory-hu/mcquery/)
+<Hint n={1}>
+Every $\lambda(s, t)$ is the path minimum of the tree, so it is the weight of some tree edge. Is every tree edge weight also some $\lambda$?
+</Hint>
 
-## Exact Starter Route In This Repo
+<Hint n={2}>
+Yes: the weight of the tree edge $v - \mathrm{parent}(v)$ is $\lambda(v, \mathrm{parent}(v))$. Build the tree (849 max flows) and count distinct weights.
+</Hint>
 
-- starter template: [`gomory-hu-tree.cpp`](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/gomory-hu-tree.cpp)
-- exact contract:
-  - build one Gomory-Hu tree for an undirected weighted graph
-  - return the parent/cut structure and the final tree edges
-  - leave heavy query handling to the caller
-- flagship solved rep: [MCQUERY](../../../practice/ladders/graphs/gomory-hu/mcquery/)
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '343E - Pumping Stations', url: 'https://codeforces.com/problemset/problem/343/E', rating: '2900', note: 'maximize the sum of λ over consecutive pairs of an order (Ordering The Vertices); needs a real cut tree' },
+	]}
+/>
 
-What the starter does **not** try to do yet:
+For *Pumping Stations*:
 
-- directed cut trees
-- weighted matching reductions
-- lower-bound or min-cost variants
-- one generic all-in-one query layer
+<Hint n={1}>
+Every term of the sum is a path minimum in the cut tree. Which value can the term that crosses the lightest tree edge have?
+</Hint>
 
-## Representative Solved Example
+<Hint n={2}>
+Exactly that lightest weight. Recurse: order one side of the lightest edge, then the other; the answer is the sum of all tree weights ([proof](#ordering-the-vertices-pumping-stations)).
+</Hint>
 
-- [MCQUERY](../../../practice/ladders/graphs/gomory-hu/mcquery/): build a Gomory-Hu tree once, then count unordered pairs by path-minimum threshold using DSU over tree edges
+## Summary And Contest Checklist
 
-## Common Pitfalls
+<Aside type="tip" title="Gomory–Hu Tree: contest checklist">
 
-- forgetting the graph must be undirected
-- rebuilding one flow network but failing to include both directed residual arcs for every undirected edge copy
-- reading residual reachability from the wrong source side
-- treating the final tree edge weights like additive path sums instead of **path minima**
-- overclaiming that the starter already solves fast path-min queries by itself
+**Key takeaways:**
 
-## References And Repo Anchors
+- $\lambda(a, c) \ge \min(\lambda(a, b), \lambda(b, c))$, so all pairs fit in one tree: $\lambda(s, t)$ = the **minimum** weight on the tree path ([Lemma 2](#lemma-2-a-cut-tree-answers-every-pair-by-a-path-minimum)).
+- $n - 1$ max flows: in round $s$, cut $s$ from its parent $t$; vertices of $X$ on $t$ move to $s$; if $\mathrm{parent}(t) \in X$, swap.
+- Minimum cuts can be chosen not to cross earlier ones ([Lemma 3](#lemma-3-uncrossing)): that is why one flow per edge suffices.
+- After the tree: path minimum, an $n \times n$ table, DSU from heavy to light, distinct weights.
 
-Research sweep refreshed on `2026-04-25`.
+**Recognition cues:** "every pair", "$Q$ queries of minimum cut / maximum flow", "count pairs with cut at most $x$", undirected, $n$ in the hundreds.
 
-Primary / course:
+**Core to know by heart:**
 
-- [Gomory and Hu - Multi-terminal network flows](https://web.mit.edu/tabbott/www/papers/gomory-hu.pdf)
-- [UC Davis advanced algorithms notes](https://www.cs.ucdavis.edu/~martel/222b/)
+```cpp
+for (int s = 2; s <= n; ++s) {
+    int t = parent[s];
+    long long f = max_flow(s, t);                 // fresh capacities; X = reachable from s
+    weight[s] = f;
+    for (int i = 1; i <= n; ++i) if (i != s && inX(i) && parent[i] == t) parent[i] = s;
+    if (parent[t] && inX(parent[t])) parent[s] = parent[t], parent[t] = s, weight[s] = weight[t], weight[t] = f;
+}
+```
 
-Practice:
+**Before submitting:**
 
-- [Library Checker - Gomory-Hu Tree](https://judge.yosupo.jp/problem/gomory_hu_tree)
-- [MCQUERY](../../../practice/ladders/graphs/gomory-hu/mcquery/)
-- [Pumping Stations](https://codeforces.com/problemset/problem/343/E)
+- reset capacities each round ([mistake 2](#common-mistakes)); path **minimum** ([mistake 1](#common-mistakes));
+- move only vertices whose parent is $t$ ([mistake 3](#common-mistakes)); keep the swap ([mistake 4](#common-mistakes));
+- DSU from heavy to light ([mistake 5](#common-mistakes)); symmetric input added once ([mistake 6](#common-mistakes));
+- `long long`; 0-based vertices shifted once; empty lines between tests.
 
-Repo anchors:
+**Limits ↔ complexity:** $n - 1$ flows on the whole graph; $n \le 500$ with $m$ in the thousands is fine; queries $O(n)$ each, or $O(1)$ after an $O(n^2)$ table.
 
-- practice ladder: [Gomory-Hu ladder](../../../practice/ladders/graphs/gomory-hu/)
-- starter template: [`gomory-hu-tree.cpp`](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/gomory-hu-tree.cpp)
-- solved rep: [MCQUERY](../../../practice/ladders/graphs/gomory-hu/mcquery/)
-- prerequisite flow engine: [Maximum Flow](../flow/)
-- notebook refresher: [Graph cheatsheet](../../../notebook/graph-cheatsheet/)
+</Aside>
 
-## Related Topics
+<TeacherNote>
+**45-minute lesson.**
 
-- [Maximum Flow](../flow/)
-- [Flow With Lower Bounds](../flow-lower-bounds/)
-- [Min-Cost Flow](../min-cost-flow/)
-- [Trees](../trees/)
+1. (5 min) UVa 11594 on the board: "every pair" and $n(n-1)/2$ max flows. Students list all $\lambda$ for a small graph and notice repeated values.
+2. (10 min) Lemma 1 and the idea "a tree with path minima"; Lemma 2.
+3. (15 min) The worked example rounds 1–3 by hand; then the visualizer for rounds 4–6 and the swap.
+4. (10 min) Code the template; the counting layer of MCQUERY.
+5. (5 min) Common mistakes 1, 2 and 5 with their tiny tests.
+
+**Homework:** Luogu P4897, Check Yourself 1–3.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Submodularity and Lemma 3 (uncrossing) with a picture of two crossing cuts.
+7. (15 min) Gomory and Hu's contraction proof; why representatives may change.
+8. (10 min) The short loop on the star: values right, cuts wrong.
+9. (5 min) Run the kits; inject mistakes 1–3.
+
+**Homework:** MCQUERY, UVa 11594, Luogu P4123; strong students solve CF 343E and prove the order claim.
+
+**Board example:** the 6-vertex network; rounds give $6, 8, 6, 7, 8$; the swap in round 5; final path $1 - 3 - 5 - 2 - 4 - 6$ with weights $8, 6, 7, 6, 8$.
+
+**Questions to ask:** "Why is the side of $s$ not just $\{s\}$ in round 1?" "Why must 5 go between 2 and 3?" "Why does the counting DSU go from heavy to light?" "Why is there no tree for one-way streets?"
+
+**Typical mistakes:** Common Mistakes 1 (sum), 2 (no reset), 3 (parent check), 5 (DSU order).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- R. E. Gomory, T. C. Hu, [Multi-terminal network flows](https://web.mit.edu/tabbott/www/papers/gomory-hu.pdf), *Journal of the SIAM* 9(4) (1961) 551–570 (the 6-vertex example, the contraction algorithm).
+- D. Gusfield, Very simple methods for all pairs network flow analysis, *SIAM Journal on Computing* 19(1) (1990) 143–155.
+- UC Davis ECS 222B, [course page (C. Martel)](https://www.cs.ucdavis.edu/~martel/222b/).
+- Codeforces, [343E Pumping Stations](https://codeforces.com/problemset/problem/343/E) and its editorial.
+
+**Repo anchors:**
+
+- Template: [gomory-hu-tree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/gomory-hu-tree.cpp) with its `.test.cpp`
+- [Gomory–Hu ladder](../../../practice/ladders/graphs/gomory-hu/): [MCQUERY](../../../practice/ladders/graphs/gomory-hu/mcquery/), [Template: Gomory-Hu Tree](../../../practice/ladders/graphs/gomory-hu/mincuttree/), [All Pairs Maximum Flow](../../../practice/ladders/graphs/gomory-hu/allpairsmaxflow/)
+- [Gomory-Hu hot sheet](../../../notebook/gomory-hu-hot-sheet/), [Flow hot sheet](../../../notebook/flow-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Global Minimum Cut](../global-min-cut/) (one cut without flows), [Min-Cut Modeling](../min-cut-modeling/) (turning choices into cuts), [Flow With Lower Bounds](../flow-lower-bounds/).

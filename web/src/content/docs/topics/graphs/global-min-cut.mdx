@@ -1,253 +1,621 @@
 ---
-title: "Randomized / Global Min-Cut"
-description: "This lane is for the moment cut reasoning is clearly the right family, but the statement does not give you a source and sink."
+title: "Global Minimum Cut"
+description: "The cheapest set of edges whose removal disconnects an undirected weighted graph, with no source and no sink given: Stoer–Wagner's maximum-adjacency phases in O(n^3) with a full proof, then Karger's random contraction, its 2/(n(n-1)) success bound and Karger–Stein."
 level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 40
+fullMinutes: 85
 prerequisites:
   - topics/graphs/flow
 related:
-  - topics/graphs/graph-modeling
   - topics/graphs/gomory-hu
-  - topics/graphs/trees
+  - topics/graphs/min-cut-modeling
+  - topics/graphs/bridges-articulation
+  - topics/graphs/mst
+  - topics/data-structures/dsu
+  - topics/advanced/randomized-algorithms
+  - topics/advanced/probabilistic-analysis-tail-bounds
+templates:
+  - templates/graphs/stoer-wagner-global-mincut.cpp
+  - templates/graphs/karger-min-cut.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType technique), wave 4c. Kept from the old page: the scope (undirected, non-negative weights, no s and t, one global partition), Stoer–Wagner first and Karger as the randomized sibling, the phase / contraction / best-phase-cut picture (now proved), the witness side and its non-uniqueness, parallel edges add up, anti-cues (directed graphs, one fixed s-t pair -> max flow, many pairs -> Gomory–Hu), the chooser (-> Variant Chooser), the POJ 2914 note, both references (algs4 GlobalMincut, MIT 6.856J lecture notes). Correctness fixes: (1) the old page stated 'the last vertex of a phase gives a minimum s-t cut' and 'any global minimum cut is the phase cut or survives contraction' without proof; Why It Works now proves the contraction lemma and the Stoer–Wagner lemma (active vertices); (2) the old template was 0-based and erased rows and columns of a vector matrix inside the phase loop; the new one is 1-based (vertices 1..n), keeps a merged flag, returns {value, sorted side}, and its test checks the side's cut weight; (3) the old solution of POJ 2914 had its own copy of the code; now the template's struct verbatim, input shifted by +1 once; (4) the old page said Karger 'keeps enough trials so the cut survives with high probability' with no bound: Going Deeper proves 2 / (n (n - 1)) per trial, the number of minimum cuts, and Karger–Stein's Omega(1 / log n). New: templates/graphs/karger-min-cut.cpp (weighted contraction by exponential clocks + Kruskal) with a test that also catches uniform edge choice. Roadmap: cite CP-Algorithms Stoer–Wagner (done, References). Figure plan: overview yes (the phase that finds the cut 4), step figures 6 (graph-algo frames of the template run on Stoer and Wagner's 8-vertex example), counterexample figure yes (index order answers 10 instead of 1), visualizer yes (StoerWagnerViz: keys, order, cut of the phase, contraction shown on the original drawing). Every printed number is asserted in viz/global-min-cut/stoer-wagner.test.ts (phase cuts 5 7 7 4 8 7 5, orders, 400 random graphs against brute force). Kits: globalmincut (POJ 2914, 8 edge, 3 max shapes), stoerwagner (Luogu P5632, 7 edge, 3 max shapes), bombdivide (UVa 10989, 6 edge, max: 10 complete graphs on 150 cities); template tests (20000 random graphs, n = 500 with weights near 10^9; Karger 1500 random graphs and single-trial success rates). Max tests at most 0.29 s after the first run. Statements checked 2026-12-03: POJ 2914 (fetched), UVa 10989 (official PDF), Luogu P5632 (saved copy), HDU 3691 (fetched). VNOJ: none (no VNOI Wiki article on global minimum cuts). Few contest problems use a global minimum cut; the ladder says so instead of padding."
 ---
 
-This lane is for the moment cut reasoning is clearly the right family, but the statement does **not** give you a source and sink.
+import GraphAlgoFrame from '~/components/viz/engines/graph-algo/GraphAlgoFrame.svelte';
+import StoerWagnerViz from '~/components/viz/global-min-cut/StoerWagnerViz.svelte';
+import { swDef, swFrames, swIndexDef } from '~/components/viz/global-min-cut/stoer-wagner';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-Instead, the graph is:
+export const ix = swFrames();
 
-- undirected
-- weighted
-- and the objective is the cheapest edge cut that disconnects the graph in **any** nontrivial way
+*Core route (40 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (85 min):* the whole page.
 
-The repo's exact first route for this family is:
-
-- starter -> [stoer-wagner-global-mincut.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/stoer-wagner-global-mincut.cpp)
-- flagship note -> [Minimum Cut](../../../practice/ladders/graphs/global-min-cut/globalmincut/)
-- compare point -> [Maximum Flow](../flow/)
-- compare point -> [Gomory-Hu Tree](../gomory-hu/)
-
-This lane intentionally teaches the **deterministic Stoer-Wagner route first**.
-
-Randomized Karger / Karger-Stein ideas still belong to this family, but they are taught here as sibling worldview and stretch, not as the first starter contract.
+A network of cities and roads, each road with a cost to destroy. What is the cheapest way to cut the network into two pieces, **any** two pieces? Maximum flow answers this for one fixed pair: separate $s$ from $t$. Here nobody names $s$ and $t$, and trying every pair costs $n - 1$ max flows. Stoer and Wagner found a way to get one minimum $s$-$t$ cut **for free** per round, for a pair the algorithm chooses itself, and then merge that pair. After $n - 1$ rounds the best cut seen is the answer.
 
 ## At A Glance
 
-- **Use when:** one undirected weighted graph asks for the minimum cut over all nonempty proper vertex partitions, with no designated `s` or `t`
-- **Core worldview:** repeatedly grow one maximum-adjacency order, treat the last vertex as one minimum `s-t` cut of the current contracted graph, and keep the best phase cut across all contractions
-- **Main tools:** cut phases, vertex contraction, adjacency-weight accumulation, and one witness side
-- **Typical complexity:** `O(n^3)` with the dense contest-friendly Stoer-Wagner implementation
-- **Main trap:** defaulting to "run max flow for every pair" even though the statement only wants one global cut and no pairwise query layer
+- **Use when:** an **undirected** graph with non-negative edge weights; "remove roads of least total cost so that some two cities are no longer connected"; "the minimum cut of the graph"; "the edge connectivity"; no source and no sink in the statement; $n$ up to about 600 (dense) or a few thousand with a sparse variant.
+- **Do not use when:**
+  - one pair $s$, $t$ must be separated: [Maximum Flow](../flow/) (max-flow min-cut);
+  - the minimum cut of **many** pairs is asked: [Gomory–Hu Tree](../gomory-hu/);
+  - the graph is **directed**: a different problem ([Variants](#directed-graphs)); Stoer–Wagner needs symmetry;
+  - vertices, not edges, are removed: vertex connectivity by split vertices and flows ([Maximum Flow, vertex capacities](../flow/#vertex-capacities-splitting));
+  - only "is there a single edge whose removal disconnects?": bridges, $O(n + m)$ ([Bridges And Articulation Points](../bridges-articulation/)).
+- **Key idea:** a **phase** grows a set $A$, each time adding the vertex most tightly connected to $A$ (largest **key** = total weight to $A$). If $s$, $t$ are the last two vertices added, then $t$ against the rest is a **minimum $s$-$t$ cut**. Either the global minimum cut separates $s$ and $t$ (then it is this cut of the phase), or it does not (then merging $s$ and $t$ loses nothing). Repeat $n - 1$ times, keep the smallest cut of a phase.
+- **Complexity:** $O(n^3)$ time with an adjacency matrix ($n - 1$ phases of $O(n^2)$), memory $O(n^2)$: two matrices of `long long`, 4 MB for $n = 500$ ([numbers](#how-far-it-scales)). Karger's random contraction: $O(m \log m)$ per trial, about $n^2 \ln n / 2$ trials for high probability.
+- **Template:** [stoer-wagner-global-mincut.cpp](#the-template): `StoerWagner sw(n)`, `sw.add_edge(u, v, w)`, `auto [value, side] = sw.min_cut()`. **Convention:** vertices $1..n$ as read from the input; undirected; parallel edges add up; `long long` weights. Randomized sibling: [karger-min-cut.cpp](#karger-random-contraction).
+- **Main trap:** growing the phase in an order other than "largest key first"; taking the maximum instead of the **sum** of the weights to $A$; overwriting parallel edges instead of adding them ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. find a global minimum cut and one side of it in $O(n^3)$;
+  2. prove why the cut of a phase is a minimum $s$-$t$ cut and why contracting is safe;
+  3. solve POJ 2914 and stress-test it;
+  4. (Going Deeper) analyze Karger's random contraction and Karger–Stein, and handle directed and sparse versions.
 
-Strong contest signals:
+## Before You Start
 
-- "remove edges of minimum total weight so the graph becomes disconnected"
-- "minimum cut of an undirected weighted graph"
-- "there is no source and sink in the statement"
-- "the answer is one global partition value, not many pairwise min-cuts"
+- **Cuts and max flow** ([Maximum Flow](../flow/)): an $s$-$t$ cut, its weight, and the max-flow min-cut theorem ([Claim 3](../flow/#claim-3-no-augmenting-path-means-maximum-flow-and-the-reachable-set-is-a-minimum-cut)); an undirected edge is two arcs ([undirected edges](../flow/#undirected-edges)).
+- **Adjacency matrix:** `w[u][v]` holds the total weight between $u$ and $v$; parallel edges add into one entry.
+- **Disjoint sets** ([DSU](../../data-structures/dsu/)): for Karger's algorithm, merging vertices in random order is Kruskal's loop.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the graph is directed -> this starter is the wrong family boundary
-- one particular `s-t` separation matters -> [Maximum Flow](../flow/)
-- many pairwise min-cuts on the same graph matter -> [Gomory-Hu Tree](../gomory-hu/)
-- costs, lower bounds, or transport dominate more than the cut family itself
-- **Practice ladder:** [Randomized / Global Min-Cut Ladder](../../../practice/ladders/graphs/global-min-cut/)
+1. In the path $1 - 2 - 3$ with weights $5$ and $2$, what is the minimum cut separating $1$ from $3$?
+2. Why is the minimum $s$-$t$ cut of an undirected graph at most the weighted degree of $s$?
+3. How many different ways are there to split $n$ labeled vertices into two nonempty sides?
 
-## Prerequisites
+<Hint title="Answers">
+1. $2$: remove the edge $2 - 3$; the side of $1$ is $\{1, 2\}$.
+2. The side $\{s\}$ alone is an $s$-$t$ cut, and its weight is the weighted degree of $s$.
+3. $2^{n-1} - 1$: each subset and its complement are the same split, and the empty side is not allowed.
+</Hint>
 
-- [Maximum Flow](../flow/)
-- [Graph Modeling](../graph-modeling/)
+**Key terms**
 
-Helpful neighboring topics:
+- **cut** $(S, V \setminus S)$ with both sides nonempty; its **weight** $w(S, V \setminus S)$ is the total weight of the edges with one end on each side.
+- **global minimum cut** $\lambda(G)$: the smallest weight over all cuts; for weights 1 it is the **edge connectivity**.
+- **$s$-$t$ cut:** a cut with $s$ and $t$ on different sides; $\lambda(s, t)$ is the smallest one.
+- **contraction** of $s$ and $t$: replace them by one **super-vertex**, add up the parallel edges, drop the edge between them.
+- **key** of a vertex $v$ during a phase: $w(A, v)$, the total weight between $v$ and the set $A$ built so far.
+- **maximum adjacency order:** the order in which a phase adds the vertices, each time the one with the largest key.
+- **cut of the phase:** the last vertex $t$ of the phase against all the others; its weight is the key of $t$.
 
-- [Gomory-Hu Tree](../gomory-hu/)
-- [Trees](../trees/) once the cut family escalates into a cut tree
+## Motivating Problem: Minimum Cut
 
-## Problem Model And Notation
+> An undirected graph has $N$ vertices; between two vertices there may be several edges. What is the minimum cut of the graph: how many edges must be removed at least to split it into two parts?
+>
+> Input: several test cases until the end of the file. Each starts with $N$ and $M$ ($2 \le N \le 500$, $0 \le M \le N(N-1)/2$), then $M$ lines `A B C` ($0 \le A, B \lt N$, $A \ne B$, $C \gt 0$): there are $C$ edges between $A$ and $B$. Output: one line per test case with the minimum cut; if the graph is disconnected, print 0. Time limit 10 s (5 s per test case), memory 64 MB.
 
-We work with one **undirected weighted graph**:
+This is [POJ 2914 Minimum Cut](http://poj.org/problem?id=2914) (Baidu Star 2006 Semifinal). The statement gives no upper bound for $C$; the solution reads it as `long long`.
 
-$$
-G = (V, E), \quad |V| = n
-$$
+| Sample input | Sample output |
+| --- | --- |
+| `3 3`<br />`0 1 1`<br />`1 2 1`<br />`2 0 1`<br />`4 3`<br />`0 1 1`<br />`1 2 1`<br />`2 3 1`<br />`8 14`<br />`0 1 1`<br />`0 2 1`<br />`0 3 1`<br />`1 2 1`<br />`1 3 1`<br />`2 3 1`<br />`4 5 1`<br />`4 6 1`<br />`4 7 1`<br />`5 6 1`<br />`5 7 1`<br />`6 7 1`<br />`4 0 1`<br />`7 3 1` | `2`<br />`1`<br />`2` |
 
-with nonnegative edge weights.
+By hand: the triangle needs 2 removals (every vertex has degree 2 and any split cuts two edges). The path $0 - 1 - 2 - 3$ falls apart after one removal. The third graph is two complete graphs on four vertices, $\{0, 1, 2, 3\}$ and $\{4, 5, 6, 7\}$, joined by the edges $4 - 0$ and $7 - 3$: removing those two splits it, and every split of a $K_4$ costs at least 3.
 
-A cut is a partition:
+## From Brute Force To The Idea
 
-$$
-(S, V \setminus S)
-$$
+### Notation
 
-where both sides are nonempty.
-
-Its weight is the total weight of edges crossing the partition:
-
-$$
-w(S, V \setminus S).
-$$
-
-The **global minimum cut** is:
+$G = (V, E)$ is undirected with $n$ vertices and weights $w(e) \ge 0$; for vertex sets $X$, $Y$, $w(X, Y)$ is the total weight of the edges between them. A cut is $(S, V \setminus S)$ with $\varnothing \ne S \ne V$, and
 
 $$
 \lambda(G) = \min_{\varnothing \ne S \subsetneq V} w(S, V \setminus S).
 $$
 
-Unlike plain max-flow:
+### Brute Force
 
-- no source is fixed
-- no sink is fixed
-- and the optimum may separate any pair of vertices
+Try every split: $2^{n-1} - 1$ of them, each costing $O(m)$. Fine for $n \le 20$, hopeless for $n = 500$. The kits use it as the reference.
 
-## From Brute Force To The Right Idea
+### Using Max Flow
 
-### The Wrong First Instinct
+Fix vertex $1$. The global minimum cut puts some vertex $t$ on the other side of $1$, so
 
-If cut extraction from max flow is already familiar, the first instinct is often:
+$$
+\lambda(G) = \min_{t \ne 1} \lambda(1, t),
+$$
 
-- choose one pair `(s, t)`
-- run max flow / min cut
-- repeat for many pairs
+which is $n - 1$ max flows. With $n = 500$ and $125\,000$ edges that is 499 Dinic runs on a dense network: too slow for the 5 s limit, and much more code than needed.
 
-That is the wrong shape here.
+### The Idea: One Free Minimum s-t Cut Per Phase
 
-This problem does **not** ask for one designated pair, and it does not yet ask for the whole all-pairs cut structure either.
+Max flow spends all its effort on a pair we chose. Stoer and Wagner turn this around: a cheap greedy pass (a **phase**) produces some pair $s$, $t$ **and** a minimum $s$-$t$ cut for that pair, without any flow.
 
-### The Right Compression
+1. Start a set $A$ with any vertex. Repeatedly add to $A$ the vertex outside $A$ with the largest key $w(A, v)$.
+2. Let $s$ and $t$ be the last two vertices added. The cut $(\{t\}, V \setminus \{t\})$, of weight $\mathrm{key}(t)$, is a minimum $s$-$t$ cut ([Lemma 2](#lemma-2-the-cut-of-the-phase-is-a-minimum-s-t-cut)).
+3. The global minimum cut either separates $s$ and $t$, and then it is no better than this cut of the phase, or it keeps them together, and then it survives when $s$ and $t$ are merged ([Lemma 1](#lemma-1-contracting-two-vertices)).
+4. So record the cut of the phase, contract $t$ into $s$, and repeat on $n - 1$ vertices. After $n - 1$ phases one super-vertex is left; the answer is the smallest cut recorded.
 
-Stoer-Wagner says:
+The picture shows the phase that finds the answer in the worked example: the super-vertex $3$ (it already contains $4$, $7$ and $8$) is added last, and its key 4 is the cut $\{3, 4, 7, 8\}$ against the rest.
 
-- in the current contracted graph, one carefully built phase reveals one minimum cut separating the last two phase vertices
-- after recording that phase cut, contract those two vertices
-- the global answer is the minimum phase cut seen across all contractions
+<GraphAlgoFrame def={swDef} step={ix.best} lang="en" />
 
-So the whole problem becomes:
+### How Far It Scales
 
-- grow a maximum-adjacency order
-- harvest one phase cut
-- contract
-- repeat
+| Quantity | Formula | POJ 2914 ($n = 500$) | Luogu P5632 ($n = 600$) |
+| --- | --- | --- | --- |
+| phases | $n - 1$ | 499 | 599 |
+| key scans | about $n^3 / 2$ reads and $n^3 / 2$ additions | $6 \cdot 10^7$ each | $10^8$ each |
+| memory | two $(n + 1)^2$ matrices of `long long` | 4 MB | 5.8 MB |
+| measured, densest kit test | | 0.17 s | 0.29 s |
 
-### Where Randomization Fits
+Measured with `clang++ -O2` on the kit's max tests (a complete graph, two dense halves, a tree or a path), after the first run. The matrix version does not care how many edges there are, so it is the right choice for dense graphs; for $n$ in the thousands and few edges, see the heap version in [Special Cases](#special-cases-and-optimizations).
 
-Karger and Karger-Stein belong to this same family:
+## Worked Example, Step By Step
 
-- repeatedly contract random edges
-- keep enough trials so the global min-cut survives with high probability
+The graph is the 8-vertex example from Stoer and Wagner's paper: a top row $1, 2, 3, 4$ and a bottom row $5, 6, 7, 8$. Each phase starts with the smallest-numbered remaining super-vertex (all keys are 0 at the start, the template takes the first). Numbers under a vertex are its key `k=`; a faded vertex shows `∈r`, the super-vertex it was merged into.
 
-That randomized worldview matters, especially in theory-first treatments.
+### Step 1: The First Vertex
 
-But the repo teaches Stoer-Wagner first because it is:
+<GraphAlgoFrame def={swDef} step={ix.first} lang="en" />
 
-- exact
-- deterministic
-- easy to smoke-test against brute force
-- and cleaner as a first contest retrieval route
+**What to notice:** $A = \{1\}$. The keys of the neighbors become their edge weights: $\mathrm{key}(2) = 2$, $\mathrm{key}(5) = 3$; everything else is 0.
 
-## Core Invariants And Why They Work
+### Step 2: The Most Tightly Connected Vertex Joins
 
-### 1. A Phase Grows The Set By Maximum Adjacency
+<GraphAlgoFrame def={swDef} step={ix.second} lang="en" />
 
-Inside one phase, maintain a growing set `A`.
+**What to notice:** $5$ has the larger key (3) and joins. Keys only grow: $\mathrm{key}(2) = 2 + 2 = 4$ (edges to $1$ and $5$), $\mathrm{key}(6) = 3$. The phase continues $2$ (key 4), $6$ (key 5), $3$ (key 3), $4$ (key 4), $7$ (key 5), $8$.
 
-Each step adds the vertex outside `A` with largest total edge weight into `A`.
+### Step 3: The Cut Of The First Phase
 
-This is the maximum-adjacency ordering.
+<GraphAlgoFrame def={swDef} step={ix.cut1} lang="en" />
 
-### 2. The Last Vertex Of The Phase Gives One Minimum `s-t` Cut
+**What to notice:** the last vertex is $t = 8$, the one before it $s = 7$. The cut of the phase is $\{8\}$ against the rest, weight $\mathrm{key}(8) = 2 + 3 = 5$: the best so far. Now $8$ is merged into $7$; the edges $4 - 8$ and $4 - 7$ become one edge of weight 4 between $4$ and the super-vertex $7$.
 
-If `s` is the second-last added vertex and `t` is the last added vertex, then the weight accumulated on `t` at the end of the phase equals one minimum `s-t` cut in the current contracted graph.
+### Step 4: The Second Phase
 
-That phase cut is a legitimate candidate for the global minimum cut.
+<GraphAlgoFrame def={swDef} step={ix.cut2} lang="en" />
 
-### 3. Contracting `s` And `t` Preserves The Remaining Search Space
+**What to notice:** the same order $1, 5, 2, 6, 3, 4$, then the super-vertex $7$ last with key 7: the cut $\{7, 8\}$ has weight $2 + 2 + 2 + 1 = 7$, worse than 5. The best stays 5; $7$ is merged into $4$.
 
-After one phase:
+### Step 5: The Phase That Finds The Answer
 
-- record the phase-cut value
-- merge the last two vertices
-- continue on the contracted graph
+<GraphAlgoFrame def={swDef} step={ix.best} lang="en" />
 
-Any global minimum cut is either:
+**What to notice:** phase 3 gave 7 and merged $4$ into $3$. In phase 4 the super-vertex $3 = \{3, 4, 7, 8\}$ is added last with key 4: only $2 - 3$ (weight 3) and $6 - 7$ (weight 1) leave it. New best, 4.
 
-- exactly the phase cut just found
-- or still survives in the contracted graph
+### Step 6: The Answer
 
-That is why keeping the best phase cut across all rounds is sufficient.
+<GraphAlgoFrame def={swDef} step={ix.last} lang="en" />
 
-### 4. The Starter Can Return One Witness Side
+**What to notice:** the remaining phases give 8, 7 and 5. The answer is the smallest cut of a phase, 4, with side $\{3, 4, 7, 8\}$. The cuts of the seven phases were $5, 7, 7, 4, 8, 7, 5$: the answer can appear in any phase, so all of them must be checked.
 
-The dense starter keeps track of which original vertices live inside each contracted super-node.
+## Guided Exercise
 
-So when a new best phase cut appears, the repo starter can return:
+The visualizer opens on the worked example. Edit the edges (`u-v:w`, vertices 1..10, weights 0..20) and press Run; predict before stepping.
 
-- the cut value
-- and one side of one optimal partition
+1. Before stepping: in phase 1, which vertex is added third, and with which key?
+2. In phase 2, why is the super-vertex $7$ added last, and why is its key exactly the weight of the cut $\{7, 8\}$?
+3. Enter `1-3:10 2-4:10 3-4:1`. Write down every phase: its order, $s$, $t$ and its cut.
+4. Enter `n=4 1-2:5 3-4:5` (two separate edges). In which phase does the answer 0 appear?
+5. Enter the triangle `1-2:3 2-3:4 1-3:5`. Predict the answer and its side before running.
 
-The side is **not unique** in general.
+<StoerWagnerViz client:visible lang="en" />
 
-## Variant Chooser
+<Hint title="Check 1">
+After $1$ and $5$: $\mathrm{key}(2) = 4$ (2 from $1$, 2 from $5$), $\mathrm{key}(6) = 3$. So $2$ comes third with key 4.
+</Hint>
 
-### Use Maximum Flow Instead When
+<Hint title="Check 2">
+Once $8$ is inside $7$, the super-vertex has edges $3 - 7$ (2), $4 - \{7, 8\}$ ($2 + 2$) and $6 - 7$ (1). When it is added last, every other vertex is in $A$, so its key is the total weight of all its edges: the weight of the cut. Being last is the rule of the phase, not a choice.
+</Hint>
 
-- one designated `s-t` cut matters
-- the statement asks for throughput, disjoint paths, or one cut certificate
-- the graph is directed
+<Hint title="Check 3">
+Phase 1: order $1, 3, 4, 2$ (keys 10, 1, 10); $s = 4$, $t = 2$, cut 10 ($\{2\}$); merge $2$ into $4$. Phase 2: order $1, 3, 4$; the super-vertex $4 = \{2, 4\}$ comes last with key 1: cut 1. Phase 3: cut 10. Answer 1, side $\{2, 4\}$.
+</Hint>
 
-### Use Randomized / Global Min-Cut When
+<Hint title="Check 4">
+Phase 1: $1$, then $2$ (key 5); now $3$ and $4$ both have key 0, $3$ is taken, then $4$ with key 5: cut 5, merge $4$ into $3$. Phase 2: $1$, $2$, then the super-vertex $3$ with key 0: cut 0. A disconnected graph needs no special case.
+</Hint>
 
-- the graph is undirected
-- the task wants one global cut value or one witness partition
-- there is no pairwise query layer afterward
+<Hint title="Check 5">
+The weighted degrees are $8$, $7$, $9$, and in a triangle every cut is one vertex against two: the answer is 7 with side $\{2\}$. Phase 1 runs $1$, $3$ (key 5), $2$ (key $3 + 4 = 7$): its cut is already the answer.
+</Hint>
 
-### Use Gomory-Hu Instead When
+## Why It Works
 
-- the graph is undirected
-- many pairwise min-cuts matter
-- the real goal is to compress those many cuts into one tree
+### Lemma 1: Contracting Two Vertices
 
-### Use Randomized Karger / Karger-Stein As A Sibling When
+For any two vertices $s$, $t$,
 
-- the statement or source explicitly wants randomized global min-cut thinking
-- you care about the contraction-survival proof picture
-- or the deterministic dense-matrix route is no longer the teaching lens you want
+$$
+\lambda(G) = \min\bigl(\lambda(s, t),\ \lambda(G / st)\bigr),
+$$
 
-## Exact Starter Route In This Repo
+where $G / st$ merges $s$ and $t$ (parallel edges added, the edge $s - t$ dropped).
 
-- starter template: [`stoer-wagner-global-mincut.cpp`](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/stoer-wagner-global-mincut.cpp)
-- exact contract:
-  - vertices are `0 .. n - 1`
-  - the graph is undirected
-  - edge weights are nonnegative `long long`
-  - parallel edges are accumulated by repeated `add_edge`
-  - `solve()` returns the cut value plus one side mask of an optimal partition
-  - for `n <= 1`, the repo convention returns cut value `0`
-- flagship solved rep: [Minimum Cut](../../../practice/ladders/graphs/global-min-cut/globalmincut/)
+*Proof.* Every cut of $G$ either separates $s$ and $t$, and then it is an $s$-$t$ cut, of weight at least $\lambda(s, t)$, or puts them on the same side, and then it is a cut of $G / st$ with the same weight (only the edges between $s$ and $t$ disappear, and they never cross such a cut). Conversely, the minimum $s$-$t$ cut and every cut of $G / st$ (unmerged) are cuts of $G$. So both sides of the equation are the minimum over the same set of cuts. $\square$
 
-What the starter does **not** try to do yet:
+### Lemma 2: The Cut Of The Phase Is A Minimum s-t Cut
 
-- directed min-cut families
-- all-pairs cut compression
-- randomized repeated-trial Karger implementations
-- dynamic edge updates
+Let a phase add the vertices in the order $v_1, v_2, \dots, v_k$, each time a vertex with the largest key, and let $s = v_{k-1}$, $t = v_k$. Write $A_v$ for the set of vertices added before $v$. Then for **every** $s$-$t$ cut $C$, $w(A_t, t) \le w(C)$. Since $w(A_t, t) = \mathrm{key}(t)$ is the weight of the cut $(\{t\}, V \setminus \{t\})$, that cut is a minimum $s$-$t$ cut.
 
-## Representative Solved Example
+*Proof.* Fix an $s$-$t$ cut $C$. Call a vertex $v \ne v_1$ **active** if $v$ and the vertex added just before it lie on different sides of $C$; $t$ is active because $s$ and $t$ are separated. For a vertex $v$ let $C_v$ be the weight of the edges of $C$ with both ends in $A_v \cup \{v\}$. We show $w(A_v, v) \le C_v$ for every active $v$, by induction over the active vertices in order.
 
-- [Minimum Cut](../../../practice/ladders/graphs/global-min-cut/globalmincut/): classic undirected weighted global min-cut benchmark where Stoer-Wagner is the clean first route
+- For the first active vertex $v$, all of $A_v$ lies on one side (no switch happened before $v$) and $v$ on the other, so every edge between $A_v$ and $v$ crosses $C$: $w(A_v, v) = C_v$.
+- Let $u$ be the next active vertex after $v$. Then
+  $$
+  w(A_u, u) = w(A_v, u) + w(A_u \setminus A_v, u) \le w(A_v, v) + w(A_u \setminus A_v, u) \le C_v + w(A_u \setminus A_v, u) \le C_u.
+  $$
+  The first inequality is the phase rule: when $v$ was chosen, $u$ was also outside $A_v$, so $\mathrm{key}(v) = w(A_v, v) \ge w(A_v, u)$. The second is the induction hypothesis. For the last one: no vertex between $v$ and $u$ is active, so $v$ and everything added after it up to just before $u$ lie on $v$'s side, and $u$ on the other. Every edge from $A_u \setminus A_v$ to $u$ therefore crosses $C$; these edges are counted in $C_u$ but not in $C_v$ (they end at $u$).
 
-## Common Pitfalls
+Applying this to $t$, the last active vertex: $w(A_t, t) \le C_t = w(C)$, because $A_t \cup \{t\}$ is all of $V$. $\square$
 
-- treating a global cut problem like one `s-t` cut with a guessed pair
-- forgetting the graph must be undirected
-- overwriting parallel edges instead of summing them
-- assuming the returned witness side is unique
-- overclaiming that the starter already teaches the randomized contraction route
+Ties do not matter: the proof only uses $w(A_v, v) \ge w(A_v, u)$ for $u$ added after $v$, which any tie-breaking keeps.
 
-## References And Repo Anchors
+### The Algorithm Is Correct
 
-Research sweep refreshed on `2026-04-25`.
+By induction on the number of super-vertices. With one phase on $G$ we get $s$, $t$ and a cut of weight $\lambda(s, t)$ (Lemma 2); the remaining phases run on $G / st$ and, by induction, find $\lambda(G / st)$. The smallest recorded cut is $\min(\lambda(s, t), \lambda(G / st)) = \lambda(G)$ by Lemma 1. Every recorded value is the weight of a real cut of $G$ (the side is the group of original vertices inside $t$), so the side returned is a minimum cut.
 
-- paper: [Stoer-Wagner algorithm reference](https://algs4.cs.princeton.edu/code/javadoc/edu/princeton/cs/algs4/GlobalMincut.html)
-- randomized-side notes: [MIT 6.856J Randomized Algorithms - lecture 16 notes (Minimum Cut)](https://ocw.mit.edu/courses/6-856j-randomized-algorithms-fall-2002/resources/n16/)
-- exact quick sheet: [Global Min-Cut hot sheet](../../../notebook/global-min-cut-hot-sheet/)
-- flow-family compare point: [Flow hot sheet](../../../notebook/flow-hot-sheet/)
-- cut-tree follow-up: [Gomory-Hu Tree](../gomory-hu/)
+**Complexity.** Phase $i$ has $n - i + 1$ super-vertices; each addition scans all $n$ slots for the maximum and updates the keys, so a phase costs $O(n^2)$ and all $n - 1$ phases $O(n^3)$. Contracting is one row and one column, $O(n)$.
+
+### Counterexample: Any Other Order
+
+The order matters. Take $1 - 3$ (weight 10), $2 - 4$ (weight 10), $3 - 4$ (weight 1): the minimum cut is 1, $\{1, 3\}$ against $\{2, 4\}$. A phase that adds the vertices in index order ends with $s = 3$, $t = 4$; its cut is $\{4\}$ with weight 11, and contracting $3$ and $4$ destroys the only cut of weight 1. The later phases find 20 and then 10, so index order answers 10.
+
+<GraphAlgoFrame def={swIndexDef} step="last" lang="en" />
+
+The maximum-adjacency phase adds $1, 3, 4, 2$ instead (key of $3$ is 10, then $4$ has key 1 against $2$'s 0, then $2$ has key 10), so its last pair is $4, 2$: they are on the same side of the minimum cut, and merging them is safe. The proof of Lemma 2 fails for index order exactly at the first inequality: $4$ was added while $2$ had a larger key.
+
+## Implementation
+
+| Operation | Cost | Precondition |
+| --- | --- | --- |
+| `StoerWagner sw(n)` | $O(n^2)$ memory | vertices $1..n$ |
+| `add_edge(u, v, w)` | $O(1)$ | $w \ge 0$; parallel edges add up; $u = v$ is ignored |
+| `min_cut()` | $O(n^3)$ | $n \ge 2$ (else returns `{0, {}}`); works on a copy, may be called again |
+
+### The Template
+
+<CodeFromFile path="templates/graphs/stoer-wagner-global-mincut.cpp" mark="29-33,43-55,56,57-60" />
+
+- **Lines 29–33** store the graph as a matrix; `+=` makes parallel edges add up.
+- **Lines 43–55** are one phase: `alive` super-vertices remain; each round picks the unmerged vertex outside $A$ with the largest key (line 50), adds it, and adds its weights to the keys of the others (line 54). `s` and `t` remember the last two.
+- **Line 56** records the cut of the phase, $\mathrm{key}(t)$, and the original vertices inside $t$ as the side.
+- **Lines 57–60** contract $t$ into $s$: the group, the row and the column of $s$ grow by those of $t$, and $t$ is marked merged.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/graphs/global-min-cut/globalmincut.cpp" mark="62-75" />
+
+Implementation notes:
+
+- The struct is the template's; `main` shifts the 0-based input once (`a + 1`, `b + 1`) and reads test cases until `scanf` fails.
+- "$C$ edges between $A$ and $B$" is one edge of weight $C$; the same pair on two lines just adds up.
+- A disconnected graph gives 0 by itself: some phase adds a super-vertex with key 0 last.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it.
+
+**1. Adding vertices in any order.**
+
+```cpp
+if (!merged[v] && !in_a[v] && sel == 0) sel = v;   // WRONG: the first free vertex, not the largest key
+```
+
+The cut of a phase is then a cut but not a minimum $s$-$t$ cut, and the contraction can merge the two sides of the answer. Test: `0 2 10`, `1 3 10`, `2 3 1` prints 10 instead of 1 (POJ kit edge case 4); the worked example prints 5 instead of 4.
+
+**2. The key as a maximum instead of a sum.**
+
+```cpp
+key[v] = max(key[v], g[sel][v]);                    // WRONG: the key is the total weight to A
+```
+
+Test: the samples print `1 1 1` instead of `2 1 2` (edge case 1).
+
+**3. Overwriting parallel edges.**
+
+```cpp
+w[u][v] = c;  w[v][u] = c;                          // WRONG: a second line for the same pair replaces the first
+```
+
+Test: `1 0 2`, `0 1 3`, `1 0 4` and `2 1 12` on three vertices: the answer is $2 + 3 + 4 = 9$, the wrong code prints 4 (edge case 8).
+
+**4. Contracting only one direction.**
+
+```cpp
+for (int v = 1; v <= n; ++v) g[s][v] += g[t][v];   // WRONG: g[v][s] is read later and stays old
+```
+
+Test: the samples print `1 1 1` (edge case 1).
+
+**5. `int` weights.** Six vertices joined pairwise by $10^9$ edges each have minimum cut $5 \cdot 10^9$ (edge case 7): keys and the answer need `long long`.
+
+**6. Reading the cut before the phase ends.** The cut of the phase is the key of the **last** vertex when it is added; the key of the second-to-last vertex is a different number with no guarantee.
+
+## Generate Tests And Compare
+
+A global-cut solution fails on the order of a phase, on parallel edges, on disconnected graphs and on overflow. The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| POJ 2914 (motivating, several cases per file) | every vertex subset | 8 |
+| Luogu P5632 (connected, $n \le 600$) | every vertex subset | 7 |
+| UVa 10989 (`Case #x:`) | every vertex subset | 6 |
+| `stoer-wagner-global-mincut.cpp` | every subset, and the side's cut weight | in the `.test.cpp` |
+| `karger-min-cut.cpp` | every subset; single-trial success rates | in the `.test.cpp` |
+
+<CodeFromFile path="solutions/graphs/global-min-cut/globalmincut.gen.cpp" mark="11-19" />
+
+The marked lines are the edge list. Small inputs have up to 4 test cases with 2–9 vertices, weights 1, 1–5, or a planted light cut between two random halves; some pairs appear twice. Max inputs have $N = 500$: every pair (124 750 lines), two dense halves joined by a few light lines, or a tree plus 20 000 lines with weights up to $10^9$.
+
+<CodeFromFile path="solutions/graphs/global-min-cut/globalmincut.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh globalmincut 500` in `solutions/graphs/global-min-cut` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/graphs/stoer-wagner-global-mincut.cpp templates/graphs/stoer-wagner-global-mincut.test.cpp templates/graphs/karger-min-cut.cpp templates/graphs/karger-min-cut.test.cpp solutions/graphs/global-min-cut --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: index order ([mistake 1](#common-mistakes)) failed POJ edge case 4 (the counterexample) while the samples still passed; the key as a maximum ([mistake 2](#common-mistakes)) and the one-directional contraction ([mistake 4](#common-mistakes)) failed edge case 1, the samples; overwritten parallel edges ([mistake 3](#common-mistakes)) failed edge case 8. In the template test, index order failed a random graph (expected 0, got 1); recording the group of $s$ instead of $t$ as the side and overwriting parallel edges both broke the side check (the side's cut weight differed from the value). In Karger's test, choosing edges uniformly instead of by weight failed the single-trial success rate on the weighted two-path graph, and contracting down to one part instead of two failed the comparison with brute force.
+
+**When a global-cut test fails,** print each phase: its order, the keys at the time each vertex was added, $s$, $t$ and the cut. Compare with the brute force's best side: if the best side was split by a contraction, the order is wrong (mistake 1); if a phase cut is not the weight of its side, the keys or the contraction are wrong (mistakes 2–4).
+
+**Edge-case checklist for global cuts:**
+
+- $n = 2$ with no edge (0) and with one edge; a disconnected graph (0);
+- a single vertex of small degree (a star, a path end);
+- parallel edges, given in both directions;
+- the counterexample above (the order matters);
+- weights near $10^9$ with many edges (`long long`).
+
+The generators cover all of them.
+
+## Going Deeper
+
+The core solved one dense, undirected graph deterministically. This layer adds Karger's randomized contraction with its probability bound, the number of minimum cuts, Karger–Stein, directed graphs, sparse graphs, and how this page connects to Gomory–Hu trees.
+In Chinese: OI Wiki, [Stoer-Wagner 算法](https://oi-wiki.org/graph/stoer-wagner/) (Chinese).
+
+## Variants
+
+### Karger: Random Contraction
+
+Karger's algorithm (1993) is a different, randomized route to the same answer:
+
+1. While more than two super-vertices remain, pick an edge at random **with probability proportional to its weight** and contract it (self-loops disappear).
+2. The edges between the last two super-vertices form a cut. Repeat the whole thing $T$ times and keep the best.
+
+<CodeFromFile path="templates/graphs/karger-min-cut.cpp" mark="39-47,54-59,60-62,69-76" />
+
+- **Lines 39–47** give every edge a random "clock" $-\ln U / w$ (exponential with rate $w$) and sort by it. Among the edges still present, the one whose clock rings first is edge $e$ with probability $w(e) / \sum w$, and that stays true after any contraction because exponential clocks are memoryless. So contracting in clock order, skipping edges that became self-loops, is exactly Karger's random choice.
+- **Lines 54–59** contract with a DSU (Kruskal's loop) until two parts remain; **lines 60–62** add up the crossing weights. **Lines 69–76** repeat.
+
+**Claim (Karger).** A fixed minimum cut $C$ survives one trial with probability at least $\dfrac{2}{n(n-1)}$.
+
+*Proof.* Let $\lambda = w(C)$. Every vertex has weighted degree at least $\lambda$ (the single vertex is a cut), so the total weight is $W \ge n\lambda / 2$, and the first contracted edge lies in $C$ with probability $\lambda / W \le 2/n$. Contracting never creates new cuts (every cut of the contracted graph is a cut of $G$), so if $C$ survived until $i$ super-vertices remain, its weight is still the minimum and the same argument gives probability at most $2/i$ of hitting it next. The trial stops at 2 super-vertices, so
+
+$$
+\Pr[C \text{ survives}] \ge \prod_{i=3}^{n} \left(1 - \frac{2}{i}\right) = \prod_{i=3}^{n} \frac{i-2}{i} = \frac{2}{n(n-1)}. \qquad \square
+$$
+
+With $T$ independent trials the failure probability is at most $(1 - \frac{2}{n(n-1)})^T \le e^{-2T/(n(n-1))}$: for $n = 100$ and failure below $10^{-6}$, $T \approx 68\,000$ trials. The template's test measures a single-trial success rate of about 0.21 on the worked example, far above the bound $1/28$.
+
+**Corollary: at most $\binom{n}{2}$ minimum cuts.** The events "minimum cut $C$ is the output" are disjoint and each has probability at least $2/(n(n-1))$, so there are at most $n(n-1)/2$ minimum cuts. A cycle on $n$ vertices has exactly that many (any two of its edges), so the bound is tight.
+
+**When to use it.** Rarely as the contest solution: Stoer–Wagner is exact and faster for one cut. Karger's view is useful for counting or listing near-minimum cuts, and as the standard first example of a randomized algorithm with a provable success probability ([Randomized Algorithms](../../advanced/randomized-algorithms/), [tail bounds](../../advanced/probabilistic-analysis-tail-bounds/)).
+
+### Karger–Stein
+
+Most failures happen near the end, when few super-vertices remain and $2/i$ is large. Karger and Stein (1996) contract only down to $\lceil 1 + n / \sqrt{2} \rceil$ super-vertices, where the survival probability is still at least $\frac{t(t-1)}{n(n-1)} \ge \frac{1}{2}$, then recurse **twice** on that graph and keep the better result.
+
+- **Time:** $T(n) = 2\,T(n / \sqrt{2}) + O(n^2)$, so $O(n^2 \log n)$ per run.
+- **Success:** let $p_k$ be the success probability at recursion depth $k$ from the bottom. One branch succeeds with probability at least $p_k / 2$, so $p_{k+1} \ge 1 - (1 - p_k / 2)^2 = p_k - p_k^2 / 4$. By induction $p_k \ge 1/(k+1)$: the map $x \mapsto x - x^2/4$ is increasing on $[0, 1]$, and $\frac{1}{k+1} - \frac{1}{4(k+1)^2} \ge \frac{1}{k+2}$ because $4(k + 1) \ge k + 2$. The depth is $\log_{\sqrt 2} n = 2 \log_2 n$, so one run succeeds with probability $\Omega(1 / \log n)$.
+- **Total:** $O(\log^2 n)$ runs bring the failure probability below $1/n$: $O(n^2 \log^3 n)$.
+
+Reading only: Karger (2000) finds the minimum cut in $O(m \log^3 n)$ with tree packings, and Kawarabayashi and Thorup (2015) gave a deterministic near-linear algorithm for simple unweighted graphs.
+
+### A Fixed Vertex And n − 1 Flows
+
+$\lambda(G) = \min_{t \ne 1} \lambda(1, t)$, since vertex $1$ is on one side of every cut. This is $n - 1$ max flows: fine for small $n$ or when a flow template is all you have. HDU 3691 *Nubulsa Expo* asks for $\min_t \lambda(S, t)$ with a given entrance $S$: whatever $S$ is, that minimum is the global minimum cut.
+
+### Directed Graphs
+
+For a directed graph, "remove arcs so that the graph is no longer strongly connected" asks for $\min_{S} w(\text{arcs leaving } S)$. Stoer–Wagner does not apply (Lemma 2 needs $w(A, v)$ to be symmetric). Fix vertex $1$: the answer is $\min_{t \ne 1} \min(\lambda(1, t), \lambda(t, 1))$, $2(n - 1)$ max flows; Hao and Orlin (1994) do all of them in the time of one push-relabel run.
+
+### Unweighted Graphs And Small Connectivity
+
+With weights 1, $\lambda$ is the edge connectivity. Asking only "is $\lambda \ge 2$?" is a bridge search, $O(n + m)$ ([Bridges And Articulation Points](../bridges-articulation/)); "is $\lambda \ge 3$?" has linear-time algorithms too (3-edge-connected components, Library Checker *Three-Edge-Connected Components*). Removing **vertices** instead of edges is vertex connectivity: split every vertex into an arc of capacity 1 and use flows ([Maximum Flow, vertex capacities](../flow/#vertex-capacities-splitting)).
+
+### All Pairs: Gomory–Hu
+
+If the statement asks for $\lambda(s, t)$ for many pairs, build a [Gomory–Hu Tree](../gomory-hu/) with $n - 1$ max flows; its lightest edge is the global minimum cut too, so it also solves this page's problem, just more slowly.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| undirected, dense, one global cut | Stoer–Wagner, the template |
+| undirected, sparse, $n$ in the thousands | Stoer–Wagner with a heap ([Special Cases](#special-cases-and-optimizations)) |
+| a randomized method, counting or sampling near-minimum cuts | [Karger](#karger-random-contraction), [Karger–Stein](#kargerstein) |
+| one given pair $s$, $t$ | [Maximum Flow](../flow/) |
+| minimum cut for many pairs | [Gomory–Hu Tree](../gomory-hu/) |
+| directed graph | [$2(n - 1)$ max flows](#directed-graphs) |
+| "is there a bridge?" | [Bridges And Articulation Points](../bridges-articulation/) |
+| remove vertices, not edges | flows with split vertices |
+
+## Special Cases And Optimizations
+
+- **Sparse graphs.** With adjacency lists and a max-heap of keys (lazy deletion), a phase costs $O(m \log n)$, so the whole algorithm $O(nm \log n)$; a Fibonacci heap gives Stoer and Wagner's bound $O(nm + n^2 \log n)$.
+- **Disconnected graphs.** The answer is 0, and the algorithm finds it without a special case; a BFS first is a cheap shortcut.
+- **Early exit.** If some cut of a phase is 0 (or reaches a known lower bound, such as 1 for a connected unweighted graph), stop.
+- **Self-loops** never cross a cut; `add_edge` ignores them.
+- **The side is not unique.** The template returns the side found first; other minimum cuts may exist (a cycle has $\binom{n}{2}$). A problem that asks for a specific one needs its own rule.
+- **Weights 0** are allowed: such edges change nothing.
+
+## Connections And History
+
+- **Max flow.** Lemma 2 gives a minimum $s$-$t$ cut without a flow; combined with Lemma 1 it replaces $n - 1$ max flows ([Maximum Flow](../flow/)). The cut values of all pairs at once are the [Gomory–Hu Tree](../gomory-hu/).
+- **Prim's algorithm.** A phase looks like Prim's algorithm with "largest total weight to the tree" instead of "lightest single edge" ([Minimum Spanning Tree](../mst/)).
+- **Kruskal and DSU.** Karger's contraction in clock order is Kruskal's loop on random keys ([DSU](../../data-structures/dsu/)).
+- **History.** H. Nagamochi and T. Ibaraki (1992) found the first flow-free deterministic algorithm, using maximum adjacency orderings; M. Stoer and F. Wagner, "A simple min-cut algorithm", *Journal of the ACM* 44(4) (1997), simplified it to the phases on this page. D. R. Karger, "Global min-cuts in RNC, and other ramifications of a simple min-cut algorithm", SODA 1993; D. R. Karger and C. Stein, "A new approach to the minimum cut problem", *Journal of the ACM* 43(4) (1996); J. Hao and J. B. Orlin, directed minimum cuts (1994).
+
+## Check Yourself
+
+1. Run one phase by hand on the triangle $1 - 2$ (3), $2 - 3$ (4), $1 - 3$ (5), starting with $1$. Which pair is contracted, and what are the cuts of the two phases?
+
+<Hint title="Answer">
+Phase 1: $A = \{1\}$; keys $2: 3$, $3: 5$, so $3$ joins; $\mathrm{key}(2) = 3 + 4 = 7$; $2$ is last. Cut 7 ($\{2\}$), $s = 3$, $t = 2$, merge $2$ into $3$. Phase 2: $1$ and the super-vertex $\{2, 3\}$ with key $3 + 5 = 8$. Answer $\min(7, 8) = 7$.
+</Hint>
+
+2. Can Stoer–Wagner ever print a value **smaller** than the true minimum cut? Can it print a larger one if the order is wrong?
+
+<Hint title="Answer">
+Never smaller: every recorded value is the weight of a real cut (the group inside $t$ against the rest). With a wrong order it can print a larger value: the cut of a phase may not be a minimum $s$-$t$ cut, and the contraction can merge two vertices on opposite sides of every minimum cut ([counterexample](#counterexample-any-other-order)).
+</Hint>
+
+3. Find the bug and a tiny input that shows it.
+
+```cpp
+for (int k = 0; k < alive; ++k) {
+    int sel = /* largest key */;
+    in_a[sel] = 1;
+    s = t, t = sel;
+    if (k == alive - 2) best = min(best, key[sel]);
+    for (int v = 1; v <= n; ++v) if (!merged[v] && !in_a[v]) key[v] += g[sel][v];
+}
+```
+
+<Hint title="Answer">
+It records the key of $s$, the second-to-last vertex, at the moment $s$ is added: the weight from $s$ to the vertices before it, which is not a cut at all. Two vertices joined by one edge of weight 5: the only phase adds $1$ (key 0) and then $2$, the code records $\mathrm{key}(1) = 0$ and prints 0 instead of 5. On the triangle of question 1 it records 5 and then 0, and prints 0 instead of 7.
+</Hint>
+
+4. How many minimum cuts does a cycle on 6 vertices with all weights 1 have? What does that say about Karger's bound?
+
+<Hint title="Answer">
+Any two of the 6 edges: $\binom{6}{2} = 15 = \binom{n}{2}$, so the bound "at most $\binom{n}{2}$ minimum cuts" is tight, and so is the success probability $2/(n(n-1))$ for a fixed one of them.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "global minimum cut" or name the better tool.
+
+   - (a) Destroy roads of least total cost so that some two cities can no longer reach each other.
+   - (b) Destroy roads of least total cost so that city 1 cannot reach city $n$.
+   - (c) For 10 000 queries $(u, v)$, the cheapest set of roads separating $u$ from $v$.
+   - (d) One-way streets: the fewest streets to close so that the city is no longer strongly connected.
+   - (e) The fewest junctions to close so that the road network falls apart.
+   - (f) Is there a single road whose closing disconnects the city?
+
+<Hint title="Answer">
+(a) global minimum cut (Stoer–Wagner). (b) a trap: one $s$-$t$ cut, [Maximum Flow](../flow/). (c) a trap: [Gomory–Hu Tree](../gomory-hu/). (d) a trap: [directed](#directed-graphs), $2(n - 1)$ max flows. (e) a trap: vertex connectivity, flows with split vertices. (f) a trap: a bridge search ([Bridges And Articulation Points](../bridges-articulation/)).
+</Hint>
+
+6. (Going Deeper) Why does Karger–Stein stop contracting at about $n / \sqrt{2}$ super-vertices and not, say, at $n / 2$?
+
+<Hint title="Answer">
+Contracting from $n$ to $t$ super-vertices keeps a fixed minimum cut with probability at least $\frac{t(t-1)}{n(n-1)}$. With $t \approx n/\sqrt{2}$ this is about $1/2$, so two independent branches give a constant chance at each level while the work only doubles as $n$ shrinks by $\sqrt 2$ (the $O(n^2)$ term then gives $O(n^2 \log n)$). Stopping at $n/2$ keeps the cut with probability only about $1/4$ per branch, and two branches no longer keep the success probability at $\Omega(1/\log n)$.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Few contest problems use a global minimum cut on its own: most are template problems, so the ladder is short. No VNOJ problem fits (the VNOI Wiki has no article on global minimum cuts). Luogu and HDU have no Codeforces-style ratings: their tiers are by feel.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'POJ', name: '2914 - Minimum Cut', url: 'http://poj.org/problem?id=2914', note: 'the motivating problem, solved in full above; several test cases, 0-based input, parallel edges' },
+		{ judge: 'Luogu', name: 'P5632 - 【模板】Stoer-Wagner (Template: Stoer-Wagner)', url: 'https://www.luogu.com.cn/problem/P5632', note: 'n up to 600 in 1 s: the O(n^3) template exactly; solved with a kit (How Far It Scales)' },
+		{ judge: 'UVa', name: '10989 - Bomb, Divide and Conquer', url: 'https://onlinejudge.org/external/109/10989.pdf', note: '"some pair of cities with no path" is a global cut; Case #x output; solved with a kit' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'HDU', name: '3691 - Nubulsa Expo', url: 'https://acm.hdu.edu.cn/showproblem.php?pid=3691', note: 'choose the exit t to minimize the max flow from a fixed entrance: the minimum over t is the global minimum cut (A Fixed Vertex And n − 1 Flows); up to 50 000 parallel roads' },
+	]}
+/>
+
+For *Nubulsa Expo*:
+
+<Hint n={1}>
+The max flow from $S$ to $t$ equals the minimum $S$-$t$ cut. Minimizing it over every exit $t$ means: the cheapest cut that has $S$ on one side and anything on the other.
+</Hint>
+
+<Hint n={2}>
+Every cut has $S$ on some side, so that minimum is the global minimum cut, and $S$ does not matter. Run Stoer–Wagner on $N \le 300$ vertices; add up the parallel roads.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Global Minimum Cut: contest checklist">
+
+**Key takeaways:**
+
+- A phase adds the vertex with the largest total weight to $A$; the last vertex $t$ alone is a minimum $s$-$t$ cut ([Lemma 2](#lemma-2-the-cut-of-the-phase-is-a-minimum-s-t-cut)).
+- $\lambda(G) = \min(\lambda(s, t), \lambda(G / st))$: record the cut of the phase, merge $t$ into $s$ ([Lemma 1](#lemma-1-contracting-two-vertices)).
+- $n - 1$ phases, answer = smallest cut of a phase; $O(n^3)$, $O(n^2)$ memory.
+- Karger: one trial keeps a minimum cut with probability $\ge 2/(n(n-1))$; at most $\binom{n}{2}$ minimum cuts.
+
+**Recognition cues:** "some pair can no longer reach each other"; "the minimum cut of the graph"; "edge connectivity"; no $s$ and $t$; undirected.
+
+**Core to know by heart:**
+
+```cpp
+for (int alive = n; alive > 1; --alive) {
+    // key = 0; grow A: pick the largest key, then key[v] += g[sel][v]
+    best = min(best, key[t]);                     // cut of the phase
+    for (v) g[s][v] += g[t][v], g[v][s] = g[s][v];  // merge t into s
+}
+```
+
+**Before submitting:**
+
+- largest key first ([mistake 1](#common-mistakes)); keys are sums ([mistake 2](#common-mistakes));
+- parallel edges with `+=` ([mistake 3](#common-mistakes)); contract row **and** column ([mistake 4](#common-mistakes));
+- `long long`; 0-based input shifted once; a disconnected graph prints 0.
+
+**Limits ↔ complexity:** $n \le 600$ dense: $O(n^3)$ matrix; $n$ in the thousands, sparse: heap version; many pairs: Gomory–Hu.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) POJ 2914 sample 3 on the board: two $K_4$'s joined by two edges. Students guess the cut and why trying every pair with max flow is slow.
+2. (10 min) Lemma 1 (every cut separates $s$, $t$ or not) and the idea "one free minimum $s$-$t$ cut per phase".
+3. (10 min) The worked example phase 1 by hand: keys, order, cut 5.
+4. (10 min) The visualizer: phases 2–4, the cut 4; then the counterexample with index order.
+5. (10 min) Code the template; mistakes 1–3 with their tiny tests.
+
+**Homework:** POJ 2914, Check Yourself 1–3.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Lemma 2 with active vertices; why ties do not matter.
+7. (15 min) Karger: the $2/(n(n-1))$ bound, the number of minimum cuts, the cycle.
+8. (5 min) Karger–Stein's recursion in one picture.
+9. (10 min) Run the kits; inject mistakes 1–4.
+
+**Homework:** Luogu P5632, UVa 10989, HDU 3691; strong students prove the Karger–Stein bound $p_k \ge 1/(k+1)$.
+
+**Board example:** the 8-vertex graph, phase 1 order $1, 5, 2, 6, 3, 4, 7, 8$ with keys 3, 4, 5, 3, 4, 5, 5; phase cuts $5, 7, 7, 4, 8, 7, 5$.
+
+**Questions to ask:** "Why can a phase cut never be smaller than the answer?" "What does the contraction lose?" "Why must the key be a sum?" "Why is the answer of Nubulsa Expo independent of the entrance?"
+
+**Typical mistakes:** Common Mistakes 1 (order), 2 (max instead of sum), 3 (parallel edges), 4 (one-sided contraction).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- CP-Algorithms, [Stoer-Wagner algorithm](https://cp-algorithms.com/graph/stoer_wagner_mincut.html).
+- M. Stoer, F. Wagner, A simple min-cut algorithm, *Journal of the ACM* 44(4) (1997) 585–591 (the phases, Lemma 2, the 8-vertex example).
+- D. R. Karger, C. Stein, A new approach to the minimum cut problem, *Journal of the ACM* 43(4) (1996) 601–640.
+- J. Kleinberg, É. Tardos, *Algorithm Design*, §13.2 "Finding the Global Minimum Cut" (Karger's contraction and the number of minimum cuts).
+- MIT 6.856J Randomized Algorithms, [lecture 16 notes (Minimum Cut)](https://ocw.mit.edu/courses/6-856j-randomized-algorithms-fall-2002/resources/n16/).
+- Princeton algs4, [GlobalMincut](https://algs4.cs.princeton.edu/code/javadoc/edu/princeton/cs/algs4/GlobalMincut.html) (a reference implementation of Stoer–Wagner).
+
+**Repo anchors:**
+
+- Templates: [stoer-wagner-global-mincut.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/stoer-wagner-global-mincut.cpp) and [karger-min-cut.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/karger-min-cut.cpp), each with its `.test.cpp`
+- [Global Min-Cut ladder](../../../practice/ladders/graphs/global-min-cut/): [Minimum Cut](../../../practice/ladders/graphs/global-min-cut/globalmincut/), [Template: Stoer-Wagner](../../../practice/ladders/graphs/global-min-cut/stoerwagner/), [Bomb, Divide and Conquer](../../../practice/ladders/graphs/global-min-cut/bombdivide/)
+- [Global Min-Cut hot sheet](../../../notebook/global-min-cut-hot-sheet/), [Flow hot sheet](../../../notebook/flow-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Gomory–Hu Tree](../gomory-hu/) (the minimum cut of every pair with $n - 1$ max flows), [Min-Cut Modeling](../min-cut-modeling/) (turning choices into $s$-$t$ cuts), [Randomized Algorithms](../../advanced/randomized-algorithms/).

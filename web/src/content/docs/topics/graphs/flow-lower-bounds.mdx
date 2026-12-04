@@ -1,528 +1,661 @@
 ---
 title: "Flow With Lower Bounds"
-description: "This lane starts when plain max flow stops being expressive enough."
+description: "Flows where every edge must carry at least l and at most c units: pre-send the lower bounds, turn the imbalances into a super source and a super sink, and run one max flow. Feasible circulation (Reactor Cooling) in full, Hoffman's circulation theorem, then maximum and minimum s-t flow with lower bounds, costs, and the classic applications."
 level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 95
 prerequisites:
   - topics/graphs/flow
 related:
-  - topics/graphs/graph-modeling
   - topics/graphs/min-cost-flow
+  - topics/graphs/min-cut-modeling
+  - topics/graphs/path-cover-dilworth
+  - topics/graphs/graph-modeling
   - topics/graphs/matching
+  - topics/advanced/optimization-and-duality
+templates:
+  - templates/graphs/flow-lower-bounds.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (pageType technique), wave 4c. Kept from the old page: the scope (lower and upper bounds, feasible circulation, lower-bounded s-t flow by a closing edge t -> s, required minimum F), the reduction (pre-send l, balances, SS / TT, one saturating max flow, f = l + extra), the sign convention, 'feasibility first, costs later', integrality, the three worked examples (balanced cycle -> Guided Exercise 3 and edge case 7; one imbalanced vertex -> Guided Exercise 4 and edge case 5; s-t closing edge -> Variants), the tradeoff table and chooser (-> Variant Chooser), anti-cues, every reference and repo anchor. Correctness fixes: (1) the old claim 'feasible circulation <=> one saturating max flow' had no proof; Why It Works now proves the bijection (Lemma 1), Hoffman's theorem with the exact identity need - cut(A) = l(into A) - c(out of A) (Lemma 3), and the s-t and max / min reductions; (2) a single closing edge t -> s only allows s-t values >= 0: the template adds t -> s and s -> t (the template test found a random instance whose only flows have value -2); (3) the old template was 0-based and Reactor Cooling's solution 1-based with its own copy: now one 1-based template (vertices 1..n, SS = n + 1, TT = n + 2), self-loop safe Dinic arcs, max_flow / min_flow returning optional; (4) 'required minimum F via lower bound F on t -> s' kept, with the max / min flow methods that the old page only named. Added: motivating problem with the statement checked against the saved Codeforces acmsguru 194 page and LOJ 115 (2026-12-03), overview figure, How Far It Scales (under 1 MB at the limits), 6 step figures, visualizer LowerBoundsViz (bespoke on kit/stepper DemoPlayer + the graph-algo stage: pre-send, auxiliary network, the template's Dinic, recovery or the violating set A), counterexample figure (capacities 2: every single vertex passes, the set {2, 3} fails), variants (supplies and demands, feasible s-t flow, maximum and minimum flow with lower bounds, costs and min-cost circulation, vertex bounds), special cases, connections and history (Hoffman 1960, Kleinberg-Tardos 7.7, Dilworth on edges). Figure plan: overview yes, step figures 6, visualizer yes, counterexample figure yes; every number asserted in viz/flow-lower-bounds/lowerbounds.test.ts (balances, need 2, the two paths, flows 1 2 3 2 1 1, A = {2, 3} with 3 > 2, 400 random networks vs brute force, need - flow = l(in A) - c(out A)). Kits: reactorcooling (8 edge, 3 max shapes, checker), maxflowlowerbounds (LOJ 116, 8 edge, 3 max shapes), skislopes (Luogu P4843, 7 edge, 4 max shapes, brute force by Dilworth on edges); template test 6000 random instances of all three modes vs brute force plus a 30000-edge chain. Max tests at most 0.14 s. Injected bugs: see Generate Tests And Compare. Statements checked 2026-12-03 against saved copies: Codeforces acmsguru 194, 704D, 708D, 1288F, Luogu P4843, P4043; LOJ 115-117 through the LOJ API. VNOJ: none (the VNOI Wiki article Ứng dụng của luồng trên mạng has a lower-bound section whose only exercise is Library Checker's Minimum Cost b-Flow). Open questions: LOJ and Luogu tiers are by feel; LOJ 116 / 117 do not say what to print when edges enter s or leave t (the kits avoid such inputs; the template returns the true optimum, which may be negative)."
 ---
 
-This lane starts when plain max flow stops being expressive enough.
+import LowerBoundsFrame from '~/components/viz/flow-lower-bounds/LowerBoundsFrame.svelte';
+import LowerBoundsViz from '~/components/viz/flow-lower-bounds/LowerBoundsViz.svelte';
+import { lbFrames, lbInfeasible } from '~/components/viz/flow-lower-bounds/lowerbounds';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-The statement is no longer only:
+export const ix = lbFrames();
 
-- "how much can pass?"
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (95 min):* the whole page.
 
-It becomes:
-
-- "every edge must carry **at least** some amount"
-- "every edge may carry **at most** some amount"
-- "find one feasible circulation / routing that respects both"
-
-That is the canonical `lower / upper bounds on edges` family.
-
-The main contest trick is not a brand-new flow engine. It is a reduction:
-
-- subtract every lower bound first
-- track the imbalance that creates at each vertex
-- then ask one ordinary max-flow engine to saturate the correction edges
+In a plain flow network every edge may carry anything from 0 up to its capacity. Many models also need a **minimum**: a pipe that must carry at least 1 unit, a road that every route must cover, a team that must play at least 3 games. A flow with **lower bounds** asks for $l(e) \le f(e) \le c(e)$ on every edge. The fix is not a new algorithm: send the lower bounds first, write down what that breaks at each vertex, and let one ordinary max flow repair it.
 
 ## At A Glance
 
-Use this page when:
+- **Use when:** every edge (pipe, road, shift) has a **minimum and a maximum** amount, "$l_{ij} \le f_{ij} \le c_{ij}$"; "find any feasible circulation / flow and print it"; "each edge must be used at least once" (cover every edge with the fewest paths); "the largest / smallest flow from $s$ to $t$ such that every edge carries at least …"; a vertex must receive or send an **exact** amount; $V$ up to a few hundred (or thousands), $E$ up to about $10^5$.
+- **Do not use when:**
+  - every lower bound is 0: plain [Maximum Flow](../flow/);
+  - each unit also has a cost and the total cost matters: the same reduction, but the engine is [Min-Cost Flow](../min-cost-flow/) ([Going Deeper](#costs-min-cost-circulation));
+  - a vertex set must be cut or chosen with gains and losses: [Min-Cut Modeling](../min-cut-modeling/);
+  - paths must cover every **vertex** of a DAG exactly once: a matching ([Path Cover And Dilworth](../path-cover-dilworth/)); covering every **edge** is this page.
+- **Key idea:** pre-send $l(e)$ on every edge and keep only $c(e) - l(e)$ free. Each vertex now has an imbalance $\mathrm{bal}(v) =$ (lower bounds in) $-$ (lower bounds out). A super source $SS$ gives every vertex with $\mathrm{bal}(v) > 0$ its surplus to pass on, every vertex with $\mathrm{bal}(v) < 0$ drains its deficit into a super sink $TT$; a feasible flow exists **iff** the max flow from $SS$ to $TT$ saturates every $SS$ edge. Then $f(e) = l(e) +$ (flow on the reduced edge).
+- **Complexity:** one max flow (Dinic, $O(V^2 E)$ worst case, far less in practice) on $V + 2$ vertices and $E + V$ edges; the maximum or minimum $s$-$t$ version adds one more max flow. Memory $O(V + E)$: under 1 MB for Reactor Cooling ([numbers](#how-far-it-scales)).
+- **Template:** [flow-lower-bounds.cpp](#the-template): `LowerBoundFlow lb(n)`, `lb.add_edge(u, v, lo, hi)`, `lb.feasible()`, `lb.max_flow(s, t)`, `lb.min_flow(s, t)`, `lb.flow(id)`. **Convention:** vertices $1..n$ as read from the input; $SS = n + 1$, $TT = n + 2$; directed edges with $0 \le l \le c$; `long long` amounts.
+- **Main trap:** the sign of the balance, comparing the max flow with the sum of **all** lower bounds instead of the positive balances, and printing the reduced flow without adding $l$ back ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. reduce a feasible circulation with lower bounds to one max flow and recover the flow on every edge;
+  2. prove the reduction, and read a set $A$ that proves "impossible" (Hoffman's condition);
+  3. solve Reactor Cooling and stress-test it;
+  4. (Going Deeper) find the maximum and the minimum $s$-$t$ flow with lower bounds, and add costs.
 
-- each directed edge has a mandatory minimum flow `l(e)` and a maximum flow `r(e)`
-- the statement asks for one feasible circulation, scheduling, or routing under both lower and upper bounds
-- every vertex must still satisfy flow conservation after those lower bounds are honored
-- you need to decide feasibility first, then reconstruct one witness flow
+## Before You Start
 
-Strong contest signals:
+- **Max flow** ([Maximum Flow](../flow/)): capacities, conservation, residual arcs, Dinic, and the max-flow min-cut theorem: the vertices reachable from $s$ in the final residual graph form a minimum cut.
+- **Several sources and sinks** ([Maximum Flow, several sources](../flow/#several-sources-and-sinks)): a super source with an edge to every source whose capacity is its supply; "every supply is met exactly" means "every super-source edge is full".
+- **Integrality** ([Maximum Flow, Claim 4](../flow/#claim-4-integral-capacities-give-an-integral-maximum-flow)): integral capacities give an integral maximum flow, and Dinic finds one.
+- **Graph modeling** ([Graph Modeling](../graph-modeling/)): what is a vertex, what is an edge, and what flows.
 
-- "`l_i <= f_i <= r_i` on every pipe / road / assignment edge"
-- "find **any** feasible circulation"
-- "mandatory minimum shipment / throughput on some edges"
-- "close the network into a circulation, then check feasibility"
+**Can you start?** If one of these is hard, read the linked page first.
 
-Strong anti-cues:
+1. A network has supplies $3$ at $a$ and $2$ at $b$ and demands $4$ at $x$ and $1$ at $y$. How do you check with one max flow that all supplies can be shipped?
+2. After a max flow, an edge $u \to v$ with capacity 5 carries 3. What are the capacities of its two residual arcs?
+3. In a directed cycle $1 \to 2 \to 3 \to 1$, every edge carries 4. Is every vertex balanced?
 
-- only an upper capacity exists; then [Maximum Flow](../flow/) is enough
-- edge costs matter and the task is already cost-aware; then [Min-Cost Flow](../min-cost-flow/) may be the real engine
-- the graph changes online
-- the problem is pure matching with no lower bounds
+<Hint title="Answers">
+1. Add $SS \to a$ (3), $SS \to b$ (2), $x \to TT$ (4), $y \to TT$ (1) and check that the max flow from $SS$ to $TT$ is $5$ ([several sources](../flow/#several-sources-and-sinks)).
+2. Forward $u \to v$: $5 - 3 = 2$; reverse $v \to u$: $3$ ([Maximum Flow](../flow/)).
+3. Yes: each vertex receives 4 and sends 4. A circulation is a flow with no source and no sink.
+</Hint>
 
-What success looks like after this page:
+**Key terms**
 
-- you can derive the node-balance array without sign mistakes
-- you know why one saturating max-flow check is enough for feasible circulation
-- you can convert a lower-bounded `s-t` flow into circulation by adding `t -> s`
-- you can reconstruct original edge flows as `lower + used(extra capacity)`
-- **Practice ladder:** [Flow With Lower Bounds Ladder](../../../practice/ladders/graphs/flow-lower-bounds/)
+- **lower bound** $l(e)$, **upper bound** (capacity) $c(e)$: the least and the most an edge may carry.
+- **circulation:** a flow that is balanced at **every** vertex (no source, no sink); **feasible** when $l(e) \le f(e) \le c(e)$ on every edge.
+- **balance** $\mathrm{bal}(v)$: lower bounds entering $v$ minus lower bounds leaving $v$; what pre-sending the lower bounds left unbalanced.
+- **super source / super sink** ($SS$, $TT$): added vertices that feed the positive balances and drain the negative ones.
+- **need:** the sum of the positive balances, the amount the auxiliary max flow must reach.
+- **closing edge:** the edge $t \to s$ (here also $s \to t$) of unlimited capacity that turns an $s$-$t$ flow into a circulation.
+- **b-flow:** a flow in which each vertex has a fixed supply or demand $b(v)$ (lower bounds are a special case).
 
-## Prerequisites
+## Motivating Problem: Reactor Cooling
 
-- [Maximum Flow](../flow/)
-- [Graph Modeling](../graph-modeling/)
+> $N$ nodes are joined by $M$ directed pipes. Pipe $k$ goes from $i$ to $j$ and must carry at least $l_{ij}$ and at most $c_{ij}$ units. Find an amount $f_{ij}$ for every pipe so that every node receives exactly as much liquid as it sends out, or report that none exists.
+>
+> Limits: $1 \le N \le 200$; at most one pipe between two nodes (never in both directions), no pipe from a node to itself; $0 \le l_{ij} \le c_{ij} \le 10^5$. Time limit 0.5 s, memory 64 MB.
 
-Helpful neighboring topics:
+This is [acm.sgu.ru 194 Reactor Cooling](https://codeforces.com/problemsets/acmsguru/problem/99999/194) (Petrozavodsk Winter Trainings 2003), also [LOJ 115](https://loj.ac/p/115) with bounds below 3000 and time limit 1 s. **Input:** $N\ M$, then $M$ lines `i j l c`. **Output:** `YES` and the $M$ amounts in input order, or `NO`. Any feasible answer is accepted.
 
-- [Min-Cost Flow](../min-cost-flow/)
-- [Matching](../matching/) when the reduction is still bipartite and lower bounds do not really appear
+| Sample input 1 | Output 1 | Sample input 2 | Output 2 |
+| --- | --- | --- | --- |
+| `4 6`<br />`1 2 1 2`<br />`2 3 1 2`<br />`3 4 1 2`<br />`4 1 1 2`<br />`1 3 1 2`<br />`4 2 1 2` | `NO` | `4 6`<br />`1 2 1 3`<br />`2 3 1 3`<br />`3 4 1 3`<br />`4 1 1 3`<br />`1 3 1 3`<br />`4 2 1 3` | `YES`<br />`1`<br />`2`<br />`3`<br />`2`<br />`1`<br />`1` |
 
-## Quick Route
+By hand, sample 2: put 1 unit on every pipe. Node 1 then sends 2 and receives 1, node 2 receives 2 and sends 1, node 3 receives 2 and sends 1, node 4 sends 2 and receives 1. Move one more unit along $2 \to 3 \to 4 \to 1$ and one more along $3 \to 4$: node 2 sends 2, node 3 sends 3 and receives 3, node 4 receives 3 and sends 3, node 1 receives 2. The pipes carry $1, 2, 3, 2, 1, 1$, all within $[1, 3]$. In sample 1 the capacity is 2: nodes 2 and 3 together receive at least 3 units (pipes $1 \to 2$, $4 \to 2$, $1 \to 3$), but the only pipe leaving them, $3 \to 4$, takes at most 2. So the answer is `NO`.
 
-```text
-1. Does every edge have only an upper capacity?
-   if yes -> plain max flow
+## From Brute Force To The Idea
 
-2. Does each edge also have a required minimum?
-   if yes -> subtract lowers and build balances
+### Notation
 
-3. Is this already a circulation?
-   if yes -> super source / super sink reduction
-   if no, but it is an s-t flow -> add t -> s and solve as circulation
-
-4. Does cost matter too?
-   if yes -> lower-bounds reduction may still be part of the model,
-            but the engine may become min-cost flow instead
-```
-
-## Problem Model And Notation
-
-Each directed edge `e = (u, v)` has:
-
-- lower bound `l(e)`
-- upper bound `r(e)`
-
-and a valid flow must satisfy:
-
-$$
-l(e) \le f(e) \le r(e).
-$$
-
-For pure circulation, every vertex `v` must satisfy:
+The network has vertices $1..n$ and directed edges $e = (u, v)$ with bounds $0 \le l(e) \le c(e)$. A **flow** $f$ assigns an amount to every edge. It is **feasible** when $l(e) \le f(e) \le c(e)$ on every edge and it is a **circulation**: for every vertex $v$,
 
 $$
-\sum_{(u, v)} f(u, v) = \sum_{(v, w)} f(v, w).
+\sum_{e \text{ into } v} f(e) = \sum_{e \text{ out of } v} f(e).
 $$
 
-The main family split is:
-
-### Feasible Circulation
-
-There is no distinguished source or sink.
-
-The whole question is:
-
-- does some flow assignment satisfy every edge bound and every conservation equation?
-
-### Lower-Bounded `s-t` Flow
-
-There is still a source `s` and sink `t`, but some edges also have lower bounds.
-
-The standard contest move is:
-
-- add one extra edge `t -> s`
-- then solve the resulting circulation instance
-
-If you want at least `F` units from `s` to `t`, make that extra edge carry lower bound `F`.
-
-## From Brute Force To The Right Reduction
+For a vertex set $A$, $l(\mathrm{in}\ A)$ is the sum of $l$ over the edges entering $A$ and $c(\mathrm{out}\ A)$ the sum of $c$ over the edges leaving $A$.
 
 ### Brute Force
 
-The naive instinct is:
+Try every integral amount $f(e) \in [l(e), c(e)]$ and check every vertex: $\prod_e (c(e) - l(e) + 1)$ assignments, up to $(10^5 + 1)^{19900}$ for Reactor Cooling. Even 20 pipes with range 3 give $4^{20} \approx 10^{12}$. The kits use this brute force only on inputs with a handful of edges and bounds up to 3.
 
-- force every edge to carry its lower bound
-- then try to locally repair the resulting imbalance
+The natural "greedy" (put $l$ on every edge, then fix each unbalanced vertex by pushing its surplus along some path) fails because the repairs interact: two vertices may both want the same pipe, and the order decides. That is exactly what a max flow sorts out globally.
 
-That is not reliable, because once lower bounds are placed, the remaining feasibility is global.
+### The Idea: Pre-Send The Lower Bounds
 
-One vertex may now need extra inflow.
-Another may need extra outflow.
-The question is no longer "pick one path," but:
+Write $f(e) = l(e) + g(e)$ with $0 \le g(e) \le c(e) - l(e)$. The lower bounds are now fixed; only the **extra** $g$ is searched. After pre-sending, vertex $v$ has received $\mathrm{bal}(v) = l(\mathrm{in}\ v) - l(\mathrm{out}\ v)$ more than it has sent: if $\mathrm{bal}(v) > 0$ the extra flow must carry $\mathrm{bal}(v)$ **out** of $v$, if $\mathrm{bal}(v) < 0$ it must bring $-\mathrm{bal}(v)$ **in**. That is a flow with several sources and sinks:
 
-- can all imbalances be paired simultaneously through residual capacity?
+1. the reduced edge $u \to v$ with capacity $c(e) - l(e)$ for every edge;
+2. $SS \to v$ with capacity $\mathrm{bal}(v)$ for every $\mathrm{bal}(v) > 0$, and $v \to TT$ with capacity $-\mathrm{bal}(v)$ for every $\mathrm{bal}(v) < 0$;
+3. $\mathrm{need} = \sum_{\mathrm{bal}(v) > 0} \mathrm{bal}(v)$. A feasible circulation exists **iff** the max flow from $SS$ to $TT$ equals $\mathrm{need}$ ([Lemma 1](#lemma-1-circulations-are-saturating-flows)).
 
-### The Right Compression
+<LowerBoundsFrame step={ix.push2} lang="en" />
 
-For every edge `(u, v)` with bounds `[l, r]`:
+What to notice: the auxiliary network of sample 2 after the max flow. $SS = 5$ feeds the two vertices with surplus (2 and 3), the two vertices with deficit (1 and 4) drain into $TT = 6$; both $SS$ edges are full, so the answer is `YES`, and each pipe carries $l = 1$ plus its label's flow.
 
-1. pre-send `l` units through it
-2. only the extra capacity `r - l` remains free
+### How Far It Scales
 
-This changes vertex balances.
+**Size of the auxiliary network.** $V + 2$ vertices and at most $E + V$ edges (one $SS$ or $TT$ edge per vertex, none when the balance is 0). Reactor Cooling: $202$ vertices and at most $19900 + 200 = 20100$ edges, so $40200$ arcs of 16 bytes (`int to, rev; long long cap`) $\approx 643$ KB, plus 16 bytes per edge for the edge table ($\approx 318$ KB): under 1 MB against 64 MB.
 
-If we define:
+**Time.** One Dinic run. The worst-case bound $O(V^2 E) = 202^2 \cdot 20100 \approx 8 \cdot 10^8$ is loose; the kit's max tests ($N = 200$, $M = 19900$, three shapes) run in at most 0.14 s against the 0.5 s limit. The DFS of Dinic recurses at most $V + 1$ levels deep (203 here; at most about 50000 in [LOJ 117](#minimum-flow-with-lower-bounds)).
 
-- `balance[v] += l` for incoming lower bounds
-- `balance[v] -= l` for outgoing lower bounds
+**Amounts.** The need is at most the sum of all lower bounds, $19900 \cdot 10^5 \approx 2 \cdot 10^9$ here, just below $2^{31} - 1 \approx 2.147 \cdot 10^9$; with $l, c$ up to $2^{31} - 1$ (LOJ 117) it is far above, so the template keeps every amount in `long long`.
 
-then:
+| Reactor Cooling ($N = 200$, $M = 19900$) | Work | Fits in 0.5 seconds? |
+| --- | --- | --- |
+| every assignment (brute force) | up to $(10^5 + 1)^{M}$ | no, not even for $M = 20$ |
+| linear programming | a generic solver on 19900 variables | not in contest code |
+| pre-send + one Dinic run (the template) | a few augmenting phases on 202 vertices | yes: at most 0.14 s measured |
 
-- `balance[v] > 0` means vertex `v` still needs that much extra inflow
-- `balance[v] < 0` means vertex `v` must send that much extra outflow
+## Worked Example, Step By Step
 
-So the whole problem becomes:
+Sample 2: four vertices, six edges, every edge $[1, 3]$. Each figure is one step of the [visualizer](#guided-exercise) and shows the state **after** it. Edge labels read `[l,c]` before the reduction, `l+[0,c−l]` after pre-sending, and `flow/capacity` in the auxiliary network.
 
-- can the residual capacities route enough extra flow to satisfy every positive balance?
+### Step 1: The Network
 
-That is exactly one max-flow feasibility test.
+<LowerBoundsFrame step={ix.start} lang="en" />
 
-## Core Invariant And Why It Works
+What to notice: there is no source and no sink; a circulation must balance all four vertices at once.
 
-### 1. Lower Bounds Are A Fixed Baseline, Not Part Of The Search
+### Step 2: Pre-Send The First Lower Bound
 
-After replacing each edge capacity by:
+<LowerBoundsFrame step={ix.lower1} lang="en" />
+
+What to notice: one unit on $1 \to 2$ makes vertex 1 short by 1 ($\mathrm{bal} = -1$) and vertex 2 over by 1 ($\mathrm{bal} = +1$); the edge keeps $3 - 1 = 2$ free units.
+
+### Step 3: All Lower Bounds Sent
+
+<LowerBoundsFrame step={ix.lowerLast} lang="en" />
+
+What to notice: $\mathrm{bal} = (-1, +1, +1, -1)$. The balances always sum to 0, because every lower bound is subtracted once and added once.
+
+### Step 4: The Auxiliary Network
+
+<LowerBoundsFrame step={ix.aux} lang="en" />
+
+What to notice: $\mathrm{need} = 1 + 1 = 2$, although the lower bounds sum to $6$. Only the **imbalance** has to be routed; a balanced vertex gets no $SS$ or $TT$ edge.
+
+### Step 5: The First Augmenting Path
+
+<LowerBoundsFrame step={ix.push1} lang="en" />
+
+What to notice: Dinic's first phase sends 1 unit along $SS \to 3 \to 4 \to TT$: vertex 3 passes its surplus to vertex 4, which needed it. The second phase sends 1 along $SS \to 2 \to 3 \to 4 \to 1 \to TT$ (the [overview figure](#the-idea-pre-send-the-lower-bounds)): the flow from $SS$ reaches $2 = \mathrm{need}$.
+
+### Step 6: Recover The Flow
+
+<LowerBoundsFrame step={ix.recover} lang="en" />
+
+What to notice: $f = l + \text{extra}$: $2 \to 3$ carries $1 + 1$, $3 \to 4$ carries $1 + 2$, $4 \to 1$ carries $1 + 1$, the others carry their lower bound: $1, 2, 3, 2, 1, 1$, the sample's output.
+
+## Guided Exercise
+
+The visualizer opens on the worked example. Edit `n` and the edges (`u v l c`, separated by commas) and press Run; predict before stepping.
+
+1. Before stepping through the example: which vertices get an $SS$ edge, which a $TT$ edge, and what is need?
+2. Lower every capacity to 2 (sample 1). What does the max flow reach, and which vertex set does the last step mark?
+3. Enter `n = 3`, edges `1 2 1 3, 2 3 1 3, 3 1 1 3`. What are the balances, and what is printed?
+4. Enter `n = 3`, edges `1 2 2 5, 2 3 0 2, 3 1 0 9`. Which path does the max flow use, and what are the final amounts?
+5. Enter `n = 2`, edges `1 2 1 1`. Why is the answer `NO`, and what are $l(\mathrm{in}\ A)$ and $c(\mathrm{out}\ A)$?
+
+<LowerBoundsViz client:visible lang="en" />
+
+<Hint title="Check 1">
+$\mathrm{bal} = (-1, +1, +1, -1)$: $SS \to 2$ and $SS \to 3$ (1 each), $1 \to TT$ and $4 \to TT$ (1 each); need $= 2$.
+</Hint>
+
+<Hint title="Check 2">
+The reduced edges now have capacity 1. The max flow reaches 1 of 2. The vertices reachable from $SS$ in the residual graph are $A = \{2, 3\}$: the lower bounds into $A$ sum to 3, the capacities out of $A$ (only $3 \to 4$) to 2 ([counterexample](#counterexample-every-vertex-passes-but-a-set-fails)).
+</Hint>
+
+<Hint title="Check 3">
+Every balance is 0, need $= 0$: the lower bounds already form a circulation. `YES` with $1, 1, 1$.
+</Hint>
+
+<Hint title="Check 4">
+$\mathrm{bal} = (-2, +2, 0)$, need $= 2$. The only path is $SS \to 2 \to 3 \to 1 \to TT$ with bottleneck 2 (the reduced $2 \to 3$ has capacity 2). Amounts: $2 + 0 = 2$, $0 + 2 = 2$, $0 + 2 = 2$.
+</Hint>
+
+<Hint title="Check 5">
+$\mathrm{bal}(1) = -1$, $\mathrm{bal}(2) = +1$: vertex 2 must pass 1 unit on, but it has no outgoing edge. $A = \{2\}$, $l(\mathrm{in}\ A) = 1 > c(\mathrm{out}\ A) = 0$.
+</Hint>
+
+## Why It Works
+
+Let $G'$ be the auxiliary network: the reduced edges with capacities $c(e) - l(e)$, the $SS$ edges and the $TT$ edges. Since every lower bound is counted once with $+$ and once with $-$, $\sum_v \mathrm{bal}(v) = 0$, so the $SS$ edges and the $TT$ edges have the same total capacity, need.
+
+### Lemma 1: Circulations Are Saturating Flows
+
+**Lemma 1.** Feasible circulations $f$ of $G$ correspond one to one to flows $g$ of $G'$ from $SS$ to $TT$ of value need, by $f(e) = l(e) + g(e)$ on the original edges.
+
+*Proof.* $l(e) \le f(e) \le c(e)$ is the same as $0 \le g(e) \le c(e) - l(e)$, the capacity of the reduced edge. Conservation of $f$ at $v$ reads
 
 $$
-r(e) - l(e),
+\sum_{\text{in}} g - \sum_{\text{out}} g = l(\mathrm{out}\ v) - l(\mathrm{in}\ v) = -\mathrm{bal}(v).
 $$
 
-the search space only decides the **extra** flow above the mandatory baseline.
+In $G'$, a flow of value need fills every $SS$ edge and every $TT$ edge (their totals are both need). Then $v$ gets $\max(\mathrm{bal}(v), 0)$ extra in from $SS$ and sends $\max(-\mathrm{bal}(v), 0)$ extra out to $TT$, and conservation of $g$ in $G'$ at $v$ is exactly the line above. Both directions of the correspondence are this one calculation.
 
-The original flow is always recovered as:
+### Lemma 2: Integral Bounds Give An Integral Answer
 
-$$
-f(e) = l(e) + g(e),
-$$
+**Lemma 2.** If all $l$ and $c$ are integers and a feasible circulation exists, one with integer amounts exists, and the template finds it.
 
-where `g(e)` is the flow found in the reduced network.
+*Proof.* All capacities of $G'$ are integers, so Dinic returns an integral maximum flow ([Maximum Flow, Claim 4](../flow/#claim-4-integral-capacities-give-an-integral-maximum-flow)); by Lemma 1 it gives an integral circulation.
 
-### 2. Balance Array Encodes Exactly What The Lower Bounds Broke
+### Lemma 3: Hoffman's Condition
 
-Subtracting lower bounds does not destroy conservation randomly.
-
-It creates a precise imbalance:
-
-- outgoing lower bounds decrease local surplus
-- incoming lower bounds increase local surplus
-
-So if `balance[v] = +x`, vertex `v` needs `x` more incoming units in the reduced network.
-If `balance[v] = -x`, it must send `x` more outgoing units.
-
-This is why the super-node construction is correct:
-
-- super source `SS -> v` with capacity `balance[v]` when `balance[v] > 0`
-- `v -> TT` with capacity `-balance[v]` when `balance[v] < 0`
-
-### 3. Saturating Every `SS` Edge Is The Whole Feasibility Condition
-
-Let:
+**Lemma 3 (Hoffman, 1960).** A feasible circulation exists iff for every vertex set $A$,
 
 $$
-D = \sum_{balance[v] > 0} balance[v].
+l(\mathrm{in}\ A) \le c(\mathrm{out}\ A).
 $$
 
-If the max flow from `SS` to `TT` equals `D`, then every positive-balance vertex received exactly the extra inflow it needed.
+Moreover, when the max flow of $G'$ is below need, the set $A$ of original vertices reachable from $SS$ in the final residual graph violates it, by exactly need minus the flow.
 
-Because total positive balance equals total negative balance, that also means:
+*Proof.* Necessity: in a circulation the flow into $A$ equals the flow out of $A$, and $l(\mathrm{in}\ A) \le$ flow into $A$ $=$ flow out of $A \le c(\mathrm{out}\ A)$. Sufficiency: take any $SS$-$TT$ cut of $G'$ with source side $\{SS\} \cup A$. Its capacity is the $SS$ edges into vertices not in $A$, plus the $TT$ edges from vertices in $A$, plus the reduced edges leaving $A$:
 
-- every deficit and surplus is reconciled
-- every original lower bound is still honored
-- every vertex is now balanced in the original circulation again
+$$
+\mathrm{cut}(A) = \sum_{v \notin A,\ \mathrm{bal} > 0} \mathrm{bal}(v) + \sum_{v \in A,\ \mathrm{bal} < 0} (-\mathrm{bal}(v)) + c(\mathrm{out}\ A) - l(\mathrm{out}\ A).
+$$
 
-If any `SS` edge remains unsaturated, some required imbalance could not be repaired, so the original instance is impossible.
+Subtracting it from need leaves $\sum_{v \in A} \mathrm{bal}(v) - c(\mathrm{out}\ A) + l(\mathrm{out}\ A)$. The edges inside $A$ cancel in $\sum_{v \in A} \mathrm{bal}(v)$, which is $l(\mathrm{in}\ A) - l(\mathrm{out}\ A)$, so
 
-This is the key invariant:
+$$
+\mathrm{need} - \mathrm{cut}(A) = l(\mathrm{in}\ A) - c(\mathrm{out}\ A).
+$$
 
-```text
-feasible circulation  <=>  one saturating max flow in the auxiliary network
+If the condition holds for every $A$, every cut is at least need, the max flow equals need (max-flow min-cut), and Lemma 1 gives a circulation. If the max flow is below need, the residual-reachable set gives a minimum cut ([Maximum Flow, Claim 3](../flow/#claim-3-no-augmenting-path-means-maximum-flow-and-the-reachable-set-is-a-minimum-cut)) with $\mathrm{cut}(A) = $ flow $<$ need, so this $A$ violates the condition by need $-$ flow.
+
+### Counterexample: Every Vertex Passes, But A Set Fails
+
+Sample 1 (capacities 2). Check Hoffman's condition vertex by vertex: vertex 2 receives at least $2$ and may send $2$; vertex 3 the same; vertices 1 and 4 receive at least 1 and may send 4. Every single vertex looks fine, yet there is no circulation:
+
+<LowerBoundsFrame step={-1} input={lbInfeasible} lang="en" />
+
+What to notice: the max flow stops at 1 of 2, and the residual graph shows why. Together, vertices 2 and 3 must absorb $l(1 \to 2) + l(4 \to 2) + l(1 \to 3) = 3$ units, while $3 \to 4$ lets at most 2 out. A local check per vertex (or any greedy repair) cannot see this; the max flow checks every set $A$ at once.
+
+## Implementation
+
+| Operation | Cost | Precondition |
+| --- | --- | --- |
+| `LowerBoundFlow lb(n)` | $O(n)$ | vertices $1..n$ |
+| `add_edge(u, v, lo, hi)` | $O(1)$, returns the edge id $0, 1, \dots$ | $0 \le$ `lo` $\le$ `hi` |
+| `feasible()` | one max flow | after all edges; call once |
+| `max_flow(s, t)` / `min_flow(s, t)` | one feasibility check plus one max flow | $s \ne t$; returns `nullopt` if no flow meets the bounds |
+| `flow(id)` | $O(1)$ | after a successful call |
+
+### The Template
+
+<CodeFromFile path="templates/graphs/flow-lower-bounds.cpp" mark="38-44,84-100,102-106,108-115,117-131" />
+
+- **Lines 38–44** add an arc pair as in [Dinic](../flow/#the-template); the extra `(u == v)` keeps a self-loop's reverse index right (both arcs land in the same list).
+- **Lines 84–100** are the core: the members, and `add_edge`, which keeps only `hi - lo` free and records the balance change of [Lemma 1](#lemma-1-circulations-are-saturating-flows).
+- **Lines 102–106**: the amount on an edge is its lower bound plus the flow of the reduced edge, which equals the capacity its reverse arc gained.
+- **Lines 108–115** build the $SS$ / $TT$ edges for the nonzero balances and compare the max flow with need, the sum of the **positive** balances.
+- **Lines 117–131** handle $s$-$t$ flows ([Going Deeper](#feasible-s-t-flow-the-closing-edges)): two closing edges make a circulation; after the check they are deleted and a second max flow pushes the value up ($s \to t$) or down ($t \to s$).
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/graphs/flow-lower-bounds/reactorcooling.cpp" mark="122-139" />
+
+Implementation notes:
+
+- The struct is the template's; `main` reads pipes 1-based (no conversion), adds them in input order, and prints `lb.flow(k)` for $k = 0..M-1$, so the answer is in input order.
+- No closing edge: Reactor Cooling is already a circulation.
+- With $N \le 200$ and $M \le 19900$, `scanf` / `printf` are plenty fast.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it. Mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. The balance signs flipped.**
+
+```cpp
+bal[u] += l;   // WRONG: u has sent l, it is short, not over
+bal[v] -= l;
 ```
 
-### 4. Why The `t -> s` Edge Fixes Lower-Bounded `s-t` Flow
+With flipped signs the auxiliary flow moves every surplus the wrong way, and $l + g$ unbalances the vertices instead of repairing them. Test: sample 1 prints `YES` with `2 1 1 2 2 1`, which does not even conserve flow at vertex 1 (edge case 1).
 
-Ordinary `s-t` flow violates circulation-style conservation:
+**2. Comparing with the sum of all lower bounds.**
 
-- source sends more than it receives
-- sink receives more than it sends
-
-Adding one extra edge `t -> s` closes the loop.
-
-Then any feasible `s-t` flow corresponds to one circulation in the augmented graph, and vice versa.
-
-This is the standard way to reuse the same lower-bounds machinery for:
-
-- feasible `s-t` flow
-- required minimum value `F`
-- some max-flow-with-lower-bounds extensions
-
-## Complexity And Tradeoffs
-
-The reduction adds:
-
-- two extra vertices `SS`, `TT`
-- up to one extra edge per original-vertex balance
-- optionally one extra `t -> s` edge
-
-So the auxiliary graph is still close to the original graph size.
-
-In contests, the default engine is:
-
-- `Dinic` on the reduced graph
-
-Typical tradeoff table:
-
-| Situation | Good first engine | Why | Main trap |
-| --- | --- | --- | --- |
-| feasible circulation with lower/upper bounds | max flow after reduction | only feasibility matters | wrong balance signs |
-| lower-bounded `s-t` flow | same reduction plus `t -> s` | reuses one circulation engine | forgetting the closure edge |
-| lower bounds plus costs | reduction may still be needed | lower bounds remain real | assuming plain max-flow starter solves costs |
-
-## Variant Chooser
-
-### Use Pure Feasible Circulation When
-
-- every node must end balanced
-- there is no distinguished source or sink
-- you just need one witness assignment
-
-Flagship in this repo:
-
-- [Reactor Cooling](../../../practice/ladders/graphs/flow-lower-bounds/reactorcooling/)
-
-### Use Lower-Bounded `s-t` Flow When
-
-- the statement still has a source and sink
-- some edges must carry at least a minimum amount
-
-Standard reduction:
-
-- add `t -> s`
-- solve circulation with lower bounds
-
-### Use Min-Cost Flow Instead When
-
-- every shipped unit also has a meaningful objective cost
-- feasibility is not enough; you must optimize
-
-Compare point:
-
-- [Min-Cost Flow](../min-cost-flow/)
-
-### Use Matching Instead When
-
-- the statement is still fundamentally bipartite pairing
-- lower bounds do not actually appear on edges
-
-Compare point:
-
-- [Matching](../matching/)
-
-## Worked Examples
-
-### Example 1: Pure Feasible Circulation
-
-Suppose we have:
-
-- `1 -> 2` with `[1, 3]`
-- `2 -> 3` with `[1, 4]`
-- `3 -> 1` with `[1, 5]`
-
-Subtract lower bounds:
-
-- every edge now has residual capacity at least `0`
-- every vertex gets one incoming lower and one outgoing lower
-
-So every balance is still `0`.
-
-That means:
-
-- no super-source repair is even needed
-- the all-lower assignment is already feasible
-
-Recovered flow:
-
-- `1, 1, 1`
-
-This is the easiest reminder that sometimes lower bounds already balance themselves.
-
-### Example 2: One Imbalanced Vertex Must Be Repaired
-
-Edges:
-
-- `1 -> 2` with `[2, 5]`
-- `2 -> 3` with `[0, 4]`
-- `3 -> 1` with `[0, 4]`
-
-Lower-bound baseline sends `2` units only through `1 -> 2`.
-
-Balances:
-
-- node `1`: `-2`
-- node `2`: `+2`
-- node `3`: `0`
-
-So the reduced graph must route two extra units from `2` back toward `1` using the remaining capacities.
-
-If the residual capacities support that repair, the instance is feasible.
-If not, it is impossible.
-
-This is the main viewpoint to internalize:
-
-- lower bounds create vertex imbalances
-- the auxiliary max flow only exists to repair them
-
-### Example 3: Lower-Bounded `s-t` Flow
-
-Suppose the original task is:
-
-- source `s = 1`
-- sink `t = 4`
-- some edges have lower bounds
-
-This is not a circulation yet because:
-
-- `s` is allowed to have net outflow
-- `t` is allowed to have net inflow
-
-Add:
-
-- one edge `4 -> 1` with `[0, INF]`
-
-Now the whole instance becomes a circulation problem.
-
-If you instead require at least `F` units from `1` to `4`, use:
-
-- `4 -> 1` with lower bound `F`
-
-That is the cleanest way to translate a lower-bounded `s-t` flow request into the same starter pattern.
-
-## Algorithm And Pseudocode
-
-Repo starter template:
-
-- [flow-lower-bounds.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/flow-lower-bounds.cpp)
-
-### Feasible Circulation Skeleton
-
-```text
-for each edge (u, v, lower, upper):
-    add residual-capacity edge (u, v, upper - lower)
-    balance[u] -= lower
-    balance[v] += lower
-
-need = 0
-for each vertex v:
-    if balance[v] > 0:
-        add edge SS -> v with capacity balance[v]
-        need += balance[v]
-    else if balance[v] < 0:
-        add edge v -> TT with capacity -balance[v]
-
-if maxflow(SS, TT) != need:
-    impossible
-else:
-    original flow on edge e = lower[e] + residual-used-on-transformed-edge
+```cpp
+long long need = 0;
+for (auto &e : edges) need += e.lo;          // WRONG: need is the sum of the positive balances
+return d.max_flow(SS, TT) == need;
 ```
 
-### Lower-Bounded `s-t` Flow Skeleton
+Lower bounds that already balance each other need no routing. Test: the triangle `1 2 1 3, 2 3 1 3, 3 1 1 3` has need 0 but lower bounds summing to 3: the wrong code prints `NO` (edge case 7); sample 2 has need 2 against 6 (edge case 2).
 
-```text
-add original lower/upper-bounded edges
-add one extra edge (t, s, 0, INF)   // or (t, s, F, INF) for required minimum F
-run feasible_circulation()
+**3. Printing the reduced flow.**
+
+```cpp
+return d.g[e.to][e.rev].cap;                 // WRONG: forgets lo[id]
 ```
 
-## Implementation Notes
+Test: sample 2 prints `0 1 2 1 0 0`, which violates every lower bound (edge case 2).
 
-### 1. The Sign Convention Must Stay Fixed
+**4. Reading the amounts after a failed check.** When the max flow is below need, the amounts $l + g$ do not form a circulation; print `NO` and nothing else. Test: sample 1 (edge case 1).
 
-This repo uses:
+## Generate Tests And Compare
 
-- `balance[u] -= lower`
-- `balance[v] += lower`
+Lower-bound reductions fail on signs, on the need, on the recovery, and in the $s$-$t$ variants on the closing edges. The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
 
-and then:
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Reactor Cooling (motivating; checker: any feasible circulation) | every assignment $l \le f \le c$ | 8 |
+| LOJ 116, maximum flow with lower bounds | every assignment, largest net outflow of $s$ | 8 |
+| Luogu P4843, cover every slope (minimum flow) | Dilworth on the edges: the largest set of slopes no run can join | 7 |
+| `flow-lower-bounds.cpp` | every assignment, all three modes, flows checked against the bounds | in the `.test.cpp` |
 
-- positive balance means "needs more inflow"
-- negative balance means "must send more outflow"
+<CodeFromFile path="solutions/graphs/flow-lower-bounds/reactorcooling.gen.cpp" mark="11-19" />
 
-Do not flip one side and keep the same super-node wiring.
+The marked lines are the edge list. Small inputs have up to 5 nodes and 6 pipes with bounds up to 3; odd seeds plant a circulation (random directed cycles) and put $l \le f \le c$ around it, even seeds are random (mostly `NO`). Max inputs have $N = 200$, $M = 19900$ (every pair of nodes) and a planted circulation, in three shapes: half the pipes tight ($l = c$), loose bounds, and $l = 0$ with a few pipes capped at the planted amount.
 
-### 2. Reconstruct On Original Edge IDs
+<CodeFromFile path="solutions/graphs/flow-lower-bounds/reactorcooling.brute.cpp" />
 
-The answer you print is not the auxiliary-graph flow.
+Run it: `bash ../../../scripts/stress.sh reactorcooling 500` in `solutions/graphs/flow-lower-bounds` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/graphs/flow-lower-bounds.cpp templates/graphs/flow-lower-bounds.test.cpp solutions/graphs/flow-lower-bounds --max 3` from the repo root.
 
-For each original edge:
+**What the kit caught.** With bugs injected on purpose: flipped balance signs ([mistake 1](#common-mistakes)) failed Reactor Cooling's edge case 1; `need` as the sum of all lower bounds ([mistake 2](#common-mistakes)) failed edge case 2; the reduced flow without `lo` ([mistake 3](#common-mistakes)) failed edge case 2 (the checker rejects $0 \le l$ violations); keeping the closing edges during the second max flow in LOJ 116 failed edge case 1 (it printed a number near $2^{61}$); `min_flow` pushing from $s$ to $t$ instead of $t$ to $s$ in P4843 failed edge case 1 (it printed 20 instead of 4). In the template test, flipped signs gave a wrong maximum on a random instance, the missing `lo` broke the bounds check, and a single closing edge ($t \to s$ only) answered "impossible" for a random instance whose only flows have value $-2$.
 
-$$
-\text{answer} = lower + \text{flow on transformed edge}.
-$$
+**When a lower-bound test fails,** print the balances, need, the max flow, and the recovered amounts with each vertex's net flow. A wrong verdict with the right need points at the network (signs, a missing edge); a right verdict with unbalanced amounts points at the recovery (mistake 3).
 
-That is why the starter stores one handle for each original edge.
+**Edge-case checklist for lower bounds:**
 
-### 3. `t -> s` Is A Modeling Edge, Not A Residual Reverse Edge
+- $n = 1$ and no edges; a single edge with $l > 0$ (no way back: `NO`) and with $l = 0$;
+- lower bounds that already balance (need 0); $l = c$ on edges (forced amounts);
+- a set of vertices whose incoming lower bounds exceed its outgoing capacities while every single vertex passes;
+- amounts at the top of the range ($10^5$, or $2^{31} - 1$ in LOJ 117: `long long`);
+- $s$-$t$ variants: $s$ and $t$ joined directly, a forced cycle away from $s$ and $t$, an infeasible lower bound.
 
-This is one of the easiest confusions in this lane.
+The generators cover all of them.
 
-- residual reverse edges come from the max-flow implementation automatically
-- the extra `t -> s` edge is a real modeling edge you add by hand
+## Going Deeper
 
-Those are different objects.
+The core solved one circulation. This layer adds a source and a sink (feasible, maximum and minimum flow with lower bounds), supplies and demands on vertices, costs, and the classic models that need lower bounds.
+In Chinese: OI Wiki, [上下界网络流](https://oi-wiki.org/graph/flow/bound/) (Chinese).
 
-### 4. Feasibility First, Optimization Later
+## Variants
 
-The starter in this repo is for:
+### Supplies And Demands On Vertices (b-Flow)
 
-- feasible circulation / witness reconstruction
+If vertex $v$ must **produce** $b(v) > 0$ units (send $b(v)$ more than it receives) or **consume** $-b(v)$ units, add $b(v)$ to $\mathrm{bal}(v)$: a producer has $b(v)$ extra to pass on, exactly like a vertex whose incoming lower bounds exceed its outgoing ones. Then `feasible()` works unchanged. Lower bounds are the special case where every edge creates a demand $l$ at its tail and a supply $l$ at its head. The supplies must sum to 0, otherwise no flow exists.
 
-not for:
+**Pitfall:** keep one sign convention for $b$ and for $\mathrm{bal}$; the template's $\mathrm{bal}(v) > 0$ means "$v$ has extra to pass on".
 
-- min-cost lower-bounded flow
-- general b-flow with costs
+### Feasible s-t Flow: The Closing Edges
 
-If costs matter, use this reduction only as the first modeling layer and then switch engines.
+An $s$-$t$ flow conserves at every vertex except $s$ and $t$; its **value** is the net outflow of $s$. Add a **closing edge** $t \to s$ with bounds $[0, \infty)$: every $s$-$t$ flow of value $F \ge 0$ becomes a circulation with $F$ on the closing edge, and back. To require a value of at least $F$, give the closing edge lower bound $F$.
 
-### 5. Integer Inputs Still Give Integer Witnesses
+**Pitfall:** one closing edge allows only values $\ge 0$. If edges enter $s$ or leave $t$, the only feasible flows may have a **negative** value (more flows from $t$ back to $s$). The template adds $t \to s$ **and** $s \to t$, both $[0, \infty)$, so every value is allowed; the value of the feasible flow it found is $f(t \to s) - f(s \to t)$. When no edge enters $s$ and none leaves $t$, the two forms agree.
 
-Because the reduced network uses ordinary integral capacities and the repo engine is max flow, the recovered witness stays integral.
+### Maximum Flow With Lower Bounds
 
-That is why contest tasks in this family naturally want integer pipe / shipment outputs.
+Find a feasible $s$-$t$ flow $f_0$ (value $F_0$) as above, **delete** the closing edges, and run a normal max flow from $s$ to $t$ in the residual graph. The answer is $F_0$ plus that flow ([LOJ 116](https://loj.ac/p/116)).
 
-## Practice Archetypes
+*Proof.* After the deletion the residual graph of the original edges has forward capacity $c - f_0$ and backward capacity $f_0 - l$: an augmenting path never leaves $[l, c]$. The $SS$ and $TT$ edges are all saturated, so no path uses them. Every feasible flow $f$ differs from $f_0$ by a flow in this residual graph of value $F - F_0$, so the largest $F$ is $F_0$ plus the residual max flow. Equivalently, by max-flow min-cut: the maximum value is $\min_{s \in X,\ t \notin X} \bigl(c(\mathrm{out}\ X) - l(\mathrm{in}\ X)\bigr)$ when a feasible flow exists.
 
-The strongest lower-bounds-shaped tasks are:
+*Example (LOJ 116 sample):* 10 vertices, $s = 9$, $t = 10$; the maximum is 43. Full solution and kit: [Maximum Flow With Lower Bounds](../../../practice/ladders/graphs/flow-lower-bounds/maxflowlowerbounds/).
 
-- feasible circulation in a pipe network
-- routing where every edge must carry at least a minimum amount
-- lower-bounded `s-t` transport after adding `t -> s`
-- costed b-flow / supply-demand problems as a harder follow-up
+**Pitfall:** if the closing edge stays, the second max flow runs around $s \to t \to s$ through an infinite edge and prints a value near $2^{61}$ (the kit's edge case 1 caught it).
 
-The strongest smell is:
+### Minimum Flow With Lower Bounds
 
-- "every edge has both a minimum and a maximum allowed flow"
+The same, but after the deletion push as much as possible **back** from $t$ to $s$: the answer is $F_0 - \text{maxflow}(t, s)$ ([LOJ 117](https://loj.ac/p/117), $n \le 50003$, $m \le 125003$, bounds up to $2^{31} - 1$). The minimum value equals $\max_{s \in X,\ t \notin X} \bigl(l(\mathrm{out}\ X) - c(\mathrm{in}\ X)\bigr)$.
 
-Once that sentence appears, plain Dinic is usually only the **engine after reduction**, not the modeling idea itself.
+*Application: cover every edge with the fewest paths.* In a DAG, a path cover in which every **edge** is used at least once (paths may share edges and vertices) is a minimum flow: lower bound 1 on every edge, a source $S$ with $S \to v$ and a sink $T$ with $v \to T$ for every $v$, all with upper bound $\infty$. Each unit of flow is one path. Luogu [P4843](https://www.luogu.com.cn/problem/P4843) asks exactly this for the ski slopes; its sample needs 4 runs. By Dilworth's theorem on the edges (edge $e$ before $f$ when the head of $e$ reaches the tail of $f$) the answer is also the largest set of edges no path can join, which is the kit's brute force. Full solution and kit: [Cleaning The Ski Slopes](../../../practice/ladders/graphs/flow-lower-bounds/skislopes/). Covering every **vertex** with disjoint paths is a matching instead ([Path Cover And Dilworth](../path-cover-dilworth/)).
 
-## References And Repo Anchors
+**Pitfall:** the second max flow goes from $t$ to $s$. Running it from $s$ to $t$ subtracts the wrong amount: P4843's sample prints 20 instead of 4 (the kit's edge case 1).
 
-Research sweep refreshed on `2026-04-25`.
+### Costs: Min-Cost Circulation
 
-Course / reference:
+When every unit on edge $e$ costs $w(e)$ and the cheapest feasible flow is wanted, the lower bounds cost $\sum_e l(e) w(e)$ in any case, and the rest is a **min-cost** flow of value need from $SS$ to $TT$ in $G'$ (with $w$ on the reduced edges, 0 on the $SS$ / $TT$ edges): run [Min-Cost Flow](../min-cost-flow/) instead of Dinic and check that it reaches need. For a min-cost $s$-$t$ flow of any value, add the closing edge with cost 0. Problems: Luogu [P4043](https://www.luogu.com.cn/problem/P4043) (every story edge watched at least once, each restart from point 1 is a new unit: lower bound 1 with cost $t$, a free edge from every point to the sink), Codeforces [708D Incorrect Flow](https://codeforces.com/problemset/problem/708/D) and [1288F Red-Blue Graph](https://codeforces.com/problemset/problem/1288/F), and Library Checker [Minimum Cost b-Flow](https://judge.yosupo.jp/problem/min_cost_b_flow), which also asks for the dual potentials.
 
-- [CP-Algorithms: Flows with demands](https://cp-algorithms.com/graph/flow_with_demands.html)
-- [USACO Guide: Flow with Lower Bounds](https://usaco.guide/adv/flow-lb)
-- [Illinois CS473: More Network Flow Applications](https://courses.grainger.illinois.edu/cs473/sp2014/lec/19_lec.pdf)
+**Pitfall:** negative costs are common here (Red-Blue Graph). A negative cycle has to be saturated first, as on [Min-Cost Flow](../min-cost-flow/), or the shortest-path search loops.
 
-Practice:
+### Lower Bounds On Vertices
 
-- [Codeforces acmsguru 194 - Reactor Cooling](https://codeforces.com/problemsets/acmsguru/problem/99999/194)
+"Vertex $v$ must be passed by at least $a$ and at most $b$ units" is a lower bound on an edge after the usual split $v_{\text{in}} \to v_{\text{out}}$ with bounds $[a, b]$ ([vertex capacities](../flow/#vertex-capacities-splitting)). Codeforces [704D Captain America](https://codeforces.com/problemset/problem/704/D) has lower bounds of this kind on the rows and the columns: each shield is a unit from its column $x$ to its row $y$, "red" means the unit flows, and the limit $|\text{red} - \text{blue}| \le d$ turns into bounds $\lceil (k - d)/2 \rceil$ and $\lfloor (k + d)/2 \rfloor$ on the edge of a line with $k$ shields; painting the cheaper color as often as possible is a maximum flow with lower bounds.
 
-Repo anchors:
+### Variant Chooser
 
-- practice ladder: [Flow ladder](../../../practice/ladders/graphs/flow/)
-- flagship note: [Reactor Cooling](../../../practice/ladders/graphs/flow-lower-bounds/reactorcooling/)
-- starter template: [flow-lower-bounds.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/flow-lower-bounds.cpp)
-- quick retrieval: [Flow With Lower Bounds hot sheet](../../../notebook/flow-lower-bounds-hot-sheet/)
-- compare point: [Maximum Flow](../flow/)
-- compare point: [Min-Cost Flow](../min-cost-flow/)
+| Situation | Use |
+| --- | --- |
+| no source and no sink, every edge $[l, c]$ | `feasible()` (the core) |
+| vertices with fixed supplies or demands | [b-flow](#supplies-and-demands-on-vertices-b-flow): start the balances at the supplies |
+| a source and a sink, any feasible flow | [closing edges](#feasible-s-t-flow-the-closing-edges) |
+| the largest $s$-$t$ flow that respects the lower bounds | [maximum flow with lower bounds](#maximum-flow-with-lower-bounds): `max_flow(s, t)` |
+| the smallest one; "cover every edge with the fewest paths" | [minimum flow with lower bounds](#minimum-flow-with-lower-bounds): `min_flow(s, t)` |
+| each unit also costs | [min-cost circulation](#costs-min-cost-circulation) |
+| bounds on how much passes a vertex | [split the vertex](#lower-bounds-on-vertices) |
 
-## Related Topics
+## Special Cases And Optimizations
 
-- [Maximum Flow](../flow/)
-- [Min-Cost Flow](../min-cost-flow/)
-- [Matching](../matching/)
-- [Graph Modeling](../graph-modeling/)
+- **Need 0.** If every balance is 0, the lower bounds themselves are a circulation; the template still runs a max flow with no $SS$ edges and returns `true` at once.
+- **Infinite upper bounds.** Use one large value such as `LowerBoundFlow::INF` $= (2^{63} - 1)/4$; sums of a few of them do not overflow, and Dinic never pushes more than the finite need through them.
+- **Self-loops and parallel edges.** A self-loop changes no balance and any amount in $[l, c]$ works; the template gives it a correct reverse index. Parallel edges are just more edges.
+- **A certificate for `NO`.** The set $A$ of [Lemma 3](#lemma-3-hoffmans-condition) (one residual BFS from $SS$, like [`min_cut_side`](../flow/#minimum-cut-certificates)) proves infeasibility: print it when a problem asks why.
+- **Large networks.** LOJ 117 has $1.25 \cdot 10^5$ edges and paths up to about $5 \cdot 10^4$ vertices long: the recursive DFS of Dinic is then deep; an iterative DFS or push-relabel ([Maximum Flow](../flow/#push-relabel)) avoids the stack.
+- **Reusing the object.** `feasible()` adds the $SS$ / $TT$ edges; to solve a second instance build a new `LowerBoundFlow`.
+
+## Connections And History
+
+- **Max flow and min cut.** The reduction is one max flow, and its proof is max-flow min-cut applied to the auxiliary network ([Maximum Flow](../flow/)); the infeasibility certificate is the residual-reachable set, as for [minimum cut certificates](../flow/#minimum-cut-certificates).
+- **Hoffman's circulation theorem.** Lemma 3 is A. J. Hoffman's theorem (1960); it generalizes max-flow min-cut and Gale's supply-demand theorem (1957). Kleinberg and Tardos derive the same reduction as "circulations with demands" and then "with lower bounds" (§7.7).
+- **Linear programming.** A circulation with bounds is a linear program whose constraint matrix (the incidence matrix of a directed graph) is totally unimodular, which is another proof of integrality ([Optimization And Duality](../../advanced/optimization-and-duality/)).
+- **Path covers.** Covering every edge of a DAG is a minimum flow with lower bound 1; covering every vertex with disjoint paths is a matching; both are on [Path Cover And Dilworth](../path-cover-dilworth/).
+- **Costs.** With costs the same reduction feeds [Min-Cost Flow](../min-cost-flow/); a min-cost circulation is the general form of many scheduling and rounding models, for example rounding a matrix of reals so that every row and column sum is rounded consistently (each entry and each sum becomes an edge with bounds $\lfloor x \rfloor$ and $\lceil x \rceil$).
+- **History.** A. J. Hoffman, "Some recent applications of the theory of linear inequalities to extremal combinatorial analysis", *Proc. Symposia in Applied Mathematics* 10 (1960); L. R. Ford and D. R. Fulkerson, *Flows in Networks* (1962), which treats feasible flows with lower bounds; R. K. Ahuja, T. L. Magnanti and J. B. Orlin, *Network Flows* (1993), for b-flows and min-cost circulations.
+
+## Check Yourself
+
+1. A network has edges $1 \to 2$ $[2, 4]$, $2 \to 3$ $[0, 5]$, $3 \to 1$ $[1, 3]$, $2 \to 1$ $[0, 1]$. Compute the balances and need, and say whether a circulation exists.
+
+<Hint title="Answer">
+$\mathrm{bal}(1) = 1 - 2 = -1$, $\mathrm{bal}(2) = 2 - 0 = 2$, $\mathrm{bal}(3) = 0 - 1 = -1$; need $= 2$. Vertex 2 passes its 2 extra units on: 1 to vertex 3 through $2 \to 3$ and 1 to vertex 1 through $2 \to 1$ (free capacity 1). Feasible: $f = (2, 1, 1, 1)$ in the order given. Check: vertex 1 receives $1 + 1 = 2$ and sends 2; vertex 2 receives 2 and sends $1 + 1$; vertex 3 receives 1 and sends 1.
+</Hint>
+
+2. Find the bug and a tiny input that shows it.
+
+```cpp
+bool feasible() {
+    long long need = 0;
+    for (int v = 1; v <= n; ++v) {
+        if (bal[v] > 0) d.add_edge(SS, v, bal[v]), need += bal[v];
+        if (bal[v] < 0) d.add_edge(TT, v, -bal[v]);
+    }
+    return d.max_flow(SS, TT) == need;
+}
+```
+
+<Hint title="Answer">
+The deficit edges point the wrong way: `TT -> v` can never carry flow into $TT$, so the max flow is 0 and every instance with need $> 0$ answers `NO`. Sample 2 (need 2) prints `NO`. The edge must be `v -> TT`.
+</Hint>
+
+3. Is the reduction still valid if some lower bound is **negative** (an edge may carry flow backwards, up to $-l$)?
+
+<Hint title="Answer">
+Not as written: the template assumes $0 \le l$. Replace a pipe $u \to v$ with $[l, c]$, $l < 0 \le c$, by two edges: $u \to v$ with $[0, c]$ and $v \to u$ with $[0, -l]$. Then every bound is non-negative again; the net amount on the pipe is the difference.
+</Hint>
+
+4. In a feasible circulation instance, all upper bounds are doubled. Can the answer change from `YES` to `NO`? And if all lower bounds are doubled?
+
+<Hint title="Answer">
+Doubling the upper bounds only adds options: `YES` stays `YES` ($c(\mathrm{out}\ A)$ grows in Hoffman's condition). Doubling the lower bounds can break it: sample 2 with lower bounds 2 and capacities 3 asks the set $\{2, 3\}$ to absorb 6 with only 3 out, so `NO`.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "lower bounds" or name the better tool.
+
+   - (a) Every road must be patrolled at least once; patrols start anywhere and only go downhill. Fewest patrols?
+   - (b) Ship as much as possible from the factory to the shop through roads with capacities.
+   - (c) Every worker works between 2 and 5 shifts, every shift needs exactly 3 workers, workers have availabilities. Is there a schedule?
+   - (d) Choose projects with profits that need machines with costs; maximize the net profit.
+   - (e) Every edge has a minimum and a maximum flow and a cost per unit; the cheapest feasible circulation.
+   - (f) Cover every vertex of a DAG with the fewest vertex-disjoint paths.
+
+<Hint title="Answer">
+(a) lower bounds: a [minimum flow](#minimum-flow-with-lower-bounds) with lower bound 1 per road. (b) a trap: plain [Maximum Flow](../flow/). (c) lower bounds: source to worker $[2, 5]$, worker to available shift $[0, 1]$, shift to sink $[3, 3]$, closing edge. (d) a trap: [Min-Cut Modeling](../min-cut-modeling/) (project selection). (e) lower bounds with costs: [min-cost circulation](#costs-min-cost-circulation). (f) a trap: a matching ([Path Cover And Dilworth](../path-cover-dilworth/)).
+</Hint>
+
+6. (Going Deeper) In the maximum-flow variant, why does the second max flow never use the $SS$ or $TT$ edges?
+
+<Hint title="Answer">
+After a successful check every $SS$ edge and every $TT$ edge is full. A path into $TT$ would need residual capacity on some $v \to TT$ (zero), and a path out of $SS$ would need residual capacity on some $SS \to v$ (zero); their reverse arcs only lead into $SS$ or out of $TT$, which no $s$-$t$ path can use.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. LOJ and Luogu have no Codeforces-style ratings: their tiers are by feel. No VNOJ problem fits: the VNOI Wiki article [Ứng dụng của luồng trên mạng](https://wiki.vnoi.info/algo/graph-theory/flow-application) has a lower-bound section whose only exercise is Library Checker's Minimum Cost b-Flow. Few contest problems use lower bounds on their own; most hard ones combine them with costs.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Codeforces', name: 'acmsguru 194 - Reactor Cooling', url: 'https://codeforces.com/problemsets/acmsguru/problem/99999/194', note: 'the motivating problem, solved in full above (also LOJ 115 with bounds below 3000)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'LOJ', name: '116 - 有源汇有上下界最大流 (Maximum Flow With Lower Bounds)', url: 'https://loj.ac/p/116', note: 'closing edges, then a second max flow from s to t; solved with a kit (Maximum Flow With Lower Bounds)' },
+		{ judge: 'LOJ', name: '117 - 有源汇有上下界最小流 (Minimum Flow With Lower Bounds)', url: 'https://loj.ac/p/117', note: 'the second max flow goes from t to s; n up to 50003, bounds up to 2^31 - 1 (Minimum Flow With Lower Bounds, Special Cases: large networks)' },
+		{ judge: 'Luogu', name: 'P4843 - 清理雪道 (Cleaning The Ski Slopes)', url: 'https://www.luogu.com.cn/problem/P4843', note: 'cover every slope of a DAG with the fewest runs: a minimum flow with lower bound 1; solved with a kit (Minimum Flow With Lower Bounds)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Luogu', name: 'P4043 - [AHOI2014/JSOI2014] 支线剧情 (Side Stories)', url: 'https://www.luogu.com.cn/problem/P4043', note: 'every edge watched at least once at its cost: a min-cost flow with lower bounds (Costs: Min-Cost Circulation)' },
+		{ judge: 'Codeforces', name: '704D - Captain America', url: 'https://codeforces.com/problemset/problem/704/D', rating: 3100, note: 'lines become vertices with bounds from |red - blue| at most d; a maximum flow with lower bounds (Lower Bounds On Vertices)' },
+		{ judge: 'Codeforces', name: '708D - Incorrect Flow', url: 'https://codeforces.com/problemset/problem/708/D', rating: 2900, note: 'repair a broken flow at minimum total change: a min-cost circulation with lower bounds and piecewise costs (Costs)' },
+		{ judge: 'Codeforces', name: '1288F - Red-Blue Graph', url: 'https://codeforces.com/problemset/problem/1288/F', rating: 2900, note: 'strict majorities at colored vertices become lower bounds of 1 on vertex edges, with costs r and b (Costs)' },
+		{ judge: 'Library Checker', name: 'Minimum Cost b-Flow', url: 'https://judge.yosupo.jp/problem/min_cost_b_flow', note: 'supplies, lower bounds, negative costs, and the dual potentials as a certificate (b-Flow, Costs)' },
+	]}
+/>
+
+For *LOJ 117*:
+
+<Hint n={1}>
+`min_flow(s, t)`: closing edges, feasibility, delete them, then subtract the max flow from $t$ to $s$. The answer can need 64 bits.
+</Hint>
+
+<Hint n={2}>
+With $1.25 \cdot 10^5$ edges, Dinic is fast enough, but its recursive DFS may go about $5 \cdot 10^4$ levels deep on a long path: raise the stack or use an iterative DFS.
+</Hint>
+
+For *Side Stories (P4043)*:
+
+<Hint n={1}>
+Each new game starts at point 1, so point 1 is the source; every plot point may end a game, so add a free edge from each point to a sink $T$. Every story edge gets bounds $[1, \infty)$ and cost $t$.
+</Hint>
+
+<Hint n={2}>
+Pay $\sum t$ for the lower bounds up front, then run a min-cost flow from $SS$ to $TT$ on the auxiliary network with the closing edge $T \to 1$ (cost 0). Sample: 24.
+</Hint>
+
+For *Captain America*:
+
+<Hint n={1}>
+Assume red is cheaper (swap otherwise). Vertices: one per distinct $x$, one per distinct $y$; a shield is an edge $x \to y$ with bounds $[0, 1]$; flow 1 means red. Source to $x$ and $y$ to sink carry the red count of the line.
+</Hint>
+
+<Hint n={2}>
+A line with $k$ shields and the tightest $d$ needs red count in $[\lceil (k - d)/2 \rceil, \lfloor (k + d)/2 \rfloor]$ (empty: answer $-1$). Maximize the red count with the maximum flow with lower bounds; the cost is then fixed.
+</Hint>
+
+For *Incorrect Flow*:
+
+<Hint n={1}>
+On an edge with given $f$ and $c$, a new flow $x$ with the smallest new capacity $\max(c, x)$ costs $|x - f| + \max(0, x - c)$: a convex piecewise-linear function of $x$, which parallel edges with increasing costs model exactly.
+</Hint>
+
+<Hint n={2}>
+Pre-send the given flow $f$ on every edge, as a lower bound would be pre-sent: the imbalances of $f$ become $SS$ / $TT$ edges, and moving away from $f$ costs as in hint 1. Add the closing edge $n \to 1$ (free, unlimited) and run a min-cost flow of value need.
+</Hint>
+
+For *Red-Blue Graph*:
+
+<Hint n={1}>
+Edge $(u, v)$ becomes two arcs: one "red" $u \to v$ with cost $r$, one "blue" $v \to u$ with cost $b$, each $[0, 1]$. At a red left vertex the net outflow must be at least 1; at a blue left vertex the net inflow at least 1 (mirrored on the right).
+</Hint>
+
+<Hint n={2}>
+Those "at least 1" conditions are lower bounds on edges from the source or to the sink; uncolored vertices get $[0, \infty)$ edges both ways. A min-cost flow with lower bounds decides it; print `-1` when it is infeasible.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Flow With Lower Bounds: contest checklist">
+
+**Key takeaways:**
+
+- Pre-send every $l$; the reduced edge keeps $c - l$; $\mathrm{bal}(v) =$ lower bounds in $-$ out.
+- $SS \to v$ for $\mathrm{bal} > 0$, $v \to TT$ for $\mathrm{bal} < 0$; feasible iff max flow $=$ need ([Lemma 1](#lemma-1-circulations-are-saturating-flows)).
+- $f = l + $ extra; `NO` comes with a set $A$ where $l(\mathrm{in}) > c(\mathrm{out})$ ([Lemma 3](#lemma-3-hoffmans-condition)).
+- $s$-$t$: closing edges; max $= F_0 + $ maxflow$(s, t)$, min $= F_0 - $ maxflow$(t, s)$.
+
+**Recognition cues:** "at least … and at most … on every pipe"; "use every edge at least once"; "exactly $k$ per vertex".
+
+**Core to know by heart:**
+
+```cpp
+int add_edge(int u, int v, long long l, long long h) {
+    idx.push_back(d.add_edge(u, v, h - l));
+    bal[u] -= l, bal[v] += l;            // ...
+}
+// feasible: SS -> v (bal > 0), v -> TT (bal < 0), maxflow == sum of bal > 0
+```
+
+**Before submitting:**
+
+- signs of `bal` ([mistake 1](#common-mistakes)); need is the positive balances ([mistake 2](#common-mistakes));
+- print `lo + extra` ([mistake 3](#common-mistakes)); nothing after `NO` ([mistake 4](#common-mistakes));
+- $s$-$t$: delete the closing edges; min flow pushes $t \to s$; `long long`.
+
+**Limits ↔ complexity:** one or two Dinic runs on $V + 2$ vertices, $E + V$ edges: $V \le$ a few thousand, $E \le 10^5$.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Reactor Cooling sample 1 on the board: students try to find a circulation and discover the set $\{2, 3\}$.
+2. (10 min) Pre-send the lower bounds; compute the balances of sample 2 together.
+3. (10 min) The auxiliary network and Lemma 1 (the one-line conservation calculation).
+4. (10 min) The visualizer: the two augmenting paths, then capacities 2 and the set $A$.
+5. (10 min) Code the template's `add_edge` and `feasible`; mistakes 1–3 with their tiny tests.
+
+**Homework:** Reactor Cooling, Check Yourself 1–4.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Hoffman's condition: the cut identity $\mathrm{need} - \mathrm{cut}(A) = l(\mathrm{in}\ A) - c(\mathrm{out}\ A)$.
+7. (10 min) Closing edges; maximum and minimum flow with lower bounds; why the second max flow ignores $SS$ and $TT$.
+8. (10 min) P4843: covering every edge of a DAG as a minimum flow, and the contrast with vertex path covers.
+9. (10 min) Run the kits; inject mistakes 1–3 and the kept closing edge.
+
+**Homework:** LOJ 116 and P4843; strong students try P4043 or Captain America.
+
+**Board example:** sample 2, balances $(-1, 1, 1, -1)$, need 2, paths $SS \to 3 \to 4 \to TT$ and $SS \to 2 \to 3 \to 4 \to 1 \to TT$.
+
+**Questions to ask:** "Why is need not the sum of the lower bounds?" "What does an unsaturated $SS$ edge tell you?" "What changes if $s$ has incoming edges?"
+
+**Typical mistakes:** Common Mistakes 1 (signs), 2 (need), 3 (recovery); in the variants, the closing edge left in place.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- CP-Algorithms, [Flows with demands](https://cp-algorithms.com/graph/flow_with_demands.html) (the reduction and the minimum flow).
+- J. Kleinberg, É. Tardos, *Algorithm Design*, §7.7 "Extensions to the Maximum-Flow Problem" (circulations with demands, then with lower bounds, and the feasibility condition).
+- VNOI Wiki, [Ứng dụng của luồng trên mạng](https://wiki.vnoi.info/algo/graph-theory/flow-application), section "Lưu thông theo cung cầu" and "Trường hợp có cận dưới".
+- USACO Guide, [Flow with Lower Bounds](https://usaco.guide/adv/flow-lb).
+- Illinois CS 473, [More Network Flow Applications](https://courses.grainger.illinois.edu/cs473/sp2014/lec/19_lec.pdf) (lecture notes).
+- A. J. Hoffman, Some recent applications of the theory of linear inequalities to extremal combinatorial analysis, *Proc. Symposia in Applied Mathematics* 10 (1960) 113–127.
+- R. K. Ahuja, T. L. Magnanti, J. B. Orlin, *Network Flows: Theory, Algorithms, and Applications*, Prentice Hall, 1993 (feasible flows, b-flows, min-cost circulations).
+
+**Repo anchors:**
+
+- Template: [flow-lower-bounds.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/flow-lower-bounds.cpp) with its `.test.cpp`
+- [Flow With Lower Bounds ladder](../../../practice/ladders/graphs/flow-lower-bounds/): [Reactor Cooling](../../../practice/ladders/graphs/flow-lower-bounds/reactorcooling/), [Maximum Flow With Lower Bounds](../../../practice/ladders/graphs/flow-lower-bounds/maxflowlowerbounds/), [Cleaning The Ski Slopes](../../../practice/ladders/graphs/flow-lower-bounds/skislopes/)
+- [Flow With Lower Bounds hot sheet](../../../notebook/flow-lower-bounds-hot-sheet/), [Flow hot sheet](../../../notebook/flow-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Min-Cost Flow](../min-cost-flow/) (the engine for lower bounds with costs), [Global Min Cut](../global-min-cut/) and [Gomory–Hu Tree](../gomory-hu/) (cuts without a fixed $s$ and $t$).

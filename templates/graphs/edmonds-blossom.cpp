@@ -1,12 +1,17 @@
-// Template: Edmonds blossom / general matching
-// Signal: undirected graph, not guaranteed bipartite, maximize the number of disjoint edges.
-// Assumes: simple unweighted graph; self-loops are ignored.
-// Exposes: EdmondsBlossom(n), add_edge(u, v), maximum_matching(), and match[v] after solving.
-// Complexity: O(n^3).
-// Main trap: using this for weighted matching or for a graph that is still cleanly bipartite.
+// Template: maximum matching in a general (non-bipartite) graph, Edmonds' blossom algorithm
+// Signal: "pair up as many as possible", any two objects may be paired (no left / right sides), odd cycles allowed;
+//         "fewest edges that touch every vertex" (edge cover = n - matching).
+// Assumes: vertices 1..n (index 0 unused), undirected edges read directly from a 1-based input; 0 = unmatched;
+//          self-loops are ignored, parallel edges are harmless. Unweighted (maximum cardinality).
+// Exposes: Blossom bm(n); bm.add_edge(u, v); bm.max_matching() -> size; bm.match[v] (partner of v, 0 = none).
+// Complexity: O(n^3) time (n searches; each reads every edge at most twice and shrinks at most n/2 blossoms,
+//             each shrink O(n)); O(n + m) memory.
+// Main trap: a vertex reached twice with different parities is not a conflict to skip: it closes an odd cycle
+//            (a blossom) that must be shrunk to its base, or augmenting paths through the cycle are missed.
+// Demo input: n m, then m edges "u v". Demo output: the size, then match[1..n].
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/general-matching/
-//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/general-matching/generalmatching/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/general-matching/uojmatching/
 
 #include <algorithm>
 #include <iostream>
@@ -15,129 +20,108 @@
 
 using namespace std;
 
-struct EdmondsBlossom {
+struct Blossom {
     int n;
-    vector<vector<int>> g;
-    vector<int> match, parent, base, q;
-    vector<char> used, blossom;
-    int qh = 0, qt = 0;
+    vector<vector<int>> adj;
+    vector<int> match, parent, base, q, seen;  // parent[v]: tree edge into an odd (inner) vertex v
+    vector<char> used, in_blossom;             // used[v]: v is even (outer) and queued
+    int stamp = 0;
 
-    explicit EdmondsBlossom(int n)
-        : n(n),
-          g(n),
-          match(n, -1),
-          parent(n),
-          base(n),
-          q(n),
-          used(n),
-          blossom(n) {}
+    explicit Blossom(int n)
+        : n(n), adj(n + 1), match(n + 1, 0), parent(n + 1), base(n + 1), q(n + 1), seen(n + 1, 0), used(n + 1), in_blossom(n + 1) {}
 
     void add_edge(int u, int v) {
         if (u == v) return;
-        g[u].push_back(v);
-        g[v].push_back(u);
+        adj[u].push_back(v);
+        adj[v].push_back(u);
     }
 
+    // Base of the first blossom (or vertex) where the tree paths of a and b to the root meet.
     int lca(int a, int b) {
-        vector<char> seen(n, 0);
+        ++stamp;
         while (true) {
             a = base[a];
-            seen[a] = 1;
-            if (match[a] == -1) break;
+            seen[a] = stamp;
+            if (match[a] == 0) break;  // a reached the root
             a = parent[match[a]];
         }
         while (true) {
             b = base[b];
-            if (seen[b]) return b;
-            if (match[b] == -1) break;
+            if (seen[b] == stamp) return b;
             b = parent[match[b]];
         }
-        return -1;
     }
 
+    // Walk from v up to the blossom base b; mark the blossoms on the way and point parent[] around the cycle.
     void mark_path(int v, int b, int child) {
         while (base[v] != b) {
-            blossom[base[v]] = blossom[base[match[v]]] = 1;
+            in_blossom[base[v]] = in_blossom[base[match[v]]] = 1;
             parent[v] = child;
             child = match[v];
             v = parent[match[v]];
         }
     }
 
+    // BFS over alternating paths from the free vertex root; augments and returns true if a path is found.
     bool find_path(int root) {
         fill(used.begin(), used.end(), 0);
-        fill(parent.begin(), parent.end(), -1);
+        fill(parent.begin(), parent.end(), 0);
         iota(base.begin(), base.end(), 0);
-
-        qh = qt = 0;
+        int qh = 0, qt = 0;
         q[qt++] = root;
         used[root] = 1;
-
         while (qh < qt) {
             int v = q[qh++];
-            for (int u : g[v]) {
-                if (base[v] == base[u] || match[v] == u) continue;
-
-                if (u == root || (match[u] != -1 && parent[match[u]] != -1)) {
-                    int cur_base = lca(v, u);
-                    fill(blossom.begin(), blossom.end(), 0);
-                    mark_path(v, cur_base, u);
-                    mark_path(u, cur_base, v);
-                    for (int i = 0; i < n; ++i) {
-                        if (blossom[base[i]]) {
-                            base[i] = cur_base;
-                            if (!used[i]) {
-                                used[i] = 1;
-                                q[qt++] = i;
-                            }
+            for (int u : adj[v]) {
+                if (base[v] == base[u] || match[v] == u) continue;  // same blossom, or the matched edge
+                if (u == root || (match[u] != 0 && parent[match[u]] != 0)) {
+                    // u is even too: the edge v-u closes an odd cycle. Shrink it to its base.
+                    int b = lca(v, u);
+                    fill(in_blossom.begin(), in_blossom.end(), 0);
+                    mark_path(v, b, u);
+                    mark_path(u, b, v);
+                    for (int i = 1; i <= n; ++i)
+                        if (in_blossom[base[i]]) {
+                            base[i] = b;
+                            if (!used[i]) used[i] = 1, q[qt++] = i;  // odd vertices of the cycle become even
                         }
-                    }
-                } else if (parent[u] == -1) {
-                    parent[u] = v;
-                    if (match[u] == -1) {
-                        int cur = u;
-                        while (cur != -1) {
-                            int pv = parent[cur];
-                            int nv = (pv == -1 ? -1 : match[pv]);
-                            match[cur] = pv;
-                            if (pv != -1) match[pv] = cur;
-                            cur = nv;
+                } else if (parent[u] == 0) {
+                    parent[u] = v;  // u becomes odd
+                    if (match[u] == 0) {
+                        // u is free: flip the augmenting path u, v, ..., root
+                        for (int x = u; x != 0;) {
+                            int pv = parent[x], nx = match[pv];
+                            match[x] = pv, match[pv] = x;
+                            x = nx;
                         }
                         return true;
                     }
-                    u = match[u];
-                    used[u] = 1;
-                    q[qt++] = u;
+                    used[match[u]] = 1;  // its partner becomes even
+                    q[qt++] = match[u];
                 }
             }
         }
         return false;
     }
 
-    int maximum_matching() {
-        int ans = 0;
-        for (int i = 0; i < n; ++i) {
-            if (match[i] == -1 && find_path(i)) {
-                ++ans;
-            }
-        }
-        return ans;
+    int max_matching() {
+        int size = 0;
+        for (int v = 1; v <= n; ++v)
+            if (match[v] == 0 && find_path(v)) ++size;
+        return size;
     }
 };
 
 int main() {
-    EdmondsBlossom solver(5);
-    solver.add_edge(0, 1);
-    solver.add_edge(1, 2);
-    solver.add_edge(2, 0);
-    solver.add_edge(2, 3);
-    solver.add_edge(3, 4);
-
-    cout << solver.maximum_matching() << '\n';
-    for (int v = 0; v < 5; ++v) {
-        cout << solver.match[v] << ' ';
+    int n, m;
+    if (!(cin >> n >> m)) return 0;
+    Blossom bm(n);
+    for (int i = 0; i < m; ++i) {
+        int u, v;
+        cin >> u >> v;
+        bm.add_edge(u, v);
     }
-    cout << '\n';
+    cout << bm.max_matching() << '\n';
+    for (int v = 1; v <= n; ++v) cout << bm.match[v] << (v == n ? '\n' : ' ');
     return 0;
 }
-
