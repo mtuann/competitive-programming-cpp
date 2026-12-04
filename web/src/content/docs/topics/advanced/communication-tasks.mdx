@@ -1,0 +1,850 @@
+---
+title: "Communication Tasks"
+description: "Tasks where two programs that cannot share memory cooperate through a limited channel: an encoder writes a message, a decoder reads only that message. Covers the grader model (why globals do not survive), testing with a two-process local grader, information-theoretic lower bounds, standard encodings (fixed-width fields, base-b packing, prefix-free codes, ranking, trees, differences, parity and XOR), adaptive channels and partial scoring by message length. Worked on IOI 2010 Saveit."
+level: 2
+difficulty: core
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 105
+prerequisites:
+  - topics/advanced/interactive-problems
+  - topics/foundations/bit-tricks
+  - topics/graphs/bfs-dfs
+related:
+  - topics/advanced/heuristic-optimization
+  - topics/combinatorics/lexicographic-enumeration
+  - topics/greedy/huffman-data-compression
+  - topics/graphs/trees
+  - topics/graphs/euler-tour-subtree
+  - topics/combinatorics/special-counting-sequences
+  - topics/advanced/online-algorithms
+  - topics/advanced/constructive
+templates:
+  - templates/advanced/communication-harness.cpp
+review:
+  status: reviewed
+  date: "2026-12-04"
+  notes: "New page (contest-gap batch G2). Evidence: 7 IOI communication tasks (2010 Saveit, 2011 Parrots, 2012 Last Supper, 2017 Coins and 2019 Data Transfer as practice tasks, 2024 Message, 2025 Migrations) and 18 JOI Spring Camp tasks (data/contests/joi.json no_topic reasons). Scope: the grader model and why globals do not survive, a two-process local grader, the counting lower bound, fixed-width fields and base-b blocks, prefix-free codes, ranking (combinations, multisets, permutations), tree encodings, differences, parity / XOR / Hamming for corrupted channels, adaptive channels, partial scoring by message length; query-and-reply interaction is left to Interactive Problems (linked, not repeated). Index convention: the IOI interface's 0-based cities and hubs, used as given (stated in At A Glance and in the template's Assumes line). Motivating problem IOI 2010 Saveit: statement PDF fetched from ioinformatics.org and checked 2026-12-04 (interface, N <= 1000, H <= 36, the 4 subtasks 16 000 000 / 360 000 / 80 000 / 70 000 bits, the example table); the oj.uz attachment saveit.zip gave grader.h, the sample grader (it calls encode() and decode() in ONE process) and grader.in.1-5: the kit passes all five; grader.in.1 and grader.in.3 are the kit's fixed tests. Also checked 2026-12-04: IOI 2011 Parrots, IOI 2012 Last Supper, IOI 2024 Message, IOI 2025 Migrations (ioinformatics.org PDFs), IOI 2017 Coins, IOI 2019 Data Transfer, BOI 2011 cmp (oj.uz statement PDFs), the USACO Guide module Interactive and Communication Problems. JOI tasks: titles and links from data/contests/joi.json, summaries from its official-review notes (AtCoder blocks scripts). Figures: overview ChannelFigure (two processes, one channel, message layout; numbers from figures.ts); step figures 6 (5 GraphAlgoFrame steps of the visualizer picked by message, plus the base-3 packing BitsFigure); counterexample in an ExpectReality frame (the global-variable decoder, a run of the kit). Visualizer yes: SaveitViz on the graph-algo engine (code panel cut from saveit.cpp with ?raw), 32 steps on the statement's example; communication-tasks.test.ts checks decode(encode(G)) = BFS on 400 random graphs, the bit formula, every printed number (56, 39, 105, 65 990, 79 920, 81 918, 1583.4, 65 408, 72, 78, 24, 133 989). Kit: saveit (13 edge cases, 4 max shapes, 2 official samples); the local grader forks: encode() runs in the child, only the bits come back through a pipe (one C++ file, so run_cpp_tests.py needs no new helper type). --max 4 passes with clang and g++-16, max runs under 0.05 s. Injected bugs: a decoder that reads the encoder's global table (passes a one-process grader, crashes in the forked one on the sample); digits unpacked in the wrong order (sample); d(h, 0) = 0 instead of depth[h] (sample); 9-bit parent fields (edge 10); 2 bits per digit with hub 0's row (81 918 bits, edge 10); decoding in city order instead of tree order (edge 5). Template communication-harness.cpp + .test.cpp: digits unpacked in the wrong order (test 2), an off-by-one field width (test 1), waitpid before reading the pipe (deadlock on messages over 64 KiB, test 4 hangs). VNOJ: none (data/vnoj-index.json lists no communication task). Visual components: ExpectReality (counterexample), MemoryHook (contest box). Open questions: none blocking; JOI statements on AtCoder were not fetched (AtCoder blocks scripts)."
+---
+
+import GraphAlgoFrame from '~/components/viz/engines/graph-algo/GraphAlgoFrame.svelte';
+import BitsFigure from '~/components/viz/engines/bits/BitsFigure.svelte';
+import SaveitViz from '~/components/viz/communication-tasks/SaveitViz.svelte';
+import ChannelFigure from '~/components/viz/communication-tasks/ChannelFigure.svelte';
+import { saveitDef } from '~/components/viz/communication-tasks/saveit';
+import { frames, packingFigure } from '~/components/viz/communication-tasks/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+import ExpectReality from '~/components/visual/expect-reality/ExpectReality.astro';
+import MemoryHook from '~/components/visual/memory-hook/MemoryHook.astro';
+
+export const F = frames();
+export const pack = packingFigure('en');
+
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (105 min):* the whole page.
+
+In a **communication task** you write two programs, often called Anna and Bruno, or the encoder and the decoder. The first sees the
+data; the second must answer questions about it, but receives only a short message written by the first: a list of bits, a few numbers,
+marks on a board. The two never share memory. The skill is to count how much the message must carry, then to design an encoding that
+carries it within the budget.
+
+## At A Glance
+
+- **Use when:** the statement asks for **two procedures** that "are called in separate programs" or "the program is run twice"; the
+  roles have names (Anna and Bruno, Aisha and Basma, the advisor and the assistant); one side calls `send(...)` / `encode_bit(b)` and the
+  other `receive()` / `decode_bit()`; the score depends on the **number of bits, values or calls** sent.
+- **Do not use when:** your program exchanges queries and replies with the judge while it runs: that is an
+  [interactive problem](../interactive-problems/) (one program, the judge holds the secret). Plain compression of a file whose decoder is
+  fixed is [Huffman / Data Compression](../../greedy/huffman-data-compression/). An output-only task scored by how good your answer is
+  belongs to [Heuristic Optimization](../heuristic-optimization/).
+- **Key idea:** count first: a decoder that must tell $M$ cases apart needs $\lceil \log_2 M \rceil$ bits in the worst case. Then send only
+  what the decoder **cannot compute itself**, as small numbers (a structure plus differences), packed tightly (several base-$b$ digits per
+  block of bits).
+- **Complexity:** the measure is the message length: Saveit uses $10(N-1) + 8(H-1)\lceil (N-1)/5 \rceil \le 65\,990$ bits of the
+  $70\,000$ allowed ([numbers](#how-far-it-scales)); time $O(H(N + P))$ for the encoder and $O(HN)$ for the decoder; memory $O(N + P)$
+  integers.
+- **Template:** [communication-harness.cpp](#the-template): `BitWriter` / `BitReader` (fixed-width fields, most significant bit first),
+  `put_digits` / `get_digits` (base-$b$ digits in blocks) and `run_isolated` (runs the encoder in a separate process, as the judge does).
+  Cities and hubs are numbered from 0, exactly as the IOI interface gives them.
+- **Main trap:** passing information through a global or `static` variable. The sample grader runs both sides in one process and accepts
+  it; the judge runs them apart and the decoder finds the variable empty ([Common Mistakes](#common-mistakes) 1).
+- **After this page you can:**
+  1. explain how the judge runs the two sides, and test them locally in two processes;
+  2. bound the message length from below by counting cases, and compare the bound with the budget;
+  3. solve Saveit for full score with a parent array, differences and base-3 packing (the motivating problem);
+  4. (Going Deeper) pick a standard encoding: prefix-free codes, ranking a combination or multiset, encoding a tree, parity and XOR for
+     corrupted channels, and plan for partial scoring by message length.
+
+## Before You Start
+
+- **Bits** ([Bit Tricks](../../foundations/bit-tricks/)): bit $i$ of $x$ is `x >> i & 1`; a field of $w$ bits holds $0..2^w - 1$.
+- **BFS** ([BFS And DFS](../../graphs/bfs-dfs/)): BFS from $s$ gives the shortest number of edges to every vertex and a BFS tree; for an
+  edge $uv$, the distances from $s$ differ by at most 1.
+- **Two programs** ([Interactive Problems](../interactive-problems/)): the judge and your program are separate processes that see only
+  what is sent between them.
+- **Logarithms:** $2^{10} = 1024$, so 10 bits hold any number up to 1023; $\log_2 3 \approx 1.585$.
+
+**Can you start?** If a question is hard, read the linked page first.
+
+1. How many bits does a field need to hold any number from 0 to 999?
+2. $u$ and $v$ are neighbors in an unweighted graph. Which values can $d(s, u) - d(s, v)$ take?
+3. How many strings of five base-3 digits are there, and do they fit in 8 bits?
+
+<Hint title="Answers">
+1. 10 bits: $2^9 = 512 \le 999 \lt 1024 = 2^{10}$ ([Bit Tricks](../../foundations/bit-tricks/)).
+2. $-1$, $0$ or $+1$: a path to $v$ plus the edge reaches $u$, and the other way round ([BFS And DFS](../../graphs/bfs-dfs/)).
+3. $3^5 = 243$ strings; $243 \le 256 = 2^8$, so yes.
+</Hint>
+
+**Key terms**
+
+| English | Tiếng Việt | Meaning |
+| --- | --- | --- |
+| communication task | bài giao tiếp | two programs that cooperate only through a message the task defines |
+| encoder / decoder | bộ mã hóa / bộ giải mã | the side that sees the data and writes the message / the side that reads it |
+| grader | grader (trình chấm) | the judge's code that calls your procedures, carries the message and checks the answer |
+| message (channel) | thông điệp (kênh) | what may pass between the two sides: bits, numbers, packets |
+| bit budget | giới hạn số bit | the most bits (or values, calls) the message may use; the score often depends on it |
+| information-theoretic lower bound | cận dưới thông tin | $\lceil \log_2 M \rceil$ bits are needed to tell $M$ cases apart |
+| prefix-free code | mã tiền tố | a code in which no codeword is the start of another, so variable-length fields can be split |
+| ranking | xếp hạng | the position of an object in a fixed order of all objects of its kind; the rank is the message |
+
+## Motivating Problem: Saveit
+
+> *IOI 2010, day 2.* A courier company has $N$ cities, numbered $0..N-1$; cities $0..H-1$ are **hubs**. $P$ pairs of cities are joined by
+> flights (undirected, all pairs distinct), and every city can be reached from every hub. Write two procedures:
+>
+> - `encode(N, H, P, A, B)` gets the flights $(A[i], B[i])$ and sends bits by calling `encode_bit(b)`;
+> - `decode(N, H)` gets **only** $N$ and $H$, reads the bits with `decode_bit()` (the $i$-th call returns the $i$-th bit sent), and must call
+>   `hops(h, c, d)` once for every hub $h$ and city $c$ with $d$ = the fewest flights between them.
+>
+> $N \le 1000$, $H \le 36$. The two procedures may communicate only through these calls. The score depends on the number of calls to
+> `encode_bit`: subtasks of 25 points each for at most $16\,000\,000$, $360\,000$, $80\,000$ and $70\,000$ bits.
+
+The statement and an [archive with the grader](https://oj.uz/problem/view/IOI10_saveit) are on oj.uz; the
+[official statement](https://ioinformatics.org/files/ioi2010problem8.pdf) is on the IOI site.
+
+The example: $N = 5$, $H = 3$, and the $P = 7$ flights `0-1 0-2 0-3 0-4 1-2 1-3 1-4`. The decoder must report this table:
+
+| hub \ city | 0 | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 0 | 1 | 1 | 1 | 1 |
+| 1 | 1 | 0 | 1 | 1 | 1 |
+| 2 | 1 | 1 | 0 | 2 | 2 |
+
+By hand: hub 2 is joined only to 0 and 1, so it reaches 3 and 4 in two hops (through 0 or 1); every other pair is joined directly.
+
+## From Brute Force To The Idea
+
+### Two Programs, One Channel
+
+On the judge, `encode` and `decode` run in **two separate programs** (or the same program run twice). Whatever `encode` keeps in its
+variables is gone when `decode` starts. The only thing that crosses is the message. The IOI statement says it directly: shared variables,
+files and network are forbidden, and C++ globals should be `static` so the two files cannot see each other's.
+
+<ChannelFigure lang="en" />
+
+What to notice: the decoder starts with almost nothing: $N$, $H$ and the bits. Every distance it reports must be computed from those. The
+message has a fixed layout, agreed on in advance and known to both sides: first the parent fields, then one group of 8-bit blocks per hub.
+
+### Brute Force: Send Everything
+
+Send every distance: $H \cdot N$ numbers of 10 bits ($d \le 999$), that is $36 \times 1000 \times 10 = 360\,000$ bits: subtask 2, half the
+points. Sending the graph itself is no better: its adjacency matrix has $N(N-1)/2 = 499\,500$ cells.
+
+### Count Before You Code
+
+A message of $b$ bits has only $2^b$ possible values. If the decoder must tell $M$ cases apart, two cases with the same message get the
+same answer, so $2^b \ge M$, that is $b \ge \lceil \log_2 M \rceil$ (the pigeonhole principle). This **counting bound** tells you
+whether an idea can possibly fit, before you write any code.
+
+For one hub, the row of $N$ distances can be any of a huge number of tables, so counting rows directly gives nothing useful. What helps is
+asking how much the decoder **already knows** after some part of the message.
+
+### The Observation: Neighbors Differ By At Most One
+
+Suppose the decoder knows a spanning tree of the graph (a parent for every city except 0). For a hub $h$ and a tree edge between $v$ and
+its parent $p$, the two cities are neighbors, so
+
+$$
+d(h, v) - d(h, p) \in \{-1, 0, +1\}.
+$$
+
+If the decoder knows $d(h, p)$, one **base-3 digit** gives $d(h, v)$. Going down the tree, one digit per city rebuilds the whole row.
+Three more facts make the message short:
+
+- the tree costs $N - 1$ parent fields of 10 bits, **once** for all hubs;
+- if the tree is the BFS tree from city 0, the depths in it **are** the distances from hub 0: hub 0's row costs nothing;
+- the first value of each row, $d(h, 0)$, equals $d(0, h)$, which is hub 0's row: it costs nothing either.
+
+A digit carries $\log_2 3 \approx 1.585$ bits of information, but a 2-bit field wastes 0.415 of them. Five digits form a number below
+$3^5 = 243 \le 256$, so **five digits fit in 8 bits**: 1.6 bits per digit.
+
+### How Far It Scales
+
+At $N = 1000$, $H = 36$ (each scheme's decoder outputs the same table):
+
+| scheme | bits | subtasks passed (≤ 16 000 000 / 360 000 / 80 000 / 70 000) |
+| --- | --- | --- |
+| the adjacency matrix; the decoder runs BFS | $499\,500$ | 1 |
+| every distance, 10 bits each | $360\,000$ | 1, 2 |
+| parent fields + 2 bits per digit, hubs $1..35$ | $9990 + 35 \cdot 1998 = 79\,920$ | 1, 2, 3 |
+| the same, sending hub 0's row as well | $81\,918$ | 1, 2 |
+| parent fields + five digits per 8 bits (this page) | $9990 + 35 \cdot 1600 = 65\,990$ | all four |
+
+The counting bound for the digits alone is $999 \log_2 3 \approx 1583.4$ bits per hub (there are $3^{999}$ digit strings), so this
+scheme could not go below $9990 + 35 \times 1583.4 \approx 65\,408$ bits; the blocks of five lose only $582$ bits to it.
+
+**Time and memory.** The encoder runs $H$ BFS: $O(H(N + P))$, at most $36 \times 10^6$ steps even for a complete graph; the decoder is
+$O(HN)$. Memory: the adjacency lists ($2P$ integers, at most 4 MB for $P = 499\,500$) plus a few arrays of $N$. Every run of the kit at
+the limits takes under 0.05 s.
+
+## Worked Example, Step By Step
+
+The statement's example. The visualizer below runs the same steps; these are some of its frames.
+
+<GraphAlgoFrame def={saveitDef} step={F.tree} lang="en" />
+
+What to notice: BFS from city 0 reaches every other city directly, so every parent is 0. The four parent fields cost $4 \times 10 = 40$
+bits, and they already give hub 0's whole row (the depths: 0, 1, 1, 1, 1).
+
+<GraphAlgoFrame def={saveitDef} step={F.hub2city3} lang="en" />
+
+What to notice: for hub 2, city 3 is one step farther than its parent 0 ($2 - 1 = +1$), so the digit is 2. Hub 2's digits for cities 1..4
+are `1 0 2 2`; hub 1's are `0 1 1 1`.
+
+<GraphAlgoFrame def={saveitDef} step={F.pack2} lang="en" />
+
+What to notice: four digits fit in one block of five (the fifth is a padding 0). Read as a base-3 number, `10220` is
+$1 \cdot 81 + 0 \cdot 27 + 2 \cdot 9 + 2 \cdot 3 + 0 = 105$.
+
+<BitsFigure state={pack} lang="en" caption="Each hub's five digits become one number below 243, sent as 8 bits: 39 for hub 1, 105 for hub 2. In total 40 + 8 + 8 = 56 bits." />
+
+What to notice: 8 bits hold up to 255 and a block never exceeds 242, so the decoder can always split a block back into its five digits.
+
+<GraphAlgoFrame def={saveitDef} step={F.readTree} lang="en" />
+
+What to notice: the decoder has never seen an edge. From the 40 parent bits alone it rebuilds the tree (green) and hub 0's row. The two
+non-tree edges (faded) are never needed.
+
+<GraphAlgoFrame def={saveitDef} step={F.rebuild2city3} lang="en" />
+
+What to notice: $d(2, 0) = \text{depth}[2] = 1$ came free; city 3 then gets $1 + (2 - 1) = 2$. The rows match the table of the statement,
+and the message had 56 bits.
+
+## Guided Exercise
+
+The visualizer plays both sides on any small connected graph: the encoder's steps (blue tree, digits, blocks), then the decoder's
+(green tree, rows). "Last hub" sets $H$: the hubs are $0..$ that city. It opens on the statement's example.
+
+1. Before running: how many bits does the example use with last hub 4 ($H = 5$)?
+2. Enter the path `0-1 1-2 2-3 3-4` with last hub 2. Predict the digits and the block of each hub before you step.
+3. On the path `0-2 2-1`, in which order must the decoder compute the cities? Why not simply $1, 2, \dots, N-1$?
+4. Find a graph on 5 cities in which **every** digit of hub 1 is 0. What does the tree look like?
+
+<SaveitViz client:visible lang="en" />
+
+<Hint title="Check 1">
+$10 \cdot 4 + 8 \cdot 4 \cdot 1 = 72$ bits: one block per hub $1..4$. (The official sample `grader.in.3` is this case, with 9 flights.)
+</Hint>
+
+<Hint title="Check 2">
+The tree is the path itself (parent of $v$ is $v - 1$). Hub 1: distances `1 0 1 2 3`, digits `0 2 2 2`, block $0\,2\,2\,2\,0_3 = 78$.
+Hub 2: distances `2 1 0 1 2`, digits `0 0 2 2`, block $0\,0\,2\,2\,0_3 = 24$.
+</Hint>
+
+<Hint title="Check 3">
+The parent of 1 is 2, so the decoder needs $d(h, 2)$ before $d(h, 1)$: it must go down the tree (0, 2, 1), parent before child. In
+city order it would use $d(h, 2)$ before computing it ([mistake 5](#common-mistakes)).
+</Hint>
+
+<Hint title="Check 4">
+Every digit is 0 when every city is one step closer to hub 1 than its parent: the BFS tree must be a path that starts at 0 and **ends** at
+hub 1, for example `0-2 2-3 3-4 4-1`.
+</Hint>
+
+## Why It Works
+
+### Correctness
+
+> **Lemma 1.** For every edge $uv$ and every city $s$: $|d(s, u) - d(s, v)| \le 1$.
+
+*Proof.* A shortest path to $v$ followed by the edge $vu$ reaches $u$, so $d(s, u) \le d(s, v) + 1$; the same with $u$ and $v$ swapped. ∎
+
+> **Lemma 2.** The decoder reports $d(h, c)$ correctly for every hub $h$ and city $c$.
+
+*Proof.* The parent fields give the BFS tree from 0 exactly. In a BFS tree the depth of a vertex is its distance from the root, so the
+depths are hub 0's row, and $d(h, 0) = d(0, h) = \text{depth}[h]$. For $h \ge 1$, take the cities in an order where each parent comes
+before its children (the decoder's order from the root). When city $v$ with parent $p$ is reached, $d(h, p)$ is already correct
+(induction), and the digit sent for $v$ is $d(h, v) - d(h, p) + 1$, which lies in $\{0, 1, 2\}$ by Lemma 1. So
+$d(h, p) + \text{digit} - 1 = d(h, v)$. ∎
+
+> **Lemma 3.** The message has $10(N-1) + 8(H-1)\lceil (N-1)/5 \rceil \le 65\,990$ bits, and every block decodes uniquely.
+
+*Proof.* One 10-bit field per city $1..N-1$ (a parent is at most $999 \lt 2^{10}$), then $\lceil (N-1)/5 \rceil$ blocks of 8 bits for each
+hub $1..H-1$. A block is the number $t_1 3^4 + t_2 3^3 + t_3 3^2 + t_4 3 + t_5$ with digits $t_i \in \{0, 1, 2\}$; it is at most
+$3^5 - 1 = 242 \lt 2^8$, and the base-3 representation of a number is unique. At $N = 1000$, $H = 36$: $9990 + 35 \cdot 8 \cdot 200 = 65\,990$. ∎
+
+### The Counting Bound
+
+> **Lower bound.** If the decoder must produce $M$ different outputs, for some input the message has at least $\lceil \log_2 M \rceil$ bits.
+
+*Proof.* The decoder is a function of the message: two inputs with the same message get the same output. So at least $M$ different
+messages are needed. There are $2^b$ strings of exactly $b$ bits, so with fixed-length messages $2^b \ge M$. If the length may vary (the
+decoder learns it), strings of at most $b$ bits number $2^{b+1} - 1$, which saves at most one bit. ∎
+
+Use the bound as a filter: if $\lceil \log_2 M \rceil$ is above the budget, no encoding can work and you must find more that the decoder
+can compute on its own. If it is far below, a simple scheme probably exists. In Saveit, the bound for "any digit string" is
+$\approx 1583.4$ bits per hub, and the budget leaves $(70\,000 - 9990)/35 \approx 1714.6$: room for blocks of five, not for 2-bit digits
+($1998$).
+
+When the messages may have **different lengths**, the decoder must also know where a message ends; the judge usually provides that (the
+number of bits), but inside a message the fields must be separable: fixed widths, or a [prefix-free code](#prefix-free-variable-length-codes).
+
+### Counterexample: The Global Variable That Did Not Travel
+
+<ExpectReality verdict="RE" verdictNote="sample, kit grader" layout="stack">
+<Fragment slot="expect">
+
+"The encoder already computed every distance. Keep them in a global and let the decoder read them: zero bits!"
+
+```cpp
+namespace Encoder { vector<vector<int>> table; /* encode() fills it with all BFS rows */ }
+void Decoder::decode(int N, int H) {
+    for (int h = 0; h < H; ++h)
+        for (int c = 0; c < N; ++c) hops(h, c, Encoder::table[h][c]);   // the encoder's memory
+}
+```
+
+</Fragment>
+<Fragment slot="reality">
+
+With the official sample grader, which calls `encode()` and then `decode()` **in one process**, this passes every sample. On the judge,
+the decoder runs in another program: `table` is empty there and the first access crashes. This page's local grader runs `encode()` in a
+child process, so the same code crashes on the statement's example:
+`runtime error: reference binding to null pointer` (sanitizer build), a segmentation fault without sanitizers.
+
+</Fragment>
+</ExpectReality>
+
+The rule behind it: anything the decoder uses must come from the message or be **recomputed** by the decoder from what it is given.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/advanced/communication-harness.cpp" mark="28-47,51-67,71-102" />
+
+- **Lines 28–47, `BitWriter` / `BitReader`:** fixed-width fields, most significant bit first. The reader stops the program when it would
+  read past the end: a decoder that reads more than was written has a bug, and the IOI graders reject it too.
+- **Lines 51–67, `put_digits` / `get_digits`:** digits in $[0, b)$, `group` per block, each block a number below $b^{\text{group}}$
+  written with `width` bits ($b^{\text{group}} \le 2^{\text{width}}$). The first digit of a block is the highest; the reader takes them back
+  from the lowest. Saveit uses $b = 3$, five per block, 8 bits.
+- **Lines 71–102, `run_isolated`:** `fork` copies the process; the **child** runs the encoder and writes its bits into a pipe, the parent
+  reads them and then runs the decoder. The parent never ran the encoder, so a global the encoder filled is still empty on the decoder's
+  side, exactly as on the judge. Two details matter: flush `stdout` before `fork` (a buffer copied into the child would be printed twice),
+  and read the pipe **before** `waitpid` (a pipe holds 64 KiB; a longer message would block the child forever).
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/advanced/communication-tasks/saveit.cpp" mark="53-69,83-104" />
+
+- **Lines 53–69, `encode`:** BFS from 0 gives the parents (10 bits each); for each hub $h \ge 1$, one BFS and one digit
+  $d(h, v) - d(h, \text{parent}[v]) + 1$ per city, packed five per 8 bits.
+- **Lines 83–104, `decode`:** read the parents, build the child lists, go down the tree from 0 (the vector `order`), report hub 0's row
+  as the depths, then for each hub read its blocks, set $d(h, 0) = \text{depth}[h]$ and add the digits down the tree.
+- The rest of the file is the local grader: it reads the graph, runs `encode` in a child process, checks the budget, runs `decode` and
+  prints the table. On the judge you submit only the two namespaces' contents as `encoder.cpp` and `decoder.cpp`.
+
+## Common Mistakes
+
+Each mistake below was injected into the kit; the case that caught it is named ([Generate Tests And Compare](#generate-tests-and-compare)).
+
+**1. Passing data through a global.** The [counterexample](#counterexample-the-global-variable-that-did-not-travel): it passes a
+one-process grader and fails on the judge. Test: the kit's grader, the statement's example. Fix: everything the decoder uses comes from the
+message or is recomputed; mark helper globals `static` so the two files cannot share them by accident.
+
+**2. Reading in a different order than writing.**
+
+```cpp
+for (int j = i; j <= i + 4; ++j, x /= 3) trit[j] = x % 3;   // WRONG: the lowest digit is the last one written
+```
+
+Test: the statement's example gives wrong rows for hubs 1 and 2. Fix: write the encoder and the decoder of each field next to each other
+and read in exactly the reverse of the packing order.
+
+**3. A field too narrow.**
+
+```cpp
+send(parent[v], 9);    // WRONG: parents go up to 999, 9 bits hold 0..511
+```
+
+Test: edge case 10 (a path of 1000 cities, parent 998). Fix: compute the width from the largest value: $\lceil \log_2 (\max + 1) \rceil$.
+
+**4. Sending what the decoder can compute.** Two bits per digit and hub 0's row as well: $81\,918$ bits, over the $80\,000$ of subtask 3.
+Test: edge case 10 (the kit's grader stops with "used 81918 bits, more than 70000"). Fix: list what the decoder knows at each point
+(here: the tree gives hub 0's row and every $d(h, 0)$).
+
+**5. Decoding in city order.**
+
+```cpp
+for (int v = 1; v < N; ++v) d[v] = d[parent[v]] + trit[v - 1] - 1;   // WRONG when parent[v] > v
+```
+
+Test: edge case 5 (city 1's parent is 2). Fix: go down the tree from the root (BFS over the child lists), parent before child.
+
+**6. Forgetting the first value of a row.** `d[0] = 0` instead of `depth[h]`: every distance of the row is off. Test: the statement's
+example. Fix: decide for each row where its first value comes from, and test a hub that is not city 0.
+
+## Generate Tests And Compare
+
+A communication task has no single output file to compare: the judge checks what the **decoder** reports. So the kit's solution file
+contains its own grader. It reads the graph, runs `encode()` in a child process (`fork`, as in `run_isolated`), passes only the bits
+through a pipe, checks the budget, runs `decode()` and prints the table. Then the usual kit applies: a brute force prints the BFS table
+directly, and [Stress Testing Workflow](../../../notebook/stress-testing-workflow/) compares the two.
+
+**Why one file with `fork`, not two programs.** The repo's test runner expects one solution program per kit, reading stdin and writing
+stdout. `fork` gives two real processes inside that one program, so the isolation is the judge's (a global cannot leak) and no new runner
+type is needed. A grader that calls both procedures in one process, like the official sample grader, could not catch mistake 1. Without
+`fork` (Windows outside WSL), run the program twice instead: once to write the bits to a file, once to read them.
+
+| Problem | Brute force | Edge cases | Max shapes |
+| --- | --- | --- | --- |
+| Saveit (motivating) | BFS from every hub, no encoding | 13 (+ the official `grader.in.1` and `grader.in.3`) | random sparse, path in random label order, dense (20 000 edges), 25 × 40 grid |
+
+<CodeFromFile path="solutions/advanced/communication-tasks/saveit.gen.cpp" mark="8-21" />
+
+<CodeFromFile path="solutions/advanced/communication-tasks/saveit.brute.cpp" />
+
+Small tests have $N \le 9$ and up to 4 hubs with labels shuffled (so parents are often larger than their children); max tests have
+$N = 1000$, $H = 36$ and always use $65\,990$ bits.
+
+```bash
+python3 scripts/run_cpp_tests.py --max 4 solutions/advanced/communication-tasks
+```
+
+**What the kit caught.** The solution passes the two official samples, 13 edge cases, 100 small and 4 max tests, and also the official
+`grader.in.2`, `.4` and `.5` (59 390, 59 390 and 65 990 bits). Injected on purpose: the global-variable decoder (sample, a crash; the
+same code **passes** when the grader runs both sides in one process), digits unpacked in the wrong order (sample), `d[0] = 0` (sample),
+9-bit parent fields (edge 10), 2 bits per digit with hub 0's row (edge 10, over the budget) and decoding in city order (edge 5).
+
+**When a communication test fails,** print on `stderr` the message length, then the first field where the decoder's value differs from
+what the encoder wrote (log both sides to two files and `diff` them). Most bugs are a width, an order or an off-by-one in a block.
+
+**Edge-case checklist for communication tasks:**
+
+- the smallest input: nothing to send ($N = 1$), and a decoder that must not read at all (edge 2);
+- a field at its largest value (edge 10: parent 998, depth 999);
+- blocks: exactly full, and a last block with one digit (edges 5 and 6);
+- every case for a digit: $-1$, $0$, $+1$ (edges 1, 8 and 12);
+- the message at its longest, checked against the budget (edges 10, 12, 13);
+- labels in random order, so that structure does not follow numbering (small tests);
+- the same code run with the two sides **in separate processes**.
+
+## Going Deeper
+
+The core solved one task with fixed-width fields, a tree and differences. This layer collects the other encodings that communication
+tasks are built from, the channels that are not a clean list of bits, and how partial scoring by message length works.
+
+## Variants
+
+### Fixed-Width Fields And Base-b Blocks
+
+A value in $[0, m)$ needs $\lceil \log_2 m \rceil$ bits on its own, but several values packed together need only
+$\lceil k \log_2 m \rceil$ bits for $k$ of them: treat them as the digits of one base-$m$ number. The efficiency of blocks of $g$
+base-3 digits:
+
+| digits per block $g$ | bits $\lceil g \log_2 3 \rceil$ | bits per digit | efficiency |
+| --- | --- | --- | --- |
+| 1 | 2 | 2 | 79.2% |
+| 3 | 5 | 1.667 | 95.1% |
+| 5 | 8 | 1.6 | 99.1% |
+| 10 | 16 | 1.6 | 99.1% |
+
+Blocks of 5 are the sweet spot for base 3 with 8-bit arithmetic. Packing **all** digits as one huge number reaches the bound exactly, but
+needs big integers; it is worth it only when the budget is tighter than the blocks allow.
+
+**Pitfall:** a block must fit in the integer type: $b^{g}$ for large $g$ overflows `int`; the template uses `long long` and needs
+$b^{g} \le 2^{62}$.
+
+### Prefix-Free (Variable-Length) Codes
+
+When most values are small but some are large, fixed widths waste bits. A **prefix-free code** gives short codewords to likely values;
+no codeword is the start of another, so the decoder knows where each one ends.
+
+- **Unary:** $x$ as $x$ ones and a zero ($x + 1$ bits): good when $x$ is almost always 0 or 1.
+- **Elias gamma:** $x \ge 1$ as $\lfloor \log_2 x \rfloor$ zeros followed by $x$ in binary: $2\lfloor \log_2 x \rfloor + 1$ bits, for
+  values with no known upper bound.
+- **Huffman:** the optimal prefix-free code for known frequencies ([Huffman / Data Compression](../../greedy/huffman-data-compression/)).
+
+**Pitfall:** a variable-length field changes the position of every later field; one wrong length breaks the rest of the message.
+
+### Ranking Combinations, Multisets And Permutations
+
+Sometimes the channel does not keep **order** or position. IOI 2011 *Parrots*: the encoder sends at most $K$ numbers in $[0, 255]$, but
+they arrive in any order, so the message is a **multiset**. The number of multisets of $L$ values from 256 is
+$\binom{L + 255}{255}$; the decoder must tell $256^N$ messages apart. For $N = 64$ ($512$ bits):
+
+- $L = 4N = 256$: $\log_2 \binom{511}{255} \approx 506.2 \lt 512$: impossible for **every** encoding;
+- $L = 5N = 320$: $\log_2 \binom{575}{255} \approx 564.8 \ge 512$: possible, and $5N$ is the full-score ratio.
+
+The encoding is **ranking**: number all multisets of size $L$ in a fixed order (for example sorted sequences in lexicographic order) and
+send the multiset whose rank is the message, read as one big number. The decoder sorts what arrives and computes its rank. The same idea
+ranks a $k$-subset ($\log_2 \binom{n}{k}$ bits) or a permutation ($\log_2 n!$ bits, the Lehmer code); the counting and unranking
+technique is on [Lexicographic Enumeration](../../combinatorics/lexicographic-enumeration/). The opposite case is a channel that keeps
+order: then the **order** of $K$ distinct items itself carries $\log_2 K!$ bits.
+
+**Pitfall:** ranks of this size need big integers (hundreds of bits); write add, compare and subtract on base-$2^{32}$ arrays, or use
+`__int128` when the count fits.
+
+### Encoding Trees
+
+| what the decoder needs | encoding | bits |
+| --- | --- | --- |
+| a labeled tree (which city is whose parent) | parent array | $(N-1) \lceil \log_2 N \rceil$ |
+| the same | Prüfer sequence | $(N-2) \lceil \log_2 N \rceil$ |
+| the shape of a rooted ordered tree only | DFS parenthesis string: `(` when entering a child, `)` when leaving | $2(N-1)$ |
+| ancestor tests between labels | each vertex's DFS interval $[\text{tin}, \text{tout}]$ ([Euler Tour On Trees](../../graphs/euler-tour-subtree/)) | about $2 \log_2 N$ per vertex |
+
+The parenthesis string is close to the counting bound: rooted ordered trees with $N$ vertices are counted by the Catalan number
+$C_{N-1} \approx 4^{N-1}$ ([Special Counting Sequences](../../combinatorics/special-counting-sequences/)). The interval labels are the core of
+JOI 2017 *City*; IOI 2020 *Stations* uses the same idea to route a packet using only labels.
+
+### Sending Differences
+
+Saveit's digits are differences along a structure both sides know. Other forms of the same idea:
+
+- a sorted set of values: send the gaps between neighbors, usually much smaller than the values (with a prefix-free code);
+- a slowly changing sequence: send $a_i - a_{i-1}$;
+- several related answers: send one in full and the others relative to it.
+
+**Pitfall:** differences need an anchor (the first value), and the decoder must process them in the order that makes each reference
+known first ([mistakes 5 and 6](#common-mistakes)).
+
+### Corrupted Channels: Parity, XOR And Hamming
+
+Some channels change the message on purpose, and the decoder must still recover it.
+
+- **IOI 2017 *Coins*** (practice task): 64 coins on cells $0..63$, each heads or tails, and a cursed cell $c$. Anna may flip coins; Bruno
+  sees only the board and must name $c$. Let $X$ = the XOR of the indices $i$ with $b[i] = 1$. Flipping cell $X \oplus c$ changes $X$ to
+  exactly $c$ (if $X = c$ already, this is cell 0, whose index changes nothing in the XOR). One flip carries $\log_2 64 = 6$ bits.
+- **IOI 2019 *Data Transfer*** (practice task): attach $K$ bits to $N$ source bits; at most one of the $N + K$ bits is flipped. Attach the
+  XOR of the (1-based) positions of the ones and one parity bit of that attachment. If the parity fails, the source is intact; otherwise
+  the XOR of the received positions, XORed with the attachment, is the flipped position (0 = none). For $N = 63$ this is $K = 7$, and no
+  scheme does better: the decoder must tell apart $N + K + 1$ cases (no flip or which bit), so $N + K + 1 \le 2^K$, which fails for $K = 6$
+  ($70 \gt 64$). This is the Hamming bound.
+- **IOI 2024 *Message***: each 31-bit packet has 15 positions an adversary may change; the sender knows which, the receiver does not, and
+  the sender sees every packet as received. The 16 safe positions are first used to tell the receiver where they are (the official
+  solution makes them a cycle of length 16 that the receiver finds), then to carry data.
+
+### Adaptive And Fixed Channels
+
+- **Fixed:** the whole message is written before anything is read (Saveit, Parrots, Coins).
+- **The sender sees the channel:** the sender learns what arrived after each packet and adapts (IOI 2024 *Message*).
+- **Two-way:** both programs send in turns, each reply depending on what came before; JOI 2019 *Two Transportations* runs Dijkstra
+  jointly, the two sides exchanging distances in a few bits per step.
+- **Messages spread over time:** IOI 2025 *Migrations*: the sender visits the sites of a growing tree one by one and may send a small
+  number from some of them; the receiver must name the endpoints of a longest path. IOI 2012 *Last Supper*: the advisor sees all future
+  requests and writes advice bits; the assistant processes the requests **online**, reading the advice (paging with advice, see
+  [Online Algorithms](../online-algorithms/)).
+
+**Pitfall:** with an adaptive grader, test against an adversary that plays the worst case, not only a random one.
+
+### Partial Scoring By Message Length
+
+Most communication tasks score the length: Saveit by thresholds (subtasks), *Parrots* by the ratio $L/N$ (full at $\le 5$), *Last Supper*
+linearly between $200\,000$ and $1\,800\,000$ bits, *Data Transfer* by $K$, *Message* by the number of packets (full at $\le 66$), *Migrations*
+by the largest number and the number of messages. A plan that works in contests:
+
+1. compute the counting bound and the budget's ratio to it;
+2. write the simplest correct scheme first (it usually earns the early subtasks) and keep it as a fallback;
+3. list what the decoder can compute itself; remove it from the message;
+4. tighten the packing (base-$b$ blocks, ranking) only as far as the score needs.
+
+### Variant Chooser
+
+| Situation | Encoding |
+| --- | --- |
+| values with a known small range | fixed-width fields, or base-$b$ blocks |
+| mostly small values, rare large ones | prefix-free code (unary, Elias gamma, Huffman) |
+| the channel loses order (a multiset arrives) | rank the multiset |
+| a tree or a structure both sides can rebuild | parent array, parenthesis string, interval labels |
+| answers that change little between related items | differences along a structure, plus an anchor |
+| bits may be flipped or tampered with | parity, XOR of positions (Hamming), redundancy in safe positions |
+| the sender learns what arrived | adapt the next packet to it |
+
+For the situations where this page is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimizations
+
+- **Nothing to send.** $N = 1$ in Saveit: the encoder sends 0 bits and the decoder must not call `decode_bit()` at all (the official grader
+  exits with an error on a read past the end).
+- **Shared randomness.** Both sides may run the same pseudo-random generator with the same fixed seed: it is part of the agreed strategy,
+  not a shared variable. JOI 2017 *Broken Device* uses a fixed random shuffle of positions so that the broken cells are spread evenly.
+- **Shared computation.** Anything deterministic from the decoder's inputs can be recomputed instead of sent (Saveit's depths). Keep
+  both sides' code for it identical: copy the function into both files.
+- **Several scenarios per run.** The grader may call the encoder many times in one program and the decoder in another, in a
+  **different order** (IOI 2019 *Data Transfer*, IOI 2024 *Message*): each message must be decodable on its own; reset all per-scenario
+  state.
+- **Speed.** The bit-by-bit calls are cheap; at $10^6$ bits use a `vector<char>` and avoid strings concatenated in a loop.
+
+## Connections And History
+
+- **Interactive problems.** [Interactive Problems](../interactive-problems/) is the other two-program format: there the judge holds the
+  secret and answers your queries, here both programs are yours and the message is planned in advance. The adversary bound there and the
+  counting bound here are the same pigeonhole argument.
+- **Information theory.** $\lceil \log_2 M \rceil$ is Shannon's measure of information (1948). Prefix-free codes and Huffman's optimal code
+  (1952) are on [Huffman / Data Compression](../../greedy/huffman-data-compression/); the single-error-correcting code of *Data Transfer*
+  is Hamming's (1950).
+- **Ranking.** Multisets, subsets and permutations as numbers: [Lexicographic Enumeration](../../combinatorics/lexicographic-enumeration/).
+- **Trees.** Parent arrays, BFS trees and DFS intervals: [Trees](../../graphs/trees/), [BFS And DFS](../../graphs/bfs-dfs/),
+  [Euler Tour On Trees](../../graphs/euler-tour-subtree/).
+- **Online algorithms with advice.** *Last Supper* is paging with an advice string ([Online Algorithms](../online-algorithms/)).
+- **Communication complexity.** The theory of how many bits two parties must exchange to compute a function of their two inputs
+  (A. Yao, 1979); contest tasks are its small, constructive side.
+- **In contests.** At IOI: 2010 *Saveit*, 2011 *Parrots*, 2012 *Last Supper*, the practice tasks *Coins* (2017) and *Data Transfer* (2019),
+  2024 *Message*, 2025 *Migrations*. The JOI Spring Camp has set 18 communication tasks from 2013 to 2026 (see the [JOI archive](../../../contests/joi/)).
+
+## Check Yourself
+
+1. Saveit with $N \le 2000$ and a budget of $140\,000$ bits, still $H \le 36$. Does this page's scheme fit?
+
+<Hint title="Answer">
+Parents now need 11 bits: $11 \cdot 1999 = 21\,989$; blocks: $35 \cdot 8 \cdot \lceil 1999/5 \rceil = 35 \cdot 8 \cdot 400 = 112\,000$. Total
+$133\,989 \le 140\,000$: yes.
+</Hint>
+
+2. **Find the bug.** The decoder reads a 10-bit field with `x = x * 2 + decode_bit()` ten times, but the encoder wrote it with
+   `for (int i = 0; i < 10; ++i) encode_bit(x >> i & 1)`. What goes wrong, and on which input does it show?
+
+<Hint title="Answer">
+The encoder writes the lowest bit first, the decoder reads the first bit as the highest: every field comes back bit-reversed. Parent 1
+(`0000000001` written as `1000000000`) becomes 512: any input where some parent is not 0 shows it, for example the path `0-1 1-2`.
+</Hint>
+
+3. **Is the invariant still valid?** The flights get weights 1 or 2, and $d$ is now the shortest total weight. Do the differences along
+   tree edges stay in $\{-1, 0, +1\}$? What would you change?
+
+<Hint title="Answer">
+No: Lemma 1 becomes $|d(h, u) - d(h, v)| \le w(uv) \le 2$, so a difference is one of 5 values. Use the shortest-path tree from 0
+(Dijkstra), send each tree edge's weight (1 bit) with its parent, and pack base-5 digits: three per 7 bits ($125 \le 128$). The anchor
+$d(h, 0) = d(0, h)$ still holds.
+</Hint>
+
+4. IOI 2017 *Coins* on a board of 100 cells, labeled $0..99$: does the one-flip XOR strategy still work?
+
+<Hint title="Answer">
+No. The XOR of labels below 100 can be anywhere in $0..127$, so the cell $X \oplus c$ to flip may not exist (for example $X = 0$,
+$c = 99$: $X \oplus c = 99$ exists, but $X = 28$, $c = 99$ gives $127$). The trick needs the labels to be all numbers of some bit width.
+Counting alone does not decide the question: one flip has 100 outcomes for 100 cursed cells, so it rules out nothing.
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "communication task" (and the encoding) or name the right tool.
+
+   - (a) "Your program is run twice. In the first run it gets a string $S$ and prints at most 200 bits; in the second run it gets only those
+     bits and must print $S$."
+   - (b) "Print `? x`; the judge answers whether the hidden number is larger. At most 30 questions."
+   - (c) "Anna writes a number in $[0, 2]$ on every vertex of a graph; Bruno, standing on a vertex and seeing only the numbers of its
+     neighbors, must step toward vertex 0."
+   - (d) "Output-only: print a tour of the 1000 given cities; your score is the ratio of your length to the best known."
+   - (e) "Given the frequencies of 26 letters, print a prefix-free code of minimum total length."
+
+<Hint title="Answer">
+(a) Communication: count the strings first ($\lceil \log_2 M \rceil \le 200$?), then rank or pack. (b) An [interactive
+problem](../interactive-problems/) (binary search). (c) Communication: label each vertex with its BFS layer from 0, modulo 3; the three
+neighbors' layers $L - 1$, $L$, $L + 1$ have different residues, so the step down is visible (the idea behind JOI 2020 *Stray Cat*). (d) [Heuristic Optimization](../heuristic-optimization/). (e)
+[Huffman / Data Compression](../../greedy/huffman-data-compression/): one program, no second side.
+</Hint>
+
+6. (Going Deeper) In *Parrots* with $N = 64$, why is $L = 4N$ parrots not enough for **any** encoding?
+
+<Hint title="Answer">
+The decoder sees a multiset of 256 values from $[0, 255]$; there are $\binom{511}{255} \approx 2^{506.2}$ of them, fewer than the $2^{512}$
+possible messages. Two messages would arrive as the same multiset ([counting bound](#the-counting-bound)).
+</Hint>
+
+## Practice Ladder
+
+Each note says which section the problem practices. oj.uz and AtCoder problems have no rating; the tiers are by feel. JOI problems are on
+AtCoder; their one-line summaries come from the official reviews. No VNOJ problem was found: the VNOI Wiki index lists no communication task.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'oj.uz', name: 'IOI 2010 - Saveit', url: 'https://oj.uz/problem/view/IOI10_saveit', note: 'motivating problem, solved in full above' },
+		{ judge: 'oj.uz', name: 'IOI 2017 - Coins (practice)', url: 'https://oj.uz/problem/view/IOI17_coins', note: 'one flip names a cell: XOR of the positions of heads (Corrupted Channels)' },
+		{ judge: 'oj.uz', name: 'IOI 2019 - Data Transfer (practice)', url: 'https://oj.uz/problem/view/IOI19_transfer', note: 'correct one flipped bit with the fewest extra bits: XOR of positions plus a parity bit' },
+		{ judge: 'oj.uz', name: 'BOI 2011 - cmp', url: 'https://oj.uz/problem/view/balkan11_cmp', note: 'store a number as set bits so that comparisons read few of them: base-4 prefixes' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'oj.uz', name: 'IOI 2011 - Parrots', url: 'https://oj.uz/problem/view/IOI11_parrots', note: 'the channel loses order: index fields first, then rank the multiset (Ranking)' },
+		{ judge: 'oj.uz', name: 'IOI 2012 - Last Supper', url: 'https://oj.uz/problem/view/IOI12_supper', note: 'advice bits for an online assistant: one bit per request from the furthest-next-use rule' },
+		{ judge: 'AtCoder', name: 'JOI 2017 Spring Camp - Broken Device', url: 'https://atcoder.jp/contests/joisc2017/tasks/joisc2017_e', note: 'write 60 bits around broken cells; groups of three cells and a fixed shuffle' },
+		{ judge: 'AtCoder', name: 'JOI 2017 Spring Camp - City', url: 'https://atcoder.jp/contests/joisc2017/tasks/joisc2017_k', note: 'labels that answer ancestor queries: DFS intervals, compressed (Encoding Trees)' },
+		{ judge: 'AtCoder', name: 'JOI 2018 Spring Camp - Airline Route Map', url: 'https://atcoder.jp/contests/joisc2018/tasks/joisc2018_g', note: 'send a labeled graph that survives relabeling: add marker vertices that carry the bits' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'AtCoder', name: 'JOI 2019 Spring Camp - Two Transportations', url: 'https://atcoder.jp/contests/joisc2019/tasks/joisc2019_f', note: 'two-way channel: run Dijkstra together, sending each new distance in few bits (Adaptive Channels)' },
+		{ judge: 'AtCoder', name: 'JOI 2020 Spring Camp - Stray Cat', url: 'https://atcoder.jp/contests/joisc2020/tasks/joisc2020_i', note: 'marks on edges guide a walker to vertex 0: BFS layers modulo 3, a periodic pattern on trees' },
+		{ judge: 'AtCoder', name: 'JOI 2021 Spring Camp - Ancient Machine', url: 'https://atcoder.jp/contests/joisc2021/tasks/joisc2021_h', note: 'rank among strings with no two adjacent 1s: a Fibonacci count (Ranking)' },
+		{ judge: 'oj.uz', name: 'IOI 2024 - Message', url: 'https://oj.uz/problem/view/IOI24_message', note: 'an adversary changes 15 of 31 bits per packet; find the safe positions, then send data' },
+		{ judge: 'oj.uz', name: 'IOI 2025 - Migrations', url: 'https://oj.uz/problem/view/IOI25_migrations', note: 'a few small messages from a growing tree must name a longest path; scored by size and count' },
+	]}
+/>
+
+For *Coins*:
+
+<Hint n={1}>
+Bruno sees only the board. Find a function of the whole board that one flip can set to any value in $0..63$.
+</Hint>
+
+<Hint n={2}>
+The XOR of the indices $i$ with $b[i] = 1$. Flipping cell $i$ XORs it with $i$; flip $X \oplus c$ (Corrupted Channels above).
+</Hint>
+
+For *Data Transfer*:
+
+<Hint n={1}>
+The receiver must distinguish "no error" and "bit $j$ flipped" for each of the $N + K$ bits: count, and compare with $2^K$.
+</Hint>
+
+<Hint n={2}>
+Attach the XOR of the 1-based positions of the ones (6 bits for $N = 63$) and a parity bit of those 6 bits. A parity failure means the
+attachment was hit; otherwise XOR the received positions with the attachment to find the flipped source bit.
+</Hint>
+
+For *Parrots*:
+
+<Hint n={1}>
+For the early subtasks, put the index of a part of the message in the high bits of each number and the part in the low bits; the order
+then no longer matters.
+</Hint>
+
+<Hint n={2}>
+For full score with values in $[0, 255]$, count: a multiset of $5N$ values is enough ($\binom{5N + 255}{255} \ge 256^N$). Rank the
+message among all multisets with big integers.
+</Hint>
+
+For *Last Supper*:
+
+<Hint n={1}>
+The best offline rule evicts the color whose next request is furthest away. The assistant does not need to know which one; it only
+needs **some** color that is no longer useful.
+</Hint>
+
+<Hint n={2}>
+Give one advice bit per request and per initial color: "will this copy be used again before it would be evicted by the optimal rule?".
+The assistant keeps a set of colors marked "not needed" and evicts any of them: $N + K$ bits.
+</Hint>
+
+For *Stray Cat*:
+
+<Hint n={1}>
+With three marks, color each edge by the BFS layer of its endpoints modulo 3: from any vertex the walker sees which mark leads down.
+</Hint>
+
+<Hint n={2}>
+With two marks on a tree, a long path needs a pattern that shows its direction after a few steps: repeat a fixed non-symmetric string
+of length 6 along paths, and let the walker go back after reading enough of it.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Communication tasks: contest checklist">
+
+<MemoryHook title="Communication" icon="key">Count the cases, send only what the other side cannot compute.</MemoryHook>
+
+**Key takeaways:**
+
+- Two programs, one message: nothing else crosses, not even a global ([two programs](#two-programs-one-channel)).
+- $\lceil \log_2 M \rceil$ bits to tell $M$ cases apart: check the budget first ([counting bound](#the-counting-bound)).
+- Send a structure once, then small differences; pack small digits in base-$b$ blocks ([observation](#the-observation-neighbors-differ-by-at-most-one)).
+- Test with the two sides in separate processes ([Generate Tests And Compare](#generate-tests-and-compare)).
+
+**Recognition cues:** "two procedures … called in separate programs", "the program is run twice", Anna and Bruno, `encode_bit` / `send`,
+"the score depends on the number of bits / packets".
+
+**Core to know by heart:**
+
+```cpp
+void put(long long x, int w) { for (int i = w - 1; i >= 0; --i) bits.push_back(x >> i & 1); }
+long long get(int w) { long long x = 0; while (w--) x = x * 2 + bits[pos++]; return x; }
+```
+
+**Before you submit:**
+
+- no data in globals; `static` helpers in both files ([mistake 1](#common-mistakes));
+- read in the exact reverse of the packing order ([mistake 2](#common-mistakes)); widths from the largest value ([mistake 3](#common-mistakes));
+- remove what the decoder can compute ([mistake 4](#common-mistakes)); decode parent before child, with an anchor ([mistakes 5 and 6](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare) with a two-process grader.
+
+**Limits ↔ bits:** a value below $m$: $\lceil \log_2 m \rceil$ bits; five base-3 digits: 8 bits; $k$-subset of $n$: $\log_2 \binom{n}{k}$;
+permutation of $n$: $\log_2 n!$.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Play Coins with two students in separate rooms (or facing away): 8 coins, cells 0..7, the class watches.
+2. (10 min) Saveit: what does the decoder start with? The brute force (360 000 bits) and the budget (70 000).
+3. (10 min) The observation on the board: the tree once, then digits $-1, 0, +1$; why hub 0 and $d(h, 0)$ are free; 5 digits in 8 bits.
+4. (10 min) Step the visualizer on the example; the counterexample (a global) and why a one-process grader accepts it.
+5. (10 min) Students compute the How Far It Scales table themselves.
+
+**Homework:** Saveit, Coins, Data Transfer.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) The counting bound on Data Transfer ($N + K + 1 \le 2^K$) and Parrots ($4N$ versus $5N$).
+7. (15 min) Ranking a multiset: rank the multisets of size 2 from $\{0, 1, 2\}$ by hand.
+8. (15 min) Students write a two-process grader for Coins with `run_isolated`.
+
+**Homework:** Parrots (subtasks), Last Supper, cmp; strong students try Broken Device.
+
+**Board example:** the statement's example: parents `0 0 0 0`, digits `0111` and `1022`, blocks 39 and 105, 56 bits.
+
+**Questions to ask:** "What does the decoder already know at this point?" "Could any encoding do it in fewer bits? Count."
+
+**Typical mistakes:** Common Mistakes 1 (a global), 2 (reading order), 5 (decoding in city order).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- IOI 2010 *Saveit*: [official statement](https://ioinformatics.org/files/ioi2010problem8.pdf) and the oj.uz attachment
+  ([oj.uz](https://oj.uz/problem/view/IOI10_saveit): `grader.h`, the sample grader, `grader.in.1`–`5`), checked 2026-12-04.
+- IOI statements, checked 2026-12-04: [2011 Parrots](https://ioinformatics.org/files/ioi2011problem6.pdf),
+  [2012 Last Supper](https://ioinformatics.org/files/ioi2012problem5.pdf), [2024 Message](https://ioinformatics.org/files/ioi2024problem2.pdf),
+  [2025 Migrations](https://ioinformatics.org/files/ioi2025problem5.pdf); the practice tasks Coins (2017) and Data Transfer (2019) and
+  BOI 2011 cmp through their oj.uz statements.
+- [USACO Guide: Interactive and Communication Problems](https://usaco.guide/adv/interactive) (Advanced): "don't send everything", the
+  Parrots counting argument (320 numbers for 64 bytes), the XOR solution of Coins, and a problem list.
+- C. E. Shannon, "A Mathematical Theory of Communication", *Bell System Technical Journal* 27 (1948): information as $\log_2$ of the
+  number of cases. R. W. Hamming, "Error Detecting and Error Correcting Codes", *Bell System Technical Journal* 29 (1950).
+- T. M. Cover, J. A. Thomas, *Elements of Information Theory*, 2nd ed. (2006), Chapter 5 (prefix-free codes, the Kraft inequality,
+  Huffman codes).
+- E. Kushilevitz, N. Nisan, *Communication Complexity* (1997), for the theory behind two-party protocols (reading only).
+
+**Repo anchors:**
+
+- Template: [communication-harness.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/communication-harness.cpp) with its test.
+- Kit: [solutions/advanced/communication-tasks](https://github.com/mtuann/competitive-programming-cpp/tree/main/solutions/advanced/communication-tasks) (Saveit, with its local grader).
+- [Communication Tasks ladder](../../../practice/ladders/advanced/communication-tasks/), note [Saveit](../../../practice/ladders/advanced/communication-tasks/saveit/).
+- [Communication Tasks hot sheet](../../../notebook/communication-tasks-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+
+**What to learn next:** [Lexicographic Enumeration](../../combinatorics/lexicographic-enumeration/) (ranking and unranking, the tool behind
+the tight encodings), [Huffman / Data Compression](../../greedy/huffman-data-compression/) (optimal prefix-free codes), then
+[Heuristic Optimization](../heuristic-optimization/) for the other IOI format with partial scoring.
