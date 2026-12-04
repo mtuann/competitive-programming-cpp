@@ -46,7 +46,7 @@ TAG_TO_TOPIC = {
     "Game": "math/game-theory",
     "Geometry": "geometry/vector-orientation",
     "Graphs": "graphs/bfs-dfs",
-    "Greedy": "greedy/scheduling-exchange-arguments",
+    "Greedy": "greedy/greedy-foundations",
     "Lazy SegTree": "data-structures/lazy-segment-tree",
     "Map": "foundations/stl",
     "Matrix": "math/matrix-multiplication",
