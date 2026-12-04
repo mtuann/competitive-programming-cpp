@@ -1,0 +1,677 @@
+---
+title: "Markov Chains And Random Walks"
+description: "Finite Markov chains in contests: the transition matrix and the distribution after k steps, expected hitting times and absorption probabilities from one linear system (I − Q) h = 1, random walks on graphs (stationary distribution deg(v) / 2m, return times, trees), gambler's ruin, the coupon collector, and balls into bins with the power of two choices."
+level: 3
+difficulty: advanced
+pageType: math
+estimatedMinutes: 50
+fullMinutes: 110
+prerequisites:
+  - topics/math/probability
+  - topics/math/gaussian-elimination
+  - topics/math/linear-recurrence
+related:
+  - topics/advanced/probabilistic-analysis-tail-bounds
+  - topics/math/matrix-multiplication
+  - topics/advanced/randomized-algorithms
+  - topics/data-structures/hash-tables-universal-perfect
+  - topics/graphs/bfs-dfs
+  - topics/math/game-theory
+templates:
+  - templates/math/markov-chain.cpp
+review:
+  status: reviewed
+  date: "2026-12-04"
+  notes: "New page, batch W7d (roadmap W7 row 'Markov chains and random walks (hitting times, stationary distribution), coupon collector, balls into bins, power of two choices'). Level 3: it needs Gaussian Elimination (level 3) for the hitting-time system, plus Probability and Linear Recurrence (matrix power); Matrix Multiplication is on hold and only linked (related). The planned tail-bounds page exists (Probabilistic Analysis And Tail Bounds): it already proves the coupon collector tail and the balls-into-bins upper bound, so this page proves E = n H_n as a hitting time of a chain, states the Theta(log n / log log n) maximum load and the power of two choices as reading with citations (Raab-Steger 1998, Azar-Broder-Karlin-Upfal 1999), and links there. Expected steps on acyclic processes and the Bellman equation stay on Probability (linked). Proofs: Chapman-Kolmogorov by induction, first-step analysis, invertibility of I - Q with the fundamental matrix (Q^t -> 0 when every state reaches the target), gambler's ruin (both closed forms), pi(v) = deg(v)/2m by direct check, the tree edge formula 2 size(v) - 1 from the return time, coupon collector. Existence and uniqueness of pi for irreducible chains, Kac's formula and the convergence theorem are stated and cited (Levin-Peres, Markov Chains and Mixing Times 2nd ed.: Corollary 1.17, Proposition 1.19, Theorem 4.9, Example 1.12; checked in the PDF 2026-12-04). Motivating problem Kattis Lost In The Woods (BAPC preliminaries 2016; statement, limits 2 <= N <= 20, at most one path per pair, absolute error 1e-5, 1 s, and the three samples read on open.kattis.com 2026-12-04); 0-based clearings as in the statement, states 0..m-1 in the template. Template markov-chain.cpp (step_distribution, walk_steps, distribution_after with row renormalization, solve_linear with partial pivoting, hitting_times with infinite states detected, absorption_probabilities, stationary_distribution) with markov-chain.test.cpp (worked example, zero pivot, 400 random chains vs a step-by-step walk including infinite states, gambler's ruin fair and biased, coupon collector n H_n, pi = deg/2m and return time 2m/deg on 200 random graphs, squaring vs single steps, k = 10^18 on an aperiodic chain, absorption vs a long walk). Template injected bugs: no row renormalization (k = 10^18 test), no partial pivoting (zero-pivot test), no stuck-state detection (random-chain test), transposed stationary system (deg/2m test). Kit lostinthewoods: brute = distribution iteration without linear algebra, checker abs 1e-6 (format and the bound 2M(N-1) on max tests), 10 edge cases (samples, a second component and an isolated clearing, path 361, lollipop 1153, lollipop + chord 38854/41, K20, star), 4 max shapes, --max 3 under 0.01 s; injected bugs: whole graph as unknowns (edge 5, NaN), default cout precision (edge 3 with the kit tolerance; edge 8 with the judge's 1e-5), degree of the neighbor instead of the vertex (edge 3), right-hand side = probability of stepping into the exit (edge 2). Numbers (1153 for the lollipop, the slowest 20-vertex graph we know, sigma about 1135, truncation at 1000 and 10 000 steps, 34 000 brute steps) computed with exact fractions and a float walk in the scratch folder. Figure plan: overview yes (graph with every h and the transition matrix), step figures 5 (four solve_linear states with exact fractions, the distribution table after 6 steps), visualizer yes (WalkViz, dp-table engine running step_distribution / walk_steps, opens on the worked example), counterexample figure yes (second component, red and dashed, h = infinity labels). Every printed number is asserted in viz/markov-chains-random-walks/markov.test.ts. VNOJ: none (no VNOI Wiki article on Markov chains in data/vnoj-index.json). Open questions: AtCoder and Kattis tiers are by feel (AtCoder Problems difficulty 1078, 1249, 1770, 2649; Kattis 3.0, 4.8, 8.0, 8.3)."
+---
+
+import GraphView from '~/components/viz/kit/GraphView.svelte';
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import WalkViz from '~/components/viz/markov-chains-random-walks/WalkViz.svelte';
+import { legend, messages } from '~/components/viz/markov-chains-random-walks/markov';
+import { overview, gaussFigures, walkSteps, splitFigure } from '~/components/viz/markov-chains-random-walks/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const OV = overview('en');
+export const GF = gaussFigures('en');
+export const WS = walkSteps('en');
+export const SP = splitFigure('en');
+
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (110 min):* the whole page.
+
+A random walk that can run in circles has no "last step" to start a DP from. A **Markov chain** describes it with one matrix: where the walker goes next depends only on where it is now. Then "the expected number of steps until …" is one linear system, solved once, and "where is it after $k$ steps" is a matrix power. This page proves both, then studies the classic chains: random walks on graphs, gambler's ruin, the coupon collector, balls into bins.
+
+## At A Glance
+
+- **Use when:**
+  - the statement describes a random process with a **small finite state set** that can return to earlier states: "moves to a random neighbor", "runs in a uniformly random direction (including back the way he came)", "with probability $p$ moves left, otherwise right", "the snake sends you back to square 3";
+  - it asks for "the expected number of steps / minutes / moves until …", "the probability that it ends in …", "the probability of being at $v$ after $k$ steps", or "the long-run fraction of time spent at $v$".
+- **Do not use when:**
+  - every step moves forward (the states form a DAG, maybe with self-loops): a backward DP is $O(\text{states} \cdot \text{outcomes})$, no system needed ([Probability](../probability/#expected-steps-and-absorbing-processes));
+  - the player **chooses** actions to minimize an expected cost: the `min` is not linear, use the Bellman equation ([Probability](../probability/#expected-cost-under-optimal-choices));
+  - the state space is huge (all subsets, all permutations) but the answer is a sum of simple events: linearity of expectation with indicators ([Probability](../probability/#linearity-of-expectation-and-indicators));
+  - you must *prove* that a randomized algorithm is fast with high probability: tail bounds ([Probabilistic Analysis And Tail Bounds](../../advanced/probabilistic-analysis-tail-bounds/)).
+- **Key idea:** condition on the first step. The hitting times $h(x)$ satisfy $h = 0$ on the target and $h(x) = 1 + \sum_y P(x, y)\, h(y)$ elsewhere, the linear system $(I - Q)\,h = \mathbf 1$; it has exactly one solution when every state can reach the target. The distribution after $k$ steps is $p_0 P^k$.
+- **Complexity:** $O(m^3)$ time and $O(m^2)$ memory for $m$ states (one Gaussian elimination); $O(k\, m^2)$ for $k$ single steps or $O(m^3 \log k)$ by squaring; [numbers](#how-far-it-scales).
+- **Template:** [markov-chain.cpp](#the-template): states $0..m-1$ (0-based matrix indices), `P[x][y]` = probability of $x \to y$, rows sum to 1; `hitting_times`, `absorption_probabilities`, `stationary_distribution`, `step_distribution`, `walk_steps`, `distribution_after`.
+- **Main trap:** a state that cannot reach the target (another component, an isolated vertex) has an infinite hitting time and makes the system singular; restrict the unknowns first ([Common Mistakes](#common-mistakes) 1).
+- **After this page you can:**
+  1. write the transition matrix of a process from its statement and compute the distribution after $k$ steps;
+  2. set up and solve $(I - Q)\, h = \mathbf 1$ for expected hitting times, and prove that it has one solution;
+  3. solve the motivating problem with the template and test it with an independent brute force;
+  4. (Going Deeper) compute absorption probabilities, gambler's ruin, stationary distributions ($\deg(v)/2m$ for graphs), hitting times on trees in $O(n)$, and the coupon collector;
+  5. (Going Deeper) state the maximum load of balls into bins and the power of two choices, and know where they are used.
+
+## Before You Start
+
+- **Expected steps by first-step analysis** ([Probability](../probability/#expected-steps-and-absorbing-processes)): $E(x) = 1 + \sum_y P(x \to y)\, E(y)$, filled backwards when the process only moves forward; a self-loop is moved to the left side.
+- **Linear systems with real numbers** ([Gaussian Elimination](../gaussian-elimination/#real-numbers-partial-pivoting)): eliminate column by column, choosing the row with the largest $|a_{rc}|$ as the pivot; $O(n^3)$.
+- **Matrix power by squaring** ([Linear Recurrence](../linear-recurrence/)): $M^k$ in $O(m^3 \log k)$; the matrix product itself is on [Matrix Multiplication](../matrix-multiplication/).
+- **Reachability** ([BFS / DFS](../../graphs/bfs-dfs/)): which vertices can reach which, in $O(n + m)$.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. You throw a fair die until you see a six. What is the expected number of throws, and why?
+2. Solve $x - \tfrac12 y = 1$, $-x + y = 1$.
+3. A walker on a path $0 - 1 - 2$ starts at $1$ and moves to a uniform neighbor. What is the probability of being at $1$ after two steps?
+
+<Hint title="Answers">
+1. $6$: $E = 1 + \tfrac56 E$ (first-step analysis with a self-loop), so $E = 6$ ([Probability](../probability/#expected-steps-and-absorbing-processes)).
+2. Add the equations: $\tfrac12 y = 2$, so $y = 4$ and $x = 3$ ([Gaussian Elimination](../gaussian-elimination/)).
+3. $1$: from $1$ it goes to $0$ or $2$, and from either end the only neighbor is $1$.
+</Hint>
+
+**Key terms**
+
+- **Markov chain:** a random sequence of states $X_0, X_1, \dots$ in a finite set where $P(X_{t+1} = y \mid X_t = x, \text{earlier history}) = P(x, y)$ depends only on $x$ and $y$ (the *Markov property*).
+- **transition matrix** $P$: $P(x, y) \ge 0$, every row sums to 1; row $x$ is the distribution of the next state from $x$.
+- **distribution** $p_t$: the row vector $p_t(x) = P(X_t = x)$.
+- **random walk on a graph:** the chain that moves from $v$ to a uniformly random neighbor, $P(v, w) = 1/\deg(v)$ for each edge $vw$.
+- **absorbing state:** a state with $P(a, a) = 1$; the chain never leaves it.
+- **hitting time** $T_A = \min\{t \ge 0 : X_t \in A\}$ of a target set $A$; its expectation from $x$ is $h(x) = \mathbb E_x[T_A]$.
+- **stationary distribution** $\pi$: a distribution with $\pi P = \pi$.
+- **irreducible / aperiodic:** every state can reach every state / the return times of each state have greatest common divisor 1.
+
+## Motivating Problem: Lost In The Woods
+
+> Your friend is lost at clearing $0$ of a forest of $N$ clearings joined by $M$ paths; clearing $N - 1$ is the exit. Every time he reaches a clearing, he runs along a uniformly random path from it (including back the way he came), which takes exactly one minute. What is the expected number of minutes until he reaches the exit?
+> Limits: $2 \le N \le 20$; each path joins two different clearings $K \ne L$, at most one path joins two clearings, and the exit can be reached from clearing $0$. An absolute error of $10^{-5}$ is accepted. Time limit 1 second.
+
+This is Kattis [Lost In The Woods](https://open.kattis.com/problems/lostinthewoods) (BAPC preliminaries 2016). **Input:** `N M`, then `M` lines `K L`. **Output:** one number. Clearings are numbered $0..N-1$ in the statement, and this page keeps that 0-based numbering.
+
+| Sample input | Output |
+| --- | --- |
+| `3 3`<br />`0 1`<br />`1 2`<br />`0 2` | `2.000000` |
+| `5 6`<br />`0 1`<br />`0 2`<br />`1 2`<br />`2 4`<br />`0 3`<br />`3 4` | `6.727273` |
+| `4 4`<br />`0 1`<br />`1 3`<br />`3 0`<br />`0 2` | `3.333333` |
+
+By hand, sample 1: from $0$ the friend reaches the exit $2$ with probability $\tfrac12$ each minute, and otherwise he is at $1$, which is in the same position. So $h = 1 + \tfrac12 h$ and $h = 2$. Sample 3 is the [worked example](#worked-example-step-by-step); sample 2 is $74/11$.
+
+## From Brute Force To The Idea
+
+### Notation
+
+States are $0..m-1$. $P$ is the transition matrix, $p_t$ the distribution after $t$ steps (a row vector), $A$ the target set (here $\{N-1\}$), $T = T_A$ the hitting time, and $h(x) = \mathbb E_x[T]$. Make the target **absorbing**: once the friend is out, he stays out ($P(N-1, N-1) = 1$). Then $p_t(N - 1) = P(T \le t)$.
+
+### Brute Force
+
+**Simulate.** Run the walk many times and average. The error after $R$ runs is about $\sigma / \sqrt R$, where $\sigma$ is the standard deviation of $T$, which is of the order of the answer itself. On the slowest 20-clearing graph we know (a lollipop, [Connections](#connections-and-history)) the answer is $1153$ and $\sigma \approx 1135$, so an error of $10^{-5}$ needs about $(1135 / 10^{-5})^2 \approx 10^{16}$ runs.
+
+**Push the probabilities.** Compute $p_{t+1} = p_t P$ again and again and add up $\mathbb E[T] = \sum_{t \ge 0} P(T > t) = \sum_{t \ge 0} \bigl(1 - p_t(N - 1)\bigr)$. This is exact up to the terms you stop at, but how many terms are needed depends on the graph: on the slowest graph the sum after $1\,000$ steps is only $675.0$, after $10\,000$ steps $1152.83$, and it needs about $34\,000$ steps to get below $10^{-13}$ of mass left. Fine for $N = 20$ (it is the kit's brute force), but without a bound you can trust in general.
+
+### The Idea
+
+**Condition on the first step.** From a clearing $v \ne N - 1$, the friend spends one minute and lands on a neighbor $w$ with probability $1/\deg(v)$; from there the expected remaining time is $h(w)$. So
+
+$$
+h(N-1) = 0, \qquad h(v) = 1 + \frac{1}{\deg(v)} \sum_{w \sim v} h(w) \quad (v \ne N - 1).
+$$
+
+These are $N - 1$ linear equations in $N - 1$ unknowns, and cycles do not matter: write the unknowns on the left, $h(v) - \sum_w P(v, w)\, h(w) = 1$, which is $(I - Q)\, h = \mathbf 1$ for the matrix $Q$ of transitions between non-target states. One Gaussian elimination solves it.
+
+<GraphView nodes={OV.graph.nodes} edges={OV.graph.edges} width={520} height={190} title="Sample 3: every clearing with its expected time to the exit" />
+<Matrix rows={OV.matrix.rows} rowHeaders={OV.matrix.rowHeaders} colHeaders={OV.matrix.colHeaders} marks={OV.matrix.marks} cellWidth={44} caption="The transition matrix P of sample 3. Row v lists where the friend goes from v; the exit row keeps him at 3 (absorbing)." />
+<Legend lang="en" items={[{ mark: 'active', label: 'start (clearing 0)' }, { mark: 'done', label: 'exit, absorbing' }]} />
+
+What to notice: the answer is not a property of clearing $0$ alone; the equations tie all clearings together ($h(2) = 1 + h(0)$ because $2$ is a dead end, and $h(0)$ depends on $h(2)$). Solving them all at once is what removes the cycles.
+
+### How Far It Scales
+
+Gaussian elimination on $n$ unknowns costs about $n^3/3$ multiply-adds and $8 n^2$ bytes for the matrix of `double`s.
+
+| States $n$ | Elimination work | Memory | Fits in 1 second? |
+| --- | --- | --- | --- |
+| 20 (the motivating problem) | about $2.7 \cdot 10^3$ | 3.2 KB | yes, instantly |
+| 500 | about $4.2 \cdot 10^7$ | 2 MB | yes |
+| 2 000 | about $2.7 \cdot 10^9$ | 32 MB | no: use the structure (bands, trees, [Going Deeper](#large-sparse-chains-bands-and-trees)) |
+
+For comparison, the brute forces: simulation needs about $10^{16}$ runs for $10^{-5}$; pushing probabilities costs $O(N^2)$ per step times an unknown number of steps (about $34\,000$ on the slowest 20-clearing graph). For $k$ steps of the distribution itself: $k$ single steps cost $k\, m^2$; squaring costs about $m^3 \log_2 k$, which wins for $k$ much larger than $m$ (with $m = 50$ and $k = 10^{18}$: $60 \cdot 1.25 \cdot 10^5 \cdot 2 = 1.5 \cdot 10^7$).
+
+## Worked Example, Step By Step
+
+Sample 3: paths $0-1$, $1-3$, $3-0$, $0-2$; the exit is $3$. Degrees: $\deg 0 = 3$, $\deg 1 = 2$, $\deg 2 = 1$. The unknowns are $h(0), h(1), h(2)$ in this order, as `hitting_times` numbers them.
+
+### Step 1: The System
+
+<Matrix rows={GF[0].rows} rowHeaders={GF[0].rowHeaders} colHeaders={GF[0].colHeaders} separatorBefore={GF[0].separatorBefore} marks={GF[0].marks} caption={GF[0].caption} cellWidth={48} />
+
+What to notice: the diagonal is 1 (no clearing has a path to itself), every row of $I - Q$ sums to at least 0, and row 0 sums to $1 - \tfrac23 = \tfrac13 \gt 0$ because clearing $0$ can step straight into the exit.
+
+### Step 2: Column 0
+
+<Matrix rows={GF[1].rows} rowHeaders={GF[1].rowHeaders} colHeaders={GF[1].colHeaders} separatorBefore={GF[1].separatorBefore} marks={GF[1].marks} caption={GF[1].caption} cellWidth={48} />
+
+What to notice: rows 0 and 2 tie at $|1|$; the strict `>` in `solve_linear` keeps the first one, so no swap. $R_1 \mathrel{+}= \tfrac12 R_0$ and $R_2 \mathrel{+}= R_0$.
+
+### Step 3: Column 1
+
+<Matrix rows={GF[2].rows} rowHeaders={GF[2].rowHeaders} colHeaders={GF[2].colHeaders} separatorBefore={GF[2].separatorBefore} marks={GF[2].marks} caption={GF[2].caption} cellWidth={48} />
+
+What to notice: $\tfrac56 \gt \tfrac13$, so row 1 is the pivot; $R_2 \mathrel{+}= \tfrac25 R_1$ leaves $\tfrac35\, h(2) = \tfrac{13}{5}$.
+
+### Step 4: Back Substitution
+
+<Matrix rows={GF[3].rows} rowHeaders={GF[3].rowHeaders} colHeaders={GF[3].colHeaders} separatorBefore={GF[3].separatorBefore} marks={GF[3].marks} caption={GF[3].caption} cellWidth={48} />
+
+What to notice: $h(2) = \tfrac{13}{3}$, then $h(1) = (\tfrac32 + \tfrac16 \cdot \tfrac{13}{3}) / \tfrac56 = \tfrac83$, then $h(0) = 1 + \tfrac13 (\tfrac83 + \tfrac{13}{3}) = \tfrac{10}{3} \approx 3.333333$, the expected output. The answers also check the equations: $h(2) = 1 + h(0)$ and $h(1) = 1 + \tfrac12 h(0)$.
+
+### Step 5: The Same Answer From The Distribution
+
+<DpTableFigure steps={WS} at={-1} messages={messages} lang="en" legend={legend.en} />
+
+What to notice: the friend is at $0$ only after an even number of steps and at $1$ or $2$ only after an odd number, so $P(T > t)$ halves every two steps: $1, \tfrac23, \tfrac12, \tfrac13, \tfrac14, \tfrac16, \tfrac18, \dots$ The seven terms shown add up to $\tfrac{73}{24} \approx 3.0417$; the whole series is $(1 + \tfrac23)(1 + \tfrac12 + \tfrac14 + \dots) = \tfrac53 \cdot 2 = \tfrac{10}{3}$, the same number as the linear system.
+
+## Guided Exercise
+
+The visualizer runs `walk_steps` (and `step_distribution` inside it) from clearing $0$, with the last vertex as the absorbing exit. It opens on the worked example. Predict before you step.
+
+1. Before row 1 is final: what is the distribution after one step, and $P(T > 1)$?
+2. Predict rows 2 and 3. Why is clearing $0$ empty on odd rows?
+3. Enter `4 6 0-1 1-3 3-0` (the worked example without the path to $2$). What is $P(T > t)$, and what is the exact answer?
+4. Enter `3 8 0-1 1-2` (a path, exit at the far end). Predict the exact answer and compare it with the partial sum after 8 steps.
+5. Enter `4 4 0-1 2-3`. What happens to the last column, and what does the final message say?
+
+<WalkViz client:visible lang="en" />
+
+<Hint title="Check 1">
+$p_1 = (0, \tfrac13, \tfrac13, \tfrac13)$: clearing $0$ has three paths. $P(T > 1) = 1 - \tfrac13 = \tfrac23$.
+</Hint>
+
+<Hint title="Check 2">
+$p_2 = (\tfrac12, 0, 0, \tfrac12)$: from $1$ half the mass goes back to $0$ and half to the exit; from $2$ all of it goes back to $0$. $p_3 = (0, \tfrac16, \tfrac16, \tfrac23)$. The non-exit neighbors of $1$ and $2$ are only $0$, and the neighbors of $0$ are $1$, $2$ and the exit, so the walk alternates between $\{0\}$ and $\{1, 2\}$ until it leaves.
+</Hint>
+
+<Hint title="Check 3">
+From $0$ the exit is reached with probability $\tfrac12$ each minute (both $0$ and $1$ have the exit as one of two neighbors), so $P(T > t) = 2^{-t}$, the partial sum after 6 steps is $\tfrac{127}{64}$ and the answer is $2$. Clearing $2$ has no path now: it never gets mass.
+</Hint>
+
+<Hint title="Check 4">
+$4$: on a path the time from one end to the other is $n^2$ with $n = 2$ edges ([gambler's ruin](#random-walk-on-a-line-gamblers-ruin), or the [tree formula](#trees-each-edge-in-o1)). After 8 steps the partial sum is only $\tfrac{61}{16} = 3.8125$: the terms are $1, 1, \tfrac12, \tfrac12, \tfrac14, \dots$
+</Hint>
+
+<Hint title="Check 5">
+Clearing $0$ and $1$ form a component without the exit. The mass bounces between them forever, $P(T > t) = 1$ for every $t$, the partial sum after 4 steps is $5$, and the expected time is infinite. This is the [counterexample](#counterexample-a-state-that-cannot-reach-the-target) below.
+</Hint>
+
+## Why It Works
+
+### One Step Is One Matrix Product
+
+**Claim (Chapman–Kolmogorov).** $p_{t+1} = p_t P$, so $p_t = p_0 P^t$ and $P^t(x, y) = P(X_t = y \mid X_0 = x)$.
+
+*Proof.* By total probability over the state at time $t$ and the Markov property, $P(X_{t+1} = y) = \sum_x P(X_t = x)\, P(x, y)$, which is the $y$-th entry of $p_t P$. Induction on $t$ gives $p_t = p_0 P^t$; with $p_0$ the unit vector of $x$ this reads off row $x$ of $P^t$. Matrix multiplication is associative, so $P^t$ may be computed by repeated squaring.
+
+### First-Step Analysis
+
+**Claim.** If $h(x) = \mathbb E_x[T_A]$ is finite for every state, then $h = 0$ on $A$ and $h(x) = 1 + \sum_y P(x, y)\, h(y)$ for $x \notin A$.
+
+*Proof.* For $x \notin A$ the walk takes one step, to $y$ with probability $P(x, y)$. Given $X_1 = y$, the rest of the walk is a walk started at $y$ (Markov property), so the remaining time has expectation $h(y)$. By the law of total expectation, $h(x) = \sum_y P(x, y)\, (1 + h(y)) = 1 + \sum_y P(x, y)\, h(y)$.
+
+### The System Has Exactly One Solution
+
+Let $S$ be the non-target states and $Q$ the matrix $P$ restricted to $S \times S$ (transitions into $A$ are dropped: they end the walk).
+
+**Claim.** If every state of $S$ can reach $A$, then $Q^t \to 0$, $I - Q$ is invertible, $(I - Q)^{-1} = \sum_{t \ge 0} Q^t$, and $h = (I - Q)^{-1} \mathbf 1$ is finite.
+
+*Proof.* $Q^t(x, y) = P_x(X_t = y,\ T_A \gt t)$: the walk survives $t$ steps without hitting $A$. Every state reaches $A$ along a path of at most $|S|$ steps, which has some probability $\ge \delta \gt 0$; so from any state, $P(T_A \gt |S|) \le 1 - \delta$, and by the Markov property applied every $|S|$ steps, $P(T_A \gt k |S|) \le (1 - \delta)^k$. Hence the row sums of $Q^t$ go to 0. The telescoping identity $(I - Q)(I + Q + \dots + Q^{t-1}) = I - Q^t$ then gives, as $t \to \infty$, $(I - Q) \sum_{t \ge 0} Q^t = I$: the series converges and is the inverse. Finally $\mathbb E_x[T_A] = \sum_{t \ge 0} P_x(T_A \gt t) = \sum_{t} \sum_y Q^t(x, y) = \bigl((I-Q)^{-1} \mathbf 1\bigr)(x)$, finite.
+
+The matrix $N = (I - Q)^{-1}$ is the **fundamental matrix**: $N(x, y) = \sum_t Q^t(x, y)$ is the expected number of visits to $y$ before absorption, starting from $x$. Its row sums are the hitting times. In the motivating problem $S$ is the friend's component without the exit; the graph is undirected, so every vertex of that component reaches the exit.
+
+### Counterexample: A State That Cannot Reach The Target
+
+Take paths $0 - 1$, $1 - 5$, $2 - 3$ with exit $5$, and clearing $4$ with no path (edge case 5 of the kit). If $2$ and $3$ are unknowns too, their equations are $h(2) = 1 + h(3)$ and $h(3) = 1 + h(2)$: adding them gives $0 = 2$. The system has no solution, and elimination divides by a zero pivot (the code prints `nan`). Clearing $4$ has degree 0, so its row is not even defined.
+
+<GraphView nodes={SP.nodes} edges={SP.edges} width={480} height={170} title="Paths 0-1, 1-5 and 2-3, exit 5" />
+<Legend lang="en" items={[{ mark: 'bad', label: 'never reaches the exit: h = ∞ (dashed edge)' }, { mark: 'muted', label: 'isolated clearing' }, { mark: 'done', label: 'exit' }]} />
+
+What to notice: the friend's answer is still finite, $h(0) = 4$ (the path $0 - 1 - 5$); only the states that cannot reach the exit must be left out. In a **directed** chain the condition is stronger: a state can reach the exit and still have $h = \infty$ when it can also wander into a state that cannot ([Implementation](#the-template) handles both).
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/math/markov-chain.cpp" mark="79-103,105-151" />
+
+- **`solve_linear` (lines 79–103):** forward elimination with partial pivoting, then back substitution; the same procedure as the worked example. With $I - Q$ from a chain the pivots stay away from zero once the unknowns are restricted (the matrix is invertible); partial pivoting is the standard safe choice for `double` ([Gaussian Elimination](../gaussian-elimination/#real-numbers-partial-pivoting)).
+- **`hitting_times` (lines 105–151):** first a reverse search marks the states that can reach a target (`canReach`); then a second reverse search marks every non-target state that can reach a state without `canReach` (`stuck`): those have $h = +\infty$. The remaining states are the unknowns of $(I - Q)\, h = \mathbf 1$, and by [the claim above](#the-system-has-exactly-one-solution) their system is nonsingular.
+- Index convention: states $0..m-1$, the rows and columns of `P`. Give a closed state a self-loop `P[x][x] = 1` so that every row sums to 1.
+
+The other functions are explained where they are used: `step_distribution` / `walk_steps` in the [guided exercise](#guided-exercise), `distribution_after` in [Many Steps](#the-distribution-after-k-steps), `absorption_probabilities` in [Absorption Probabilities](#absorption-probabilities), `stationary_distribution` in [Stationary Distribution](#stationary-distribution-and-the-long-run).
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/math/markov-chains-random-walks/lostinthewoods.cpp" mark="57-82" />
+
+- **Lines 57–66:** the friend's component by DFS from $0$. In an undirected graph it is exactly the set of clearings that reach the exit, so no `stuck` search is needed.
+- **Lines 68–81:** one unknown per clearing of the component except the exit; row $i$ is $h(v) - \sum_{w \sim v,\, w \ne \text{exit}} h(w)/\deg(v) = 1$. The exit's column is dropped because $h(\text{exit}) = 0$.
+- **Line 82:** six decimals; the answers reach about $1153$, so the default `cout` precision (6 significant digits) is not enough ([mistake 4](#common-mistakes)).
+
+The full note is [Lost In The Woods](../../../practice/ladders/math/markov-chains-random-walks/lostinthewoods/).
+
+## Common Mistakes
+
+1. **Unknowns for every vertex.** Solving over all $N - 1$ non-exit clearings when some cannot reach the exit: the system is singular.
+
+   ```cpp
+   for (int v = 0; v < n; ++v)
+       if (v != exitV) id[v] = (int)var.size(), var.push_back(v);   // also clearings of other components
+   ```
+
+   Test: `6 3` / `0 1` / `1 5` / `2 3` must print `4.000000`; this code prints `nan`. Restrict to the component of the start ([counterexample](#counterexample-a-state-that-cannot-reach-the-target)).
+
+2. **The wrong right-hand side.** Writing $h(v) = \sum_w P(v, w)\, h(w) + P(v \to \text{exit})$ mixes up the expected *time* with the *probability* of stepping into the exit; every minute costs 1, whatever happens.
+
+   ```cpp
+   vector<double> b(k, 0.0);
+   for (int i = 0; i < k; ++i) for (int w : adj[var[i]]) if (w == exitV) b[i] += 1.0 / adj[var[i]].size();
+   ```
+
+   Test: sample 1 must print `2.000000`; this prints `1.000000` (the probability of eventually leaving). The right side is $\mathbf 1$.
+
+3. **The degree of the wrong vertex.** The probability of $v \to w$ is $1/\deg(v)$, the degree of the vertex being *left*, not of the one entered (`1.0 / adj[w].size()`). Test: sample 2 must print `6.727273`; this prints `7.909091`.
+
+4. **Too few digits.** `cout << h` prints 6 significant digits: `6.72727` for sample 2 is still within $10^{-5}$, but for the lollipop with the extra path $1-14$ (edge case 8, answer $38854/41 = 947.658537$) it prints `947.659`, off by $4.6 \cdot 10^{-4}$. Use `fixed << setprecision(6)` or more.
+
+5. **Truncating the series.** Pushing the distribution for a fixed number of steps (say $1\,000$) and adding $P(T > t)$: on the lollipop (edge case 7, answer $1153$) the sum after $1\,000$ steps is $675.0$. The number of steps needed depends on the graph; solve the system instead.
+
+6. **Forgetting to make the target absorbing** when you push distributions: if the exit passes its mass on like any other vertex, $1 - p_t(\text{exit})$ is no longer $P(T \gt t)$. Test: sample 1; the walk on the triangle without absorption has $p_t(2) \to \tfrac13$, and the "sum" diverges.
+
+## Generate Tests And Compare
+
+The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Lost In The Woods (motivating) | push the distribution step by step and add $P(T > t)$ until less than $10^{-13}$ of the mass is left: no linear algebra | 10 |
+| template | step-by-step walks, closed forms (gambler's ruin, coupon collector, $\deg(v)/2m$) | in the `.test.cpp` |
+
+<CodeFromFile path="solutions/math/markov-chains-random-walks/lostinthewoods.gen.cpp" mark="9-19" />
+
+The marked lines are the edge list. Small inputs have $N \le 7$ and a random path from $0$ to the exit plus random extra paths, sometimes leaving clearings outside the friend's component. Max inputs have $N = 20$ in four shapes: dense random, a tree with a few extra paths, a lollipop with shuffled labels (the slowest family), and a component with the exit next to a second component and isolated clearings. The checker accepts an absolute error of $10^{-6}$ (stricter than the judge) and, on max tests without a reference, checks $1 \le$ answer $\le 2M(N-1)$ (the commute-time bound of [Connections](#connections-and-history)).
+
+<CodeFromFile path="solutions/math/markov-chains-random-walks/lostinthewoods.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh lostinthewoods 500` in `solutions/math/markov-chains-random-walks` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/math/markov-chain.cpp templates/math/markov-chain.test.cpp solutions/math/markov-chains-random-walks --max 3` from the repo root.
+
+**What the kit caught.** Injected on purpose in the solution: unknowns for every clearing ([mistake 1](#common-mistakes)) printed `nan` on edge case 5; the probability as the right-hand side (mistake 2) failed edge case 2 (sample 1); the neighbor's degree (mistake 3) failed edge case 3 (sample 2); the default precision (mistake 4) failed edge case 3 under the kit's $10^{-6}$ tolerance and edge case 8 under the judge's $10^{-5}$. In the template: no partial pivoting failed the zero-pivot test, no `stuck` detection failed the random-chain test (a finite value where the walk can get stuck), a transposed stationary system failed the $\deg(v)/2m$ test, and dropping the row renormalization in `distribution_after` failed the $k = 10^{18}$ test ([pitfall](#the-distribution-after-k-steps)).
+
+**When a hitting-time test fails,** print the unknowns with their equations and plug the computed $h$ back in: an equation that does not hold points to a wrong row (degree, right side); `nan` or `inf` points to a singular system (a state that cannot reach the target).
+
+**Edge-case checklist for Markov chains:**
+
+- the target next to the start; a single state; $N = 2$;
+- states that cannot reach the target (other components, isolated vertices, directed traps);
+- a dead end (degree 1) and a vertex with many neighbors (star);
+- slow chains: long paths, lollipops, a self-loop with probability close to 1;
+- answers far from 1 (precision and printing);
+- bipartite or periodic chains when the question is the distribution after $k$ steps.
+
+The generator covers all of them except directed traps and periodic chains, which the template test covers.
+
+## Going Deeper
+
+The core solved one hitting-time question with one linear system. This layer covers the other questions a chain answers (absorption probabilities, the distribution after many steps, the long run), the classic chains with closed forms (gambler's ruin, random walks on graphs and trees, the coupon collector), the large structured systems of contest problems, and the balls-into-bins results that explain hashing and load balancing.
+
+## Variants
+
+### Absorption Probabilities
+
+With several absorbing states (win / lose, which target is hit first), let $b_a(x)$ be the probability of being absorbed in $a$. First-step analysis gives $b_a(a) = 1$, $b_a(a') = 0$ for the other absorbing states, and $b_a(x) = \sum_y P(x, y)\, b_a(y)$ otherwise: $(I - Q)\, b_a = r_a$ with $r_a(x) = P(x, a)$. The same matrix $I - Q$ serves every $a$, so the template solves one system per absorbing state (an LUP decomposition would reuse the elimination: [Gaussian Elimination](../gaussian-elimination/#lup-decomposition-many-right-hand-sides)).
+
+*Proof of uniqueness:* restrict to the states that can reach an absorbing state (the others have $b = 0$). Every one of them escapes with positive probability, so $Q^t \to 0$ as in [the core proof](#the-system-has-exactly-one-solution) and $I - Q$ is invertible; in matrix form $B = N R$.
+
+Problems: Kattis [Pachinko](https://open.kattis.com/problems/pachinko) (ICPC World Finals 2014: a ball bouncing on a grid until it hits a target; the system is banded, see [below](#large-sparse-chains-bands-and-trees)) and AtCoder [ABC333 F Bomb Game 2](https://atcoder.jp/contests/abc333/tasks/abc333_f) (a queue where the front person is removed or moved to the back; one cyclic system per queue length, modulo 998244353).
+
+**Pitfall:** "the probability of reaching $a$" and "the probability of reaching $a$ before $a'$" are different questions; make every state that ends the game absorbing.
+
+### Random Walk On A Line: Gambler's Ruin
+
+A gambler with $k$ coins bets one coin per round, winning with probability $p$ and losing with $q = 1 - p$, until he has $0$ or $n$ coins.
+
+**Fair game ($p = \tfrac12$).** $P(\text{reach } n \text{ first}) = k/n$ and $\mathbb E[\text{duration}] = k(n - k)$.
+
+*Proof.* $w(k) = \tfrac12 w(k-1) + \tfrac12 w(k+1)$ says $w(k+1) - w(k) = w(k) - w(k-1)$: $w$ is linear, and $w(0) = 0$, $w(n) = 1$ give $w(k) = k/n$. For the duration, $d(k) = 1 + \tfrac12 d(k-1) + \tfrac12 d(k+1)$ says the second difference is $-2$, so $d$ is a quadratic with leading coefficient $-1$; $d(0) = d(n) = 0$ give $d(k) = k(n - k)$. Uniqueness is the core claim (both ends are reachable from every state).
+
+**Biased game ($p \ne q$), $r = q/p$.**
+
+$$
+P(\text{reach } n) = \frac{1 - r^k}{1 - r^n},
+\qquad
+\mathbb E[\text{duration}] = \frac{k}{q - p} - \frac{n}{q - p} \cdot \frac{1 - r^k}{1 - r^n}.
+$$
+
+*Proof.* $w(k+1) - w(k) = r\,(w(k) - w(k-1))$, so the differences form a geometric sequence and $w(k) = w(1)(1 + r + \dots + r^{k-1})$; $w(n) = 1$ fixes $w(1)$. For the duration, $d(k) = k/(q - p)$ solves $d(k) = 1 + p\, d(k+1) + q\, d(k-1)$ (check: $p(k+1) + q(k-1) = k + p - q$), and adding $C(1 - r^k)$ (a solution of the homogeneous equation) to meet $d(n) = 0$ gives the formula.
+
+*Example:* $n = 4$, fair, from $k = 1$: duration $3$ (from $2$: $4$), win probability $\tfrac14$. With $p = \tfrac23$ from $k = 1$: $r = \tfrac12$, $P(\text{win}) = \tfrac{1/2}{15/16} = \tfrac{8}{15}$, duration $-3 + \tfrac{32}{5} = \tfrac{17}{5}$.
+
+A walk from $0$ to $n$ that reflects at $0$ has expected time $n^2$ (the path case of the [tree formula](#trees-each-edge-in-o1)); the kit's path of 20 clearings gives $19^2 = 361$. On the infinite line, the symmetric walk returns to its start with probability 1 but the expected return time is infinite, and in 3 or more dimensions it may never return (Pólya, 1921); contest chains are finite, so this is reading only.
+
+**Pitfall:** for $p$ very close to $\tfrac12$ the biased formula subtracts nearly equal numbers; use the fair formula when $|p - q| \lt 10^{-9}$ or solve the system.
+
+### The Distribution After k Steps
+
+$p_k = p_0 P^k$ ([Chapman–Kolmogorov](#one-step-is-one-matrix-product)): `walk_steps` for $k\, m^2$ small, `distribution_after` (squaring) for $k$ up to $10^{18}$ and small $m$. Modulo a prime, use the integer matrix power of [Linear Recurrence](../linear-recurrence/).
+
+**Lumping by symmetry.** When many states behave alike, merge them. AtCoder [ABC360 E Random Swaps of Balls](https://atcoder.jp/contests/abc360/tasks/abc360_e) has $N$ up to about $10^9$ positions, but only two kinds matter: "the black ball is at position 1" and "it is elsewhere" (all other positions are symmetric). A $2 \times 2$ chain per step, $O(K)$ in all. Kattis [Random Walking](https://open.kattis.com/problems/randomwalking) (NCPC 2006) needs the plain distribution for $k \le 100$ steps on $2^n \le 1024$ vertices, $O(k\, e)$ with the edge list. Kattis [Dice and Ladders](https://open.kattis.com/problems/diceandladders) (Bergen Open 2018) asks for the smallest $k$ with $P(T \le k) \ge p$ on at most 64 cells: binary lifting over the powers $P^{2^j}$.
+
+**Pitfall:** squaring in `double` for huge $k$. A rounding error of about $10^{-16}$ in the row sums is itself raised to the power $k$: without renormalizing, the template's $k = 10^{18}$ test drifts far from 1 (a factor like $e^{100}$ in the worst case). `distribution_after` rescales every row to sum 1 after each product; for an irreducible aperiodic chain and huge $k$ the answer is simply $\pi$ ([below](#stationary-distribution-and-the-long-run)).
+
+### Stationary Distribution And The Long Run
+
+A distribution $\pi$ with $\pi P = \pi$ does not change under a step. The standard facts (Levin and Peres, *Markov Chains and Mixing Times*, 2nd ed.; reading, not proved here):
+
+- **Existence and uniqueness** (Corollary 1.17): an irreducible chain on a finite set has exactly one stationary distribution, and $\pi(x) \gt 0$ for all $x$.
+- **Return times / Kac** (Proposition 1.19): $\pi(x) = 1 / \mathbb E_x[\tau_x^+]$, where $\tau_x^+ = \min\{t \ge 1 : X_t = x\}$.
+- **Convergence** (Theorem 4.9): if the chain is irreducible **and aperiodic**, $p_t \to \pi$ from every start, exponentially fast: $\max_x \| P^t(x, \cdot) - \pi \|_{TV} \le C \alpha^t$ for some $\alpha \lt 1$.
+- Without aperiodicity $p_t$ may oscillate: on a bipartite graph the walk alternates sides. But the long-run fraction of time at $x$ still tends to $\pi(x)$ for every irreducible chain.
+
+**Random walk on an undirected graph.** If the graph is connected with $m$ edges (parallel edges counted, a self-loop counted once in the degree as the chain uses it), then
+
+$$
+\pi(v) = \frac{\deg(v)}{2m}.
+$$
+
+*Proof.* $\sum_v \deg(v) = 2m$, so this is a distribution. For each $w$: $\sum_v \pi(v) P(v, w) = \sum_{v \sim w} \frac{\deg(v)}{2m} \cdot \frac{1}{\deg(v)} = \frac{\deg(w)}{2m} = \pi(w)$ (each edge $vw$ contributes $\frac{1}{2m}$). Uniqueness is Corollary 1.17. (Example 1.12 of Levin and Peres.)
+
+By Kac, the expected return time to $v$ is $2m / \deg(v)$. *Example:* the graph of sample 2 without an absorbing exit has $m = 6$ and degrees $3, 2, 3, 2, 2$: $\pi = (\tfrac14, \tfrac16, \tfrac14, \tfrac16, \tfrac16)$, and a walk from $4$ returns to $4$ after $12/2 = 6$ steps on average. It contains the triangle $0-1-2$, so it is aperiodic and $p_t \to \pi$.
+
+**Computing $\pi$ for a general chain:** solve $\pi (P - I) = 0$ with one equation replaced by $\sum_x \pi(x) = 1$ (`stationary_distribution`). This works because for an irreducible chain the solutions of $\pi(P - I) = 0$ form a line (the proof of Corollary 1.17), so the normalization picks one point. Power iteration $p \leftarrow pP$ also converges for aperiodic chains, but its speed depends on the chain.
+
+**Pitfall:** a reducible chain (two closed classes) has many stationary distributions, and the replaced system is singular; find the closed classes first.
+
+### Trees: Each Edge In O(1)
+
+On a tree, let $v$ be a child of $p$ and $s(v)$ the number of vertices in the subtree of $v$. Then the expected time for the walk from $v$ to first reach $p$ is
+
+$$
+h(v \to p) = 2\, s(v) - 1.
+$$
+
+*Proof.* Until it reaches $p$, the walk from $v$ only sees the subtree of $v$ plus the edge $vp$: a tree $G'$ with $s(v)$ edges in which $p$ is a leaf. In $G'$ the expected return time to $p$ is $2 s(v) / \deg_{G'}(p) = 2 s(v)$ ([Kac and $\deg/2m$](#stationary-distribution-and-the-long-run)); a return from $p$ is one forced step to $v$ plus $h(v \to p)$. So $1 + h(v \to p) = 2 s(v)$.
+
+Times add along a path: from a leaf of a path with $n$ edges to the other end, $\sum_{i=1}^{n} (2i - 1) = n^2$. For a general target in a tree, root the tree at the target and add the edge times up the path, $O(n)$ for all start vertices. AtCoder [ARC185 D Random Walk on Tree](https://atcoder.jp/contests/arc185/tasks/arc185_d) combines these edge times with a coupon-collector argument over the legs of a spider.
+
+### Large Sparse Chains: Bands And Trees
+
+Dense elimination is $O(n^3)$; contest chains with $10^4$ to $10^5$ states always have structure:
+
+- **Tree-shaped equations** (each state depends on its parent and children): write $h(v) = a_v\, h(\text{parent}) + b_v$ from the leaves up, substitute at the root, then go down: $O(n)$.
+- **Banded systems** (a grid read row by row, a walk that moves at most $w$ positions): elimination inside the band costs $O(n w^2)$. Kattis [Pachinko](https://open.kattis.com/problems/pachinko) has $w \le 20$ and $h \le 10^4$ rows, about $2 \cdot 10^5$ unknowns with band width $20$. Codeforces [24D Broken Robot](https://codeforces.com/problemset/problem/24/D) is tridiagonal per row.
+- **One cycle** (a queue rotating, a board with one restart): express every state as $a + b x$ of one unknown $x$ and solve $x = a + b x$ ([Probability](../probability/#cycles-through-the-start-guess-the-answer)).
+- **Modulo a prime:** the same systems with [`gaussian-elimination-mod-prime`](../gaussian-elimination/); the answer $P \cdot Q^{-1}$ exists when the determinant of $I - Q$ is not divisible by the prime, which the statement then guarantees.
+
+**Pitfall:** row swaps change the band. Partial pivoting can grow the upper bandwidth from $w$ to $2w$, still $O(n w^2)$, but the code must store the wider band. For $I - Q$ of a chain in which every state reaches the target, the matrix is weakly diagonally dominant with an escape, and elimination without pivoting keeps positive pivots, so the band stays as it is.
+
+### Coupon Collector As A Hitting Time
+
+Each draw gives one of $n$ coupons uniformly. The number $k$ of distinct coupons seen is a chain: from $k$ it stays with probability $k/n$ (a self-loop) and moves to $k + 1$ with probability $1 - k/n$. The time $T$ to collect all coupons is the hitting time of $n$ from $0$:
+
+$$
+\mathbb E[T] = \sum_{k=0}^{n-1} \frac{n}{n - k} = n H_n \approx n \ln n + 0.577\, n.
+$$
+
+*Proof.* The chain only moves forward, so first-step analysis with the self-loop moved left gives $h(k) = \frac{1}{1 - k/n} + h(k+1) = \frac{n}{n-k} + h(k+1)$ and $h(n) = 0$; sum from $k = 0$. ($n = 6$: $14.7$ throws of a die until every face has appeared; $n = 50$: about $224.96$.) The tail bound $P(T \gt n \ln n + c n) \le e^{-c}$ is on [Probabilistic Analysis And Tail Bounds](../../advanced/probabilistic-analysis-tail-bounds/#coupon-collector).
+
+AtCoder [ABC194 D Journey](https://atcoder.jp/contests/abc194/tasks/abc194_d) is this chain in disguise: with $k$ vertices connected, a new vertex is chosen with probability $(N - k)/N$, so the answer is $\sum_{k=1}^{N-1} \frac{N}{N - k}$ ($2$ for $N = 2$, $4.5$ for $N = 3$, the samples).
+
+### Balls Into Bins And The Power Of Two Choices (Reading)
+
+These results explain why hash chains and random load balancing behave as they do. They are stated with citations, not proved here.
+
+- **One choice.** Throw $n$ balls into $n$ bins uniformly at random. With probability tending to 1, the fullest bin has $\Theta\bigl(\frac{\log n}{\log \log n}\bigr)$ balls; more precisely $(1 + o(1)) \frac{\ln n}{\ln \ln n}$ (Raab and Steger 1998; Mitzenmacher and Upfal, chapter 5). The upper bound is proved with the union bound on [Probabilistic Analysis And Tail Bounds](../../advanced/probabilistic-analysis-tail-bounds/#balls-into-bins-the-maximum-load). For $n = 10^6$ the fullest bin held 8 or 9 balls in five simulated runs, although the average load is 1.
+- **Two choices.** Put each ball, one after another, into the less loaded of $d \ge 2$ bins chosen uniformly at random. Then the maximum load is $\frac{\ln \ln n}{\ln d} + \Theta(1)$ with high probability (Azar, Broder, Karlin and Upfal, *Balanced Allocations*, SIAM J. Comput. 1999). Going from one choice to two is an exponential improvement; going from two to more only changes the constant $1/\ln d$. Vöcking (2003) improved the constant further with asymmetric choices ("always go left").
+- **Where it is used:** two-choice hashing and cuckoo hashing ([Hash Tables](../../data-structures/hash-tables-universal-perfect/#cuckoo-hashing)), load balancing of servers, and the expected length of the longest chain when a judge test attacks `unordered_map` (one choice, but an adversary picks the keys).
+
+**Pitfall:** "the expected load of a bin is 1" says nothing about the **maximum**; and the two-choice bound needs the choice to be made with the current loads (a choice made in advance is just a random bin).
+
+### Variant Chooser
+
+| Situation | Route |
+| --- | --- |
+| expected steps until a target, cycles allowed, up to a few hundred states | [hitting times](#the-template): $(I - Q)\, h = \mathbf 1$ |
+| probability of ending in each absorbing state | [absorption probabilities](#absorption-probabilities) |
+| the process only moves forward (DAG, self-loops) | backward DP on [Probability](../probability/#expected-steps-and-absorbing-processes) |
+| distribution after $k$ steps | [single steps or squaring](#the-distribution-after-k-steps); lump symmetric states |
+| long-run fraction of time, return times | [stationary distribution](#stationary-distribution-and-the-long-run); $\deg(v)/2m$ on graphs |
+| walk on a line between two ends | [gambler's ruin](#random-walk-on-a-line-gamblers-ruin) closed forms |
+| walk on a tree | [edge formula](#trees-each-edge-in-o1) $2 s(v) - 1$, $O(n)$ |
+| $10^4$ or more states with a band, a tree or one cycle | [structured elimination](#large-sparse-chains-bands-and-trees) |
+| "every type appears at least once" | [coupon collector](#coupon-collector-as-a-hitting-time) |
+| the player chooses actions | Bellman equation on [Probability](../probability/#expected-cost-under-optimal-choices) |
+
+## Special Cases And Optimizations
+
+- **Precision.** $I - Q$ of a chain is well conditioned when the walk leaves quickly and badly conditioned when it can stay for a long time (hitting times of $10^6$ mean errors amplified about $10^6$ times). `double` gives about 16 digits, enough for answers up to $10^6$ with $10^{-6}$ error; use `long double` or the structure otherwise. Print with `fixed` and enough decimals.
+- **Exact answers.** With small integer weights and few states, fractions in `__int128` or Gaussian elimination modulo a prime give exact values; contests ask for $P \cdot Q^{-1} \bmod 998244353$ when the answer is rational ([Gaussian Elimination](../gaussian-elimination/)).
+- **Many targets, one matrix.** For "expected time to reach $t$" for every $t$, solve one system per target ($O(n^4)$), or use the fundamental matrix of the walk ($Z = (I - P + \mathbf 1 \pi)^{-1}$ gives all hitting times by $h(x \to y) = (Z_{yy} - Z_{xy})/\pi(y)$; Grinstead and Snell, chapter 11): one inversion.
+- **Self-loops with probability close to 1** slow down any step-by-step method but not the linear system.
+- **Directed chains.** Reachability is not symmetric: use the template's `stuck` detection, not the component of the start.
+
+## Connections And History
+
+- **Probability** ([page](../probability/)) is where expected values, first-step analysis on acyclic processes and the Bellman equation live; this page adds the cycles, the long run and the classic chains.
+- **Gaussian Elimination** ([page](../gaussian-elimination/)) solves every system here; **Linear Recurrence** and **Matrix Multiplication** ([Linear Recurrence](../linear-recurrence/), [Matrix Multiplication](../matrix-multiplication/)) give $P^k$. Counting walks of length $k$ in a graph ([Walks In A Graph](../linear-recurrence/#walks-in-a-graph)) is the same matrix power without the probabilities.
+- **Probabilistic Analysis And Tail Bounds** ([page](../../advanced/probabilistic-analysis-tail-bounds/)) proves how far a random quantity strays from its mean: the coupon collector's tail, the balls-into-bins upper bound. **Randomized Algorithms** ([page](../../advanced/randomized-algorithms/)) puts the randomness inside the algorithm; the random-walk algorithm for 2-SAT, analyzed with gambler's ruin, is in Mitzenmacher and Upfal, chapter 7.
+- **Electrical networks.** For a connected graph with $m$ edges, the commute time $h(x \to y) + h(y \to x)$ equals $2 m R_{\text{eff}}(x, y)$, the effective resistance with unit resistors (Chandra, Raghavan, Ruzzo, Smolensky and Tiwari, 1989); since $R_{\text{eff}} \le \operatorname{dist}(x, y)$, every hitting time is at most $2m(n-1)$, the bound the kit's checker uses. The largest hitting time on $n$ vertices is about $\frac{4}{27} n^3$, reached by a lollipop (a clique with a path attached; Brightwell and Winkler, 1990): for $n = 20$ the clique on 13 vertices gives $1153$, edge case 7.
+- **Beyond contests:** PageRank is the stationary distribution of a random surfer; Markov chain Monte Carlo samples from a distribution by running a chain whose stationary distribution it is.
+- **History.** A. A. Markov introduced chains of dependent trials in 1906 (and in 1913 counted vowel–consonant transitions in *Eugene Onegin*); gambler's ruin goes back to Pascal, Fermat and Huygens (1650s); Pólya proved the recurrence of the 1- and 2-dimensional walk and the transience in 3 dimensions in 1921; the power of two choices dates from Azar, Broder, Karlin and Upfal (STOC 1994).
+
+## Check Yourself
+
+1. A walker on the path $0 - 1 - 2 - 3$ starts at $1$; both ends are absorbing. What is the probability of ending at $3$, and the expected number of steps?
+
+<Hint title="Answer">
+Fair gambler's ruin with $n = 3$, $k = 1$: $P = \tfrac13$, duration $1 \cdot 2 = 2$. Check with the equations: $h(1) = 1 + \tfrac12 h(2)$, $h(2) = 1 + \tfrac12 h(1)$ give $h(1) = h(2) = 2$.
+</Hint>
+
+2. Find the bug.
+
+```cpp
+// expected steps until vertex t, random walk on a connected undirected graph
+for (int v = 0; v < n; ++v) {
+    A[v][v] = 1;
+    for (int w : adj[v]) A[v][w] -= 1.0 / adj[v].size();
+    b[v] = 1;
+}
+vector<double> h = solve_linear(A, b);
+```
+
+<Hint title="Answer">
+The target $t$ has an ordinary equation too: nothing says $h(t) = 0$, and the system $(I - P) h = \mathbf 1$ for a stochastic $P$ is singular (every row of $I - P$ sums to 0, so the vector of all ones is in its kernel, and summing the equations weighted by $\pi$ gives $0 = 1$). Replace row $t$ by $h(t) = 0$, or drop $t$ from the unknowns. Tiny test: the path $0 - 1$ with $t = 1$ must give $h(0) = 1$.
+</Hint>
+
+3. The walk in the motivating problem is replaced by a **lazy** walk: each minute, with probability $\tfrac12$ the friend rests (stays), otherwise he runs along a uniform path. How do the hitting times change? Is $(I - Q)$ still invertible?
+
+<Hint title="Answer">
+They double. The new equations are $h'(v) = 1 + \tfrac12 h'(v) + \tfrac12 \sum_w P(v, w)\, h'(w)$, that is $h'(v) = 2 + \sum_w P(v, w)\, h'(w)$, and $h' = 2h$ satisfies them because $h = 1 + \sum_w P(v, w)\, h(w)$. $I - Q'$ is still invertible: the condition (every state reaches the target) does not change. A lazy walk is aperiodic, which matters for the distribution after $k$ steps, not for hitting times.
+</Hint>
+
+4. Is $\pi(v) = \deg(v)/2m$ still stationary for a random walk on a **directed** graph that moves along a uniform out-edge?
+
+<Hint title="Answer">
+No. The proof used that each edge $vw$ is also an edge $wv$. Counterexample: $0 \to 1$, $1 \to 0$, $1 \to 2$, $2 \to 0$: out-degrees $1, 2, 1$; the stationary distribution solves $\pi_0 = \tfrac12 \pi_1 + \pi_2$, $\pi_1 = \pi_0$, $\pi_2 = \tfrac12 \pi_1$, so $\pi = (\tfrac25, \tfrac25, \tfrac15)$, not proportional to the degrees. Solve the system (`stationary_distribution`).
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "Markov chain" (and which tool) or name the better tool.
+
+   - (a) "A robot on a $10 \times 10$ grid moves to a random neighbor cell; find the expected number of moves until it reaches a corner."
+   - (b) "Throw a die until the sum is at least 100; expected number of throws."
+   - (c) "$n$ people each pick a random seat; expected number of people in their own seat."
+   - (d) "Each spin you may pick one of $N$ wheels; minimize the expected cost to reach $M$ points."
+   - (e) "A token moves on 50 states with given probabilities; probability of being at state 7 after $10^{18}$ steps, modulo 998244353."
+   - (f) "Expected number of packs until you own all 30 stickers."
+
+<Hint title="Answer">
+(a) Markov chain: hitting times on 100 states (or fewer by symmetry). (b) a trap: the sum only grows, a backward DP ([Probability](../probability/#expected-steps-and-absorbing-processes)). (c) a trap: linearity of expectation, answer 1 ([Probability](../probability/#linearity-of-expectation-and-indicators)). (d) a trap: choices, Bellman equation ([Probability](../probability/#expected-cost-under-optimal-choices)). (e) Markov chain: matrix power modulo the prime ([Linear Recurrence](../linear-recurrence/)). (f) Markov chain with a closed form: coupon collector, $30 H_{30}$.
+</Hint>
+
+6. (Going Deeper) On a star with center $0$ and leaves $1..19$, where the exit is leaf $19$, what is the expected time from leaf $1$? Use the tree formula.
+
+<Hint title="Answer">
+Root the tree at $19$. From leaf $1$ to $0$: $2 \cdot 1 - 1 = 1$. From $0$ to $19$: the subtree of $0$ has $19$ vertices (everything but $19$), so $2 \cdot 19 - 1 = 37$. Total $38$. (From the center the answer is $37$, edge case 10 of the kit.)
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Kattis and AtCoder tiers are by feel (Kattis difficulty, AtCoder Problems difficulty).
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Kattis', name: 'Lost In The Woods', url: 'https://open.kattis.com/problems/lostinthewoods', note: 'the motivating problem, solved in full above' },
+		{ judge: 'AtCoder', name: 'ABC194 D - Journey', url: 'https://atcoder.jp/contests/abc194/tasks/abc194_d', note: 'the coupon collector chain in disguise (Coupon Collector As A Hitting Time)' },
+		{ judge: 'AtCoder', name: 'ABC360 E - Random Swaps of Balls', url: 'https://atcoder.jp/contests/abc360/tasks/abc360_e', note: 'lump N positions into two states, then K steps of a 2 x 2 chain modulo 998244353 (The Distribution After k Steps)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Kattis', name: 'Random Walking', url: 'https://open.kattis.com/problems/randomwalking', note: 'the distribution after each of k steps from a uniform start, then a check per bit (The Distribution After k Steps)' },
+		{ judge: 'AtCoder', name: 'ABC333 F - Bomb Game 2', url: 'https://atcoder.jp/contests/abc333/tasks/abc333_f', note: 'absorption probabilities with one cycle per queue length, modulo a prime (Absorption Probabilities, Large Sparse Chains)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Kattis', name: 'Pachinko', url: 'https://open.kattis.com/problems/pachinko', note: 'ICPC World Finals 2014: absorption probabilities on a grid of up to 200 000 cells, banded elimination (Large Sparse Chains)' },
+		{ judge: 'Kattis', name: 'Easy Probability', url: 'https://open.kattis.com/problems/easyprobability', note: "ICPC Vietnam National 2019: Penney's game; the chain runs on the prefixes of both strings (Absorption Probabilities)" },
+		{ judge: 'AtCoder', name: 'ARC185 D - Random Walk on Tree', url: 'https://atcoder.jp/contests/arc185/tasks/arc185_d', note: 'cover time of a spider: edge times on a tree plus a coupon-collector order over the legs (Trees, Coupon Collector)' },
+	]}
+/>
+
+For *Random Swaps of Balls*:
+
+<Hint n={1}>
+Let $x_k$ be the probability that the black ball is at position 1 after $k$ operations. By symmetry it is at each other position with probability $(1 - x_k)/(N - 1)$, so the expected position is $x_k + (1 - x_k) \cdot \frac{N + 2}{2}$.
+</Hint>
+
+<Hint n={2}>
+It leaves position 1 when exactly one of $a, b$ is 1: probability $\frac{2(N-1)}{N^2}$. It comes to position 1 from a fixed other position $x$ when $\{a, b\} = \{1, x\}$: probability $\frac{2}{N^2}$. So $x_{k+1} = x_k \bigl(1 - \frac{2(N-1)}{N^2}\bigr) + (1 - x_k) \frac{2}{N^2}$, $K$ steps in modular arithmetic.
+</Hint>
+
+For *Bomb Game 2*:
+
+<Hint n={1}>
+Let $f(n, i)$ be the probability that the person at position $i$ of a line of $n$ is the last one. Then $f(n, 1) = \tfrac12 f(n, n)$ and $f(n, i) = \tfrac12 f(n-1, i-1) + \tfrac12 f(n, i-1)$ for $i \ge 2$.
+</Hint>
+
+<Hint n={2}>
+Within one $n$ the values form a cycle through position 1. Write each $f(n, i)$ as $a_i + b_i f(n, 1)$, go around the cycle, and solve $f(n, 1) = \tfrac12 (a_n + b_n f(n, 1))$: $O(N^2)$ in all.
+</Hint>
+
+For *Easy Probability*:
+
+<Hint n={1}>
+The state is the longest suffix of the flips that is a prefix of $g$ or of $k$ (at most $41$ states, like an Aho–Corasick automaton on two strings). Reaching all of $g$ or all of $k$ is absorbing; check whether both end at the same flip (a draw).
+</Hint>
+
+<Hint n={2}>
+Solve the absorption probabilities with Gaussian elimination in `double`. Careful when one string is a substring of the other: the shorter one may appear first, or both at the same flip.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Markov Chains And Random Walks: contest checklist">
+
+**Key takeaways:**
+
+- $p_k = p_0 P^k$; hitting times solve $(I - Q)\, h = \mathbf 1$, absorption probabilities $(I - Q)\, b = r$.
+- The system is nonsingular when every unknown state can reach the target; leave the others out ($h = \infty$).
+- Random walk on a connected graph: $\pi(v) = \deg(v)/2m$, return time $2m/\deg(v)$; on a tree, child to parent $2 s(v) - 1$.
+
+**Recognition cues:** "moves to a random neighbor", "including back the way he came", "expected number of steps until", "probability that it ends at", "after $k$ steps", "in the long run".
+
+**Core to know by heart:**
+
+```cpp
+// unknowns: states that reach the target, target excluded
+A[i][i] = 1; b[i] = 1;
+for (int y : next[x]) if (id[y] >= 0) A[i][id[y]] -= P[x][y];
+h = solve_linear(A, b);   // partial pivoting
+```
+
+**Before submitting:**
+
+- unknowns restricted to states that reach the target ([mistake 1](#common-mistakes));
+- right-hand side 1, probability $1/\deg$ of the vertex left (mistakes 2, 3);
+- `fixed << setprecision` (mistake 4); no truncated series (mistake 5);
+- squaring in `double`: renormalize rows ([pitfall](#the-distribution-after-k-steps)).
+
+**Limits ↔ complexity:** up to about 500 states dense $O(n^3)$; $10^4$–$10^5$ states need a band, a tree or one cycle; $k \le 10^{18}$ steps: $O(m^3 \log k)$ with $m \le 100$.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Sample 1 on the board: why $h = 1 + \tfrac12 h$, and why a DP "from the last step" does not exist.
+2. (10 min) First-step analysis for sample 3; students write the three equations.
+3. (10 min) Solve them together (the worked example), then check with the distribution table: the series also gives $\tfrac{10}{3}$.
+4. (10 min) The visualizer: students predict rows 1–3 and the parity pattern (Guided Exercise 1–2).
+5. (10 min) The counterexample: a second component makes the system impossible; what to do about it.
+
+**Homework:** Lost In The Woods, ABC194 D; Check Yourself 1, 2 and 5.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) Why $I - Q$ is invertible: survival probabilities and $\sum Q^t$.
+7. (10 min) Gambler's ruin, both formulas; the path $n^2$ from the tree formula.
+8. (10 min) $\pi = \deg/2m$ proved on the board; Kac's return time as a check.
+9. (15 min) Coupon collector as a chain; balls into bins and two choices as a story about hashing.
+
+**Homework:** ABC360 E, ABC333 F, Random Walking; strong students try Pachinko or Easy Probability.
+
+**Board example:** the four clearings of sample 3 with arrows $\tfrac13, \tfrac13, \tfrac13$ out of $0$, $\tfrac12, \tfrac12$ out of $1$, $1$ out of $2$, and the exit circled.
+
+**Questions to ask:** "What does the 1 on the right-hand side count?" "What goes wrong if a clearing cannot reach the exit?" "Why do the hitting times of a lazy walk double?"
+
+**Typical mistakes:** Common Mistakes 1 (unknowns outside the component), 3 (degree of the wrong vertex) and 4 (printing precision).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- D. A. Levin, Y. Peres, *Markov Chains and Mixing Times*, 2nd ed. (AMS, 2017; with E. L. Wilmer): Example 1.12 (random walk on a graph, $\deg/2|E|$), Corollary 1.17 (unique stationary distribution of an irreducible chain), Proposition 1.19 ($\pi(z) = 1/\mathbb E_z \tau_z^+$), §2.1 (gambler's ruin), §2.2 (coupon collector), Theorem 4.9 (convergence theorem). [Author's PDF](https://pages.uoregon.edu/dlevin/MARKOV/markovmixing.pdf).
+- C. M. Grinstead, J. L. Snell, *Introduction to Probability*, chapter 11 "Markov Chains" (absorbing chains, the fundamental matrix $N = (I - Q)^{-1}$, absorption probabilities $B = NR$, ergodic chains).
+- M. Mitzenmacher, E. Upfal, *Probability and Computing*, 2nd ed. (2017): chapter 5 (balls into bins, the maximum load), chapter 7 (Markov chains, the random-walk algorithm for 2-SAT, gambler's ruin).
+- Y. Azar, A. Z. Broder, A. R. Karlin, E. Upfal, "Balanced Allocations", *SIAM J. Comput.* 29(1), 1999 (the power of $d$ choices, $\ln \ln n / \ln d + \Theta(1)$); M. Raab, A. Steger, "Balls into Bins — A Simple and Tight Analysis", RANDOM 1998.
+- G. Brightwell, P. Winkler, "Maximum hitting time for random walks on graphs", *Random Structures & Algorithms* 1(3), 1990.
+- Codeforces blog, [2 Special cases of Gaussian](https://codeforces.com/blog/entry/60003) (cyclic expected values as linear systems, banded cases).
+
+**Repo anchors:**
+
+- Template: [markov-chain.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/math/markov-chain.cpp) and its stress test `markov-chain.test.cpp`
+- [Markov Chains And Random Walks ladder](../../../practice/ladders/math/markov-chains-random-walks/): [Lost In The Woods](../../../practice/ladders/math/markov-chains-random-walks/lostinthewoods/)
+- [Markov Chains hot sheet](../../../notebook/markov-chains-random-walks-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Probabilistic Analysis And Tail Bounds](../../advanced/probabilistic-analysis-tail-bounds/) (how far a random time strays from its mean), [Randomized Algorithms](../../advanced/randomized-algorithms/) (random walks as algorithms), and [Gaussian Elimination](../gaussian-elimination/) modulo a prime for exact answers.
