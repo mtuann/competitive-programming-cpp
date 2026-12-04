@@ -162,7 +162,8 @@ export function finderQuery(slug: string): string {
 export function slugFromPageId(id: string): string | undefined {
 	const clean = id.replace(/^vi\//, '').replace(/\/$/, '').replace(/\.mdx?$/, '');
 	let m = /^topics\/(.+)$/.exec(clean);
-	if (m && m[1].includes('/')) return m[1].replace('/patterns/', '/');
+	// Group folders inside an area (foundations/patterns, foundations/thinking) are not part of the Finder slug.
+	if (m && m[1].includes('/')) return m[1].replace(/\/(?:patterns|thinking)\//, '/');
 	m = /^practice\/ladders\/([^/]+\/[^/]+)$/.exec(clean);
 	if (m) return m[1];
 	return undefined;

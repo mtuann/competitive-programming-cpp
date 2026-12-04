@@ -96,6 +96,7 @@ describe('texts and helpers', () => {
 	it('finds the Finder topic slug from a page id', () => {
 		expect(slugFromPageId('topics/foundations/patterns/prefix-sums')).toBe('foundations/prefix-sums');
 		expect(slugFromPageId('vi/topics/graphs/lca')).toBe('graphs/lca');
+		expect(slugFromPageId('vi/topics/foundations/thinking/fix-one-variable')).toBe('foundations/fix-one-variable');
 		expect(slugFromPageId('practice/ladders/graphs/lca')).toBe('graphs/lca');
 		expect(slugFromPageId('practice/ladders/graphs/lca/lcaqueries')).toBeUndefined();
 		expect(slugFromPageId('topics/graphs')).toBeUndefined();
