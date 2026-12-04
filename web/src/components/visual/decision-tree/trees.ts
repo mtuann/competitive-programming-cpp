@@ -770,4 +770,204 @@ export const trees: Record<string, DecisionTreeSpec> = {
 			],
 		},
 	},
+
+	// ------------------------------------------------------------------ topic choosers (placed on one topic page each)
+	// dp/knapsack-family, Variant Chooser
+	knapsack: {
+		area: 'dp',
+		title: t('Which knapsack is it?', 'Đây là bài cái túi nào?'),
+		lead: t(
+			'First check that the capacity fits in an array, then ask how often each item may be used.',
+			'Trước hết kiểm tra sức chứa có vừa một mảng không, rồi hỏi mỗi món được dùng bao nhiêu lần.',
+		),
+		root: {
+			q: t('Does the capacity fit in an array (n·W up to about 10⁸)?', 'Sức chứa có vừa một mảng không (n·W khoảng 10⁸ trở xuống)?'),
+			answers: [
+				{
+					a: t('Yes', 'Có'),
+					to: {
+						q: t('How often may each item be used?', 'Mỗi món được dùng bao nhiêu lần?'),
+						answers: [
+							{ a: t('At most once', 'Nhiều nhất một lần'), to: { topics: ['dp/knapsack-family'], note: t('0/1: the capacity loop goes down.', '0/1: vòng lặp sức chứa đi xuống.') } },
+							{ a: t('Any number of times', 'Bao nhiêu lần cũng được'), to: { topics: ['dp/knapsack-family'], note: t('Unbounded: the loop goes up.', 'Không giới hạn: vòng lặp đi lên.') } },
+							{
+								a: t('At most cᵢ copies of item i', 'Món i có nhiều nhất cᵢ bản'),
+								to: { topics: ['dp/knapsack-family'], note: t('Bounded: split into 1, 2, 4, … copies, then 0/1.', 'Bị chặn: tách thành 1, 2, 4, … bản, rồi làm 0/1.') },
+							},
+							{
+								a: t('At most one item from each group', 'Mỗi nhóm lấy nhiều nhất một món'),
+								to: { topics: ['dp/knapsack-family'], note: t('Grouped: read from a copy of the row.', 'Theo nhóm: đọc từ bản sao của hàng.') },
+							},
+							{
+								a: t('Items on a tree: a child only with its parent', 'Các món trên cây: lấy con chỉ khi lấy cha'),
+								to: { topics: ['dp/tree-dp'], note: t('Merge the children like knapsacks.', 'Gộp các con như những cái túi.') },
+							},
+						],
+					},
+				},
+				{
+					a: t('No, W is huge', 'Không, W rất lớn'),
+					to: {
+						q: t('Are the values small?', 'Các giá trị có nhỏ không?'),
+						answers: [
+							{
+								a: t('Yes: the sum of values fits in an array', 'Có: tổng các giá trị vừa một mảng'),
+								to: { topics: ['dp/knapsack-family'], note: t('Value-indexed: the least weight for each value.', 'Theo giá trị: khối lượng nhỏ nhất cho từng giá trị.') },
+							},
+							{
+								a: t('No, but n is at most about 40', 'Không, nhưng n chỉ khoảng 40 trở xuống'),
+								to: { topics: ['advanced/meet-in-the-middle'], note: t('Two halves of 2^(n/2) subsets each.', 'Hai nửa, mỗi nửa 2^(n/2) tập con.') },
+							},
+						],
+					},
+				},
+			],
+		},
+	},
+
+	// data-structures/mos-algorithm, Variant Chooser
+	'range-queries': {
+		area: 'data-structures',
+		title: t('Which range-query tool?', 'Truy vấn đoạn: dùng công cụ nào?'),
+		lead: t(
+			'Ask first how the array changes; the lightest tool that answers the question wins.',
+			'Trước hết hỏi mảng thay đổi thế nào; công cụ nhẹ nhất mà trả lời được câu hỏi là công cụ nên dùng.',
+		),
+		root: {
+			q: t('How does the array change between the queries?', 'Giữa các truy vấn, mảng thay đổi thế nào?'),
+			answers: [
+				{
+					a: t('Never', 'Không bao giờ'),
+					to: {
+						q: t('What do you ask about [l, r]?', 'Bạn hỏi gì về [l, r]?'),
+						answers: [
+							{ a: t('A sum or a count', 'Tổng hoặc số lượng'), to: { topics: ['foundations/patterns/prefix-sums'], note: t('pref[r] − pref[l−1], O(1) a query', 'pref[r] − pref[l−1], O(1) mỗi truy vấn') } },
+							{ a: t('min, max or gcd', 'min, max hoặc gcd'), to: { topics: ['data-structures/sparse-table'], note: t('O(1) a query after O(n log n)', 'O(1) mỗi truy vấn sau O(n log n)') } },
+							{
+								a: t('Distinct values or counts, all queries known first', 'Số giá trị phân biệt hoặc số lần xuất hiện, biết trước mọi truy vấn'),
+								to: { topics: ['data-structures/mos-algorithm', 'data-structures/offline-tricks'] },
+							},
+							{
+								a: t('The k-th smallest value, answered online', 'Giá trị nhỏ thứ k, trả lời trực tuyến'),
+								to: { topics: ['data-structures/wavelet-tree', 'data-structures/persistent-data-structures'] },
+							},
+						],
+					},
+				},
+				{
+					a: t('Point updates', 'Cập nhật từng điểm'),
+					to: {
+						q: t('Can the answer be undone by subtraction?', 'Đáp án có "trừ ngược" được không?'),
+						answers: [
+							{ a: t('Yes: sums, counts, xor', 'Có: tổng, số lượng, xor'), to: { topics: ['data-structures/fenwick-tree'] } },
+							{ a: t('No: min, max, or a custom merge', 'Không: min, max hoặc phép gộp tự định nghĩa'), to: { topics: ['data-structures/segment-tree'] } },
+						],
+					},
+				},
+				{
+					a: t('Range updates', 'Cập nhật trên đoạn'),
+					to: {
+						q: t('When do you read the array?', 'Khi nào bạn đọc mảng?'),
+						answers: [
+							{ a: t('Once, after all the updates', 'Một lần, sau mọi cập nhật'), to: { topics: ['foundations/patterns/difference-arrays'] } },
+							{
+								a: t('Range adds, then single values', 'Cộng trên đoạn, rồi đọc từng phần tử'),
+								to: { topics: ['data-structures/fenwick-tree'], note: t('On the difference array.', 'Trên mảng hiệu.') },
+							},
+							{
+								a: t('Range add or assign, then range sums or minima', 'Cộng hoặc gán trên đoạn, rồi hỏi tổng hoặc min trên đoạn'),
+								to: { topics: ['data-structures/lazy-segment-tree'] },
+							},
+							{
+								a: t('Range chmin ("cap at x"), then range sums', 'Gán min trên đoạn ("chặn trên bởi x"), rồi hỏi tổng'),
+								to: { topics: ['data-structures/segment-tree-beats'] },
+							},
+							{
+								a: t('An operation no tree node can summarize', 'Một phép mà không nút cây nào tóm tắt được'),
+								to: { topics: ['data-structures/sqrt-decomposition'] },
+							},
+						],
+					},
+				},
+			],
+		},
+	},
+
+	// combinatorics/counting-basics, Variant Chooser
+	counting: {
+		area: 'combinatorics',
+		title: t('Counting: four questions', 'Bài đếm: bốn câu hỏi'),
+		lead: t(
+			'Identical items? Order? Repetition? Extra rules? Answer them in this order and the formula falls out.',
+			'Các phần tử giống nhau? Thứ tự? Lặp lại? Ràng buộc thêm? Trả lời theo đúng thứ tự này là ra công thức.',
+		),
+		root: {
+			q: t('Are the items identical (only how many go where matters)?', 'Các phần tử có giống hệt nhau không (chỉ quan trọng bao nhiêu cái vào đâu)?'),
+			answers: [
+				{
+					a: t('No, they are distinct', 'Không, chúng khác nhau'),
+					to: {
+						q: t('Does the order of the chosen items matter?', 'Thứ tự các phần tử được chọn có quan trọng không?'),
+						answers: [
+							{
+								a: t('Yes', 'Có'),
+								to: {
+									q: t('May an item repeat?', 'Một phần tử có được lặp lại không?'),
+									answers: [
+										{ a: t('Yes, freely', 'Có, tùy ý'), to: { topics: ['combinatorics/counting-basics'], note: t('nᵏ', 'nᵏ') } },
+										{ a: t('No', 'Không'), to: { topics: ['combinatorics/counting-basics'], note: t('P(n, k) = n! / (n − k)!', 'P(n, k) = n! / (n − k)!') } },
+										{
+											a: t('Each kind a fixed number of times', 'Mỗi loại đúng một số lần cho trước'),
+											to: { topics: ['combinatorics/counting-basics'], note: t('Multinomial: n! / (c₁! c₂! …)', 'Hệ số đa thức: n! / (c₁! c₂! …)') },
+										},
+									],
+								},
+							},
+							{
+								a: t('No', 'Không'),
+								to: {
+									q: t('May an item repeat?', 'Một phần tử có được lặp lại không?'),
+									answers: [
+										{ a: t('Yes', 'Có'), to: { topics: ['combinatorics/counting-basics'], note: t('Multisets: C(n + k − 1, k)', 'Đa tập: C(n + k − 1, k)') } },
+										{ a: t('No', 'Không'), to: { topics: ['combinatorics/counting-basics'], note: t('C(n, k)', 'C(n, k)') } },
+									],
+								},
+							},
+						],
+					},
+				},
+				{
+					a: t('Yes: identical items into boxes', 'Có: các phần tử giống nhau chia vào các hộp'),
+					to: {
+						q: t('Which rule holds for each box?', 'Mỗi hộp phải thỏa điều kiện gì?'),
+						answers: [
+							{
+								a: t('None, a box may stay empty', 'Không có, hộp được để trống'),
+								to: { topics: ['combinatorics/counting-basics'], note: t('Stars and bars: C(m + n − 1, n − 1)', 'Chia kẹo Euler: C(m + n − 1, n − 1)') },
+							},
+							{
+								a: t('At least Lᵢ in box i', 'Hộp i có ít nhất Lᵢ'),
+								to: { topics: ['combinatorics/counting-basics'], note: t('Give Lᵢ first, then stars and bars.', 'Chia trước Lᵢ, rồi chia kẹo Euler.') },
+							},
+							{ a: t('At most Uᵢ in box i', 'Hộp i có nhiều nhất Uᵢ'), to: { topics: ['combinatorics/bounded-compositions'] } },
+							{
+								a: t('The boxes are identical too', 'Các hộp cũng giống nhau'),
+								to: { topics: ['combinatorics/special-counting-sequences'], note: t('Partitions and Stirling numbers.', 'Phân hoạch và số Stirling.') },
+							},
+						],
+					},
+				},
+				{
+					a: t('Some objects are forbidden', 'Có những đối tượng bị cấm'),
+					to: {
+						q: t('How do the bad objects look?', 'Các đối tượng xấu trông thế nào?'),
+						answers: [
+							{ a: t('One simple bad family', 'Một họ xấu đơn giản'), to: { topics: ['combinatorics/counting-basics'], note: t('Count all, subtract the bad.', 'Đếm tất cả, trừ đi phần xấu.') } },
+							{ a: t('Several bad events that overlap', 'Nhiều sự kiện xấu chồng lên nhau'), to: { topics: ['combinatorics/inclusion-exclusion'] } },
+						],
+					},
+				},
+			],
+		},
+	},
 };
