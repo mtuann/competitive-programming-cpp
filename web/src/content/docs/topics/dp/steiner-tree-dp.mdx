@@ -1,0 +1,562 @@
+---
+title: "Steiner Tree DP"
+description: "Connect k terminals of a weighted graph as cheaply as possible, other vertices allowed: the Dreyfus–Wagner DP over terminal subsets, dp[S][v] with a merge step (submask enumeration) and a move step (Dijkstra from all vertices at once), O(3^k n + 2^k m log m), FPT in the number of terminals. Proof, tree recovery for grid output, vertex weights, the Steiner forest over groups, and where the MST 2-approximation fits."
+level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 100
+prerequisites:
+  - topics/dp/bitmask-dp
+  - topics/graphs/shortest-paths
+related:
+  - topics/advanced/parameterized-algorithms
+  - topics/advanced/approximation-and-relaxation
+  - topics/advanced/metric-tsp-k-center
+  - topics/graphs/mst
+  - topics/dp/sos-dp
+  - topics/dp/fwht-subset-convolution
+  - topics/dp/broken-profile
+  - topics/graphs/virtual-tree
+  - topics/advanced/np-hardness-reductions
+templates:
+  - templates/dp/steiner-tree.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "New page (Level 4 wave 4g; roadmap Cross-Source Audit row 'Steiner tree: Dreyfus-Wagner subset DP plus Dijkstra; MST 2-approximation -> dp/steiner-tree-dp'). pageType technique. Proved on the page: the recurrence OPT(S, v) = min over u of dist(v, u) + min over splits OPT(T, u) + OPT(S \\ T, u) (with its hypotheses: undirected, weights >= 0; an optimal subgraph pruned to a tree whose leaves are terminals or v, the walk from v to the first terminal or branching vertex); increasing mask order plus Dijkstra from a super-source computes it; the recovery walk terminates (splits go to smaller masks, 'came from' pointers to earlier-settled vertices) and returns a connected edge set of exactly optimal weight; vertex-weighted version (merge subtracts a[v]); Steiner forest over groups (a second subset DP over group sets, every optimal forest is a partition into group-closed trees); merge count (3^k + 1)/2 - 2^k. FPT framing with a link back to Parameterized Algorithms; the MST of the terminal distances (2-approximation) is linked to Approximation And Relaxation / Metric TSP And k-Center, not re-taught, and shown as a counterexample (14 against 12 on the worked example). Cited, not proved: NP-hardness (Karp 1972), Kou-Markowsky-Berman 1981, Byrka-Grandoni-Rothvoss-Sanita 2010 (ln 4 + eps), Bjorklund-Husfeldt-Kaski-Koivisto 2007 (subset convolution, bounded integer weights). Figure plan: overview yes (the recovered tree on the worked example, graph-algo engine with a dp table panel), step figures 6 (base, row {1} by Dijkstra, merge {1,2}, move {1,2}, merge of the full mask, the recovered tree), counterexample figure (MST of the terminal distances, 14); visualizer yes (StViz: the template's solve and walk with three terminal pickers); every number asserted in viz/steiner-tree-dp/steiner.test.ts. Kits: minsteinertree (P6192: brute force over vertex sets + MST, 13 edge cases, 4 max shapes, 0.01-0.03 s), tourplan (P4294: brute force over road-cell sets, checker for the plan, 12 edge cases, 3 max shapes, 0.01 s), garden (CF 152E: brute force, checker, 11 edge cases, 4 max shapes, 0.01 s), pipeconnection (P3264: brute force over edge subsets, 11 edge cases, 4 max shapes, 0.3 s user against 1 s); template test: 20 000 random graphs (n <= 9, repeated edges, self-loops, zero weights, repeated terminals, disconnected) against the brute force for the answer, for a random dp[S][v], and for the recovered edges; the worked example and the P6192 sample. Injected bugs caught: template: no Dijkstra (worked example), no merge (worked example), one-terminal merges (worked example split / random dp check), root fixed at vertex 1 (P6192 sample); minsteinertree: no Dijkstra (edge 1), merge that adds one terminal at a time (edge 13, the spider of cherries), answer dp[full][1] (edge 1), edges stored one way (edge 4); tourplan: merge counting v twice (edge 8), root at cell 0 (edge 6), BFS that sets each cell once (edge 1), walk following one side of a merge (edge 1); garden: merge counting v twice, terminal weight left out, walk from square 0 (all edge 1, the official sample); pipeconnection: one tree for all stations (edge 4), never sharing a tree between frequencies (edge 6), forest DP over station sets that splits a frequency (edge 1). Statements: Luogu P6192, P4294, P3264 and Codeforces 152E read from the teacher's saved statements on 2026-12-03 (limits, samples, output formats); 152E rating 2500 from the Codeforces API; Luogu tiers by feel. VNOJ: none (no VNOI Wiki article on Steiner trees in data/vnoj-index.json). Open questions: tiers by feel; glossary terms (cây Steiner, đỉnh cuối, rừng Steiner) needed. Teacher decisions 2026-12-03: tiers P6192 Easy, P4294 Medium, CF 152E Medium, P3264 Hard; keep the P4294 K = 0 edge case; the P3264 kit covers both readings (repeated stations, a station with several frequencies); the vertex-weighted DP stays as solution code on the page, no separate template."
+---
+
+import GraphAlgoFrame from '~/components/viz/engines/graph-algo/GraphAlgoFrame.svelte';
+import StViz from '~/components/viz/steiner-tree-dp/StViz.svelte';
+import { stDef, closureDef, workedFrames } from '~/components/viz/steiner-tree-dp/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const W = workedFrames();
+
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (100 min):* the whole page.
+
+A minimum spanning tree connects **all** vertices. Often only a few of them matter (the **terminals**), and any other vertex may be used as a relay. That is the **Steiner tree** problem. It is NP-hard, but with $k$ terminals it is solved exactly in $O(3^k n + 2^k m \log m)$: exponential only in $k$. This page proves the DP, recovers the tree for problems that print it, and extends it to vertex weights and to a forest over groups.
+
+## At A Glance
+
+- **Use when:**
+  - a few special vertices ($k \le 10$ or so) must end up in one connected piece, the rest of the graph is optional, and the cost is the total weight of what you build: "connect the $k$ cities with the cheapest roads", "pave squares so that all buildings are connected";
+  - the cost sits on vertices instead (cells of a grid, flowers killed): the same DP with vertex weights ([Vertex Weights And Grids](#vertex-weights-and-grids));
+  - only terminals of the same group must be connected: a Steiner **forest**, one more subset DP over groups ([Steiner Forest Over Groups](#steiner-forest-over-groups));
+  - the statement asks you to **print** the chosen roads or cells: walk back through the DP's choices ([Recovering The Tree On A Grid](#recovering-the-tree-on-a-grid)).
+- **Do not use when:**
+  - every vertex must be connected: that is an [MST](../../graphs/mst/), polynomial;
+  - $k = 2$: one shortest path ([Shortest Paths](../../graphs/shortest-paths/));
+  - the graph is a tree: the answer is the union of the paths between terminals, linear with a [virtual tree](../../graphs/virtual-tree/);
+  - $k$ is large (30 or more) and an answer within a factor 2 is accepted: the MST of the terminal distances ([Approximation And Relaxation](../../advanced/approximation-and-relaxation/));
+  - a grid is narrow and the number of terminals is not small: a profile DP over connectivity states ([Broken Profile](../broken-profile/)).
+- **Key idea:** `dp[S][v]` = cheapest connected subgraph that contains the terminals of $S$ and the vertex $v$. Two moves build every optimal tree: **merge** two trees that meet at $v$ (`dp[T][v] + dp[S \ T][v]`), and **move** the meeting point along an edge (Dijkstra inside the row of $S$).
+- **Complexity:** $O(3^k n + 2^k m \log m)$ time, $O(2^k n)$ memory ([numbers](#how-far-it-scales)). FPT in $k$, the number of terminals ([Parameterized Algorithms](../../advanced/parameterized-algorithms/)).
+- **Template:** [steiner-tree.cpp](#implementation): `SteinerTree st(n); st.add_edge(u, v, w); st.solve(terminals)` returns the minimum cost; `st.tree_edges()` returns one optimal tree. Vertices $1..n$; bit $i$ of a mask = `terminals[i]`.
+- **Main trap:** only one of the two moves (merge without Dijkstra cannot leave the terminals; Dijkstra without merge only builds paths); merges that add one terminal at a time (they miss trees whose branches all hold two or more terminals); with vertex weights, counting the meeting vertex twice ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. code the Dreyfus–Wagner DP and explain why the order "masks increasing, merge then Dijkstra" is correct;
+  2. prove the recurrence from the shape of an optimal tree;
+  3. print the tree, with edge or vertex weights;
+  4. (Going Deeper) solve the Steiner forest over groups, and say when the 2-approximation or a tree algorithm is the better tool.
+
+## Before You Start
+
+- **Subsets as masks and the submask loop** ([Bitmask DP](../bitmask-dp/), Splitting A Set): `for (T = (S - 1) & S; T > 0; T = (T - 1) & S)` visits the proper nonempty submasks of `S`; over all masks of $k$ bits that is $3^k$ pairs.
+- **Dijkstra** ([Shortest Paths](../../graphs/shortest-paths/)): weights at least 0; several sources at once = one super-source with an edge of weight $d_0(u)$ to every $u$.
+- **MST** ([Minimum Spanning Tree](../../graphs/mst/)): on a fixed vertex set, the cheapest connected subgraph is the MST of the induced subgraph.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. How many pairs (mask, proper nonempty submask) exist for masks of 3 bits?
+2. Dijkstra starts with $d(1) = 5$, $d(2) = 0$ and every other distance $\infty$, on the path $1 - 2 - 3$ with weights 1 and 1. What is $d(3)$, and from which source does it come?
+3. Why is the cheapest connected subgraph through a fixed vertex set a tree?
+
+<Hint title="Answers">
+1. A mask of $s$ bits has $2^s - 2$ proper nonempty submasks: $\sum_s \binom{3}{s}(2^s - 2) = 0 + 0 + 3 \cdot 2 + 6 = 12$, which is $3^3 - 2 \cdot 2^3 + 1$ ([Bitmask DP](../bitmask-dp/)).
+2. $d(3) = 1$, from vertex 2 (path $2 - 3$); vertex 1's start value 5 loses. Starting values act like edges from a super-source ([Shortest Paths](../../graphs/shortest-paths/)).
+3. With weights at least 0, removing an edge of a cycle keeps it connected and does not increase the weight.
+</Hint>
+
+**Key terms**
+
+- **terminal:** a vertex that must be connected; the others are optional (**Steiner vertices** when used).
+- **Steiner tree:** a minimum-weight connected subgraph (a tree, after removing cycles) that contains every terminal.
+- **mask $S$:** a set of terminals, bit $i$ for `terminals[i]`; `full` = all of them.
+- **merge:** two trees that share the vertex $v$ and cover the parts $T$ and $S \setminus T$ become one tree for $S$.
+- **move:** a tree for $S$ that contains $u$ is extended by a path from $u$ to $v$.
+- **Steiner forest:** a minimum-weight subgraph in which every **group** of terminals is connected (different groups may or may not share).
+
+## Motivating Problem: Minimum Steiner Tree
+
+> Luogu P6192 【模板】最小斯坦纳树: an undirected connected graph with $n$ vertices and $m$ weighted edges, and a set $S$ of $k$ vertices. Choose edges of minimum total weight such that the chosen subgraph connects all vertices of $S$; print that weight.
+> Limits: $1 \le n \le 100$, $1 \le m \le 500$, $1 \le k \le 10$, $1 \le w \le 10^6$; repeated edges and self-loops may occur. Time limit 1 s, memory 250 MB.
+
+Input: `n m k`, $m$ lines `u v w`, then the $k$ terminals. Output: the minimum weight.
+
+| Sample input | Sample output |
+| --- | --- |
+| `7 7 4`<br />`1 2 3`<br />`2 3 2`<br />`4 3 9`<br />`2 6 2`<br />`4 5 3`<br />`6 5 2`<br />`7 6 4`<br />`2 4 7 5` | `11` |
+
+By hand: the edges $2 - 6$, $6 - 5$, $5 - 4$ and $6 - 7$ (weights $2 + 2 + 3 + 4$) connect the terminals 2, 4, 5, 7 through the Steiner vertex 6. The direct route $2 - 3 - 4$ costs 11 on its own and still misses 5 and 7.
+
+## From Brute Force To The Idea
+
+### Brute Force
+
+The optimal subgraph has some vertex set $V'$ that contains the terminals; on $V'$ the cheapest connected subgraph is the MST. So try every set of non-terminals: $2^{n - k}$ sets, $2^{90}$ for P6192. Hopeless, and the exponent is $n$, not $k$.
+
+### The Shape Of An Optimal Tree
+
+Take an optimal tree and cut away every leaf that is not a terminal (weights are at least 0, so this never costs). Now every leaf is a terminal. Walk inside the tree from any vertex $v$: you follow a path until you reach a vertex where the tree **branches**, or a terminal. At a branching vertex $u$, the tree splits into two subtrees that share only $u$, and each holds some of the terminals.
+
+That suggests the state: **`dp[S][v]` = the cheapest connected subgraph containing the terminals of $S$ and the vertex $v$**, and two ways to build it:
+
+- **merge** at $v$: `dp[S][v] = dp[T][v] + dp[S \ T][v]` for a split of $S$ into two nonempty parts (two subtrees meeting at $v$);
+- **move** from $u$ to $v$: `dp[S][v] = dp[S][u] + w(u, v)` (the path from the branching vertex to $v$).
+
+Merges only use smaller masks. Moves stay in the same row $S$ and form a shortest-path problem: run Dijkstra in row $S$ with the merged values as starting distances. Process the masks in increasing order, merge then move.
+
+<GraphAlgoFrame def={stDef} step="last" lang="en" />
+
+What to notice: the worked example of this page. Terminals 1, 2, 3 (outlined); the optimal tree (green) costs 12 and branches at vertex 4, which is not a terminal. The direct edges $1 - 2$ and $2 - 3$ (weight 7) look cheap but are not used. The table is `dp[S][v]` for all 7 masks.
+
+### FPT In The Number Of Terminals
+
+The exponential part, $3^k$ and $2^k$, depends only on $k$; $n$ and $m$ appear polynomially. In the language of [Parameterized Algorithms](../../advanced/parameterized-algorithms/), Steiner tree is **fixed-parameter tractable in the number of terminals**. It is NP-hard in general (one of Karp's 21 problems, 1972), so some exponential factor is expected; the DP puts it on the small quantity.
+
+### How Far It Scales
+
+- **Merge:** for a mask with $s$ terminals the template tries the $2^{s-1} - 1$ splits whose first part holds the lowest terminal (each unordered split once). Summed over all masks: $\frac{3^k + 1}{2} - 2^k$ splits, each a loop over $n$ vertices.
+- **Move:** one Dijkstra per mask, $O(m \log m)$ with a lazy heap: $2^k$ of them.
+- **Memory:** `dp`, `split` and `from`, $2^k (n + 1)$ entries each: $2^{10} \cdot 101 \cdot 16$ bytes $= 1.65$ MB for P6192.
+
+| $k$ | splits $\frac{3^k + 1}{2} - 2^k$ | merge work, $n = 100$ | merge work, $n = 1000$ | fits in 1 s? |
+| --- | --- | --- | --- | --- |
+| 3 | 6 | 600 | 6 000 | yes |
+| 7 | 966 | $9.7 \cdot 10^4$ | $9.7 \cdot 10^5$ | yes (Codeforces 152E) |
+| 10 | 28 501 | $2.9 \cdot 10^6$ | $2.9 \cdot 10^7$ | yes (P6192: 0.03 s; P3264: 0.3 s measured) |
+| 15 | 7 141 686 | $7.1 \cdot 10^8$ | $7.1 \cdot 10^9$ | only for small $n$ |
+
+For P3264 ($n = 1000$, $m = 3000$, $k = 10$) the Dijkstra part, $2^{10}$ runs over 6000 arcs, is as large as the merges; together they take about 0.3 s.
+
+## Worked Example, Step By Step
+
+Six vertices, terminals 1, 2, 3 (bits 0, 1, 2). Edges: $1 - 5$ (2), $5 - 4$ (2), $1 - 4$ (5), $2 - 4$ (4), $3 - 4$ (4), $1 - 2$ (7), $2 - 3$ (7), $3 - 6$ (2), $1 - 6$ (9). The table rows are the masks in the template's order, the columns the vertices; the subs under the vertices repeat the current row.
+
+### Step 1: The Base
+
+<GraphAlgoFrame def={stDef} step={W.base} lang="en" />
+
+What to notice: three cells are 0, `dp[{t}][t]`: a tree with one vertex. Everything else is $\infty$.
+
+### Step 2: A Single Terminal Is Dijkstra
+
+<GraphAlgoFrame def={stDef} step={W.move1} lang="en" />
+
+What to notice: for the mask $\{1\}$ nothing can be merged, and the move step is plain Dijkstra from vertex 1. The row is the distance from 1: vertex 4 gets 4 through 5, not 5 by the direct edge.
+
+### Step 3: Merge For Two Terminals
+
+<GraphAlgoFrame def={stDef} step={W.merge12} lang="en" />
+
+What to notice: the mask $\{1, 2\}$ has one split, $\{1\} + \{2\}$. At every vertex the merge adds the two distances: vertex 4 gets $4 + 4 = 8$, vertex 1 gets $0 + 7 = 7$. Vertex 3 gets $8 + 7 = 15$ for now.
+
+### Step 4: Move For Two Terminals
+
+<GraphAlgoFrame def={stDef} step={W.move12} lang="en" />
+
+What to notice: Dijkstra starts from all six merged values at once. Vertex 3 improves from 15 to $8 + 4 = 12$ (from vertex 4) and vertex 6 to $12 + 2 = 14$. For two terminals alone the best tree is the direct edge (7, at vertices 1 and 2); the branch at 4 costs 8.
+
+### Step 5: The Full Mask
+
+<GraphAlgoFrame def={stDef} step={W.mergeAll} lang="en" />
+
+What to notice: three splits of $\{1, 2, 3\}$ are tried at every vertex. At vertex 4: $\{1, 3\} + \{2\}$ gives $8 + 4 = 12$, the star. The two-terminal rows already contain partial stars, so the third terminal only has to be added at the branching vertex.
+
+### Step 6: Recovering The Tree
+
+<GraphAlgoFrame def={stDef} step={W.tree} lang="en" />
+
+What to notice: the row minimum is 12 (at vertices 1 to 5). The walk starts at vertex 1, which was reached by the split $\{1\} + \{2, 3\}$; `dp[{2,3}][1]` came from 5, which came from 4, where $\{2\}$ and $\{3\}$ were merged. The edges collected: $1 - 5$, $5 - 4$, $4 - 2$, $4 - 3$, total 12.
+
+## Guided Exercise
+
+The player runs the template's `solve` and the walk of `tree_edges` on your graph. Choose three terminals in the pickers (vertices may repeat), edit the edges, or press Random.
+
+<StViz client:visible lang="en" />
+
+1. Before playing: what is `dp[{1}][4]` on the example, and does it use the edge $1 - 4$?
+2. Choose terminals 1, 2, 2. How many distinct values does the full row have, and what is the answer?
+3. Choose terminals 5, 6, 2. Predict the tree before running it.
+4. Change the weight of $1 - 2$ from 7 to 3 (terminals 1, 2, 3). Is the star still optimal?
+5. Delete the edges $3 - 4$, $2 - 3$ and $3 - 6$. What happens to the full row?
+
+<Hint title="Check 1">
+4, by the path $1 - 5 - 4$ ($2 + 2$). The direct edge $1 - 4$ weighs 5 and is not used: the row $\{1\}$ is a shortest-path row, and `from[{1}][4]` is 5.
+</Hint>
+
+<Hint title="Check 2">
+Terminals 2 and 2 are the same vertex, so the answer is the cheapest tree for $\{1, 2\}$: 7, the direct edge. Masks that differ only by the repeated terminal get the same row.
+</Hint>
+
+<Hint title="Check 3">
+12: the edges $5 - 4$ (2), $4 - 3$ (4), $3 - 6$ (2) and $4 - 2$ (4). The tree branches at vertex 4 and passes through vertex 3, a terminal of the example but not of this run; the route $5 - 1 - 6$ would cost 11 for 6 alone.
+</Hint>
+
+<Hint title="Check 4">
+No: the path $1 - 2 - 3$ costs $3 + 7 = 10$, the star 12. The answer is 10, a path through the terminal 2: the meeting point of $\{1\}$ and $\{3\}$ is the terminal 2 itself.
+</Hint>
+
+<Hint title="Check 5">
+Vertex 3 is isolated: the full row stays $\infty$ and the player says the terminals are not connected. The template returns `INF`, and `tree_edges()` is empty.
+</Hint>
+
+## Why It Works
+
+The graph is undirected with weights $w \ge 0$; repeated edges and self-loops are allowed. The terminals are $t_0, \dots, t_{k-1}$. For a nonempty $S \subseteq \{0, \dots, k-1\}$ and a vertex $v$, let $\mathrm{OPT}(S, v)$ be the minimum weight of a connected subgraph that contains $\{t_i : i \in S\} \cup \{v\}$ ($\infty$ if none), and $\mathrm{dist}$ the shortest-path distance. The answer is $\min_v \mathrm{OPT}(\mathrm{full}, v) = \mathrm{OPT}(\mathrm{full}, t_0)$.
+
+### Theorem 1: The Recurrence
+
+**Theorem 1 (Dreyfus and Wagner, 1971).** $\mathrm{OPT}(\{i\}, v) = \mathrm{dist}(t_i, v)$, and for $|S| \ge 2$
+
+$$
+\mathrm{OPT}(S, v) = \min_{u} \Big( \mathrm{dist}(u, v) + \min_{\emptyset \ne T \subsetneq S} \big( \mathrm{OPT}(T, u) + \mathrm{OPT}(S \setminus T, u) \big) \Big).
+$$
+
+**Proof.** ($\le$) A path from $u$ to $v$ together with two connected subgraphs through $u$ is connected and contains $S \cup \{v\}$; its weight is at most the sum, because weights are at least 0 and shared edges are counted once.
+
+($\ge$) Take an optimal subgraph $H$ for $(S, v)$. Replace it by a spanning tree of itself (no heavier), then repeatedly delete leaves that are neither $v$ nor a terminal of $S$ (no heavier). Now every leaf is $v$ or a terminal of $S$.
+
+Walk from $v$: stop at $u = v$ if $v$ is a terminal of $S$ or has degree at least 2; otherwise go to the unique neighbor and continue; stop at the first vertex $u$ that is a terminal of $S$ or has degree at least 3. Every vertex passed in between has degree exactly 2 (it is not a leaf), so the walk follows a simple path $P$ from $v$ to $u$, and $H$ minus the vertices of $P$ before $u$ is a tree $H'$ that contains $S \cup \{u\}$, with $w(H) = w(P) + w(H') \ge \mathrm{dist}(v, u) + w(H')$.
+
+- If $u = t_i$ with $i \in S$: put $T = \{i\}$. Then $\mathrm{OPT}(T, u) = 0$ and $w(H') \ge \mathrm{OPT}(S \setminus \{i\}, u)$, with $S \setminus \{i\}$ nonempty.
+- Otherwise $u$ has at least two edges in $H'$. Split them into two nonempty groups; they give two subtrees $H_1, H_2$ of $H'$ that share only $u$. Each contains a leaf other than $u$, which is a terminal, so the terminals split into nonempty parts $T$ and $S \setminus T$, and $w(H') = w(H_1) + w(H_2) \ge \mathrm{OPT}(T, u) + \mathrm{OPT}(S \setminus T, u)$. $\blacksquare$
+
+The singleton case is the definition of $\mathrm{dist}$. Note the hypothesis $w \ge 0$: it allows pruning and makes Dijkstra valid.
+
+### Theorem 2: The Order Of Computation
+
+**Theorem 2.** Processing the masks in increasing numeric order and, for each mask, first the merge loop and then Dijkstra started from all vertices with the merged values, the template ends with `dp[S][v]` $= \mathrm{OPT}(S, v)$ for every $S$ and $v$.
+
+**Proof.** Induction on $S$ in numeric order. A proper submask $T$ of $S$ is numerically smaller, and so is $S \setminus T$; their rows are final. After the merge loop, $M(u) = \min_T \mathrm{OPT}(T, u) + \mathrm{OPT}(S \setminus T, u)$ (for a singleton, $M = 0$ at the terminal and $\infty$ elsewhere). Dijkstra from a super-source with an edge of weight $M(u)$ to each $u$ computes $\min_u M(u) + \mathrm{dist}(u, v)$, which is $\mathrm{OPT}(S, v)$ by Theorem 1. Weights are at least 0, so Dijkstra is correct. $\blacksquare$
+
+Skipping the splits whose first part does not contain the lowest terminal of $S$ loses nothing: $T$ and $S \setminus T$ give the same sum, and exactly one of them holds the lowest bit.
+
+### Theorem 3: Recovering The Tree
+
+**Theorem 3.** Record for each `dp[S][v]` the last improvement: either `split = T` (a merge) or `from = u` (a move along the edge $u - v$). The walk "from: take the edge and continue at $u$ in row $S$; split: continue at $v$ in rows $T$ and $S \setminus T$; neither: stop" terminates and returns a connected edge set that contains every terminal, of weight exactly $\mathrm{OPT}(\mathrm{full}, \mathrm{root})$.
+
+**Proof.** A split leads to strictly smaller masks. A `from` pointer is written only while relaxing from a vertex $u$ that Dijkstra has already settled, so within one row the pointers go to vertices settled earlier: no cycle. Leaves of the walk are base cells `dp[{i}][t_i]` = 0, so every terminal is reached; each step adds the edges of a connected piece through the current vertex, so the union is connected. By induction, the edges collected for a cell weigh at most its value (merged pieces may share edges, which only lowers the sum). So the result weighs at most the optimum and, being feasible, exactly the optimum. $\blacksquare$
+
+With zero-weight edges the union may contain a cycle of zero-weight edges; it is still an optimal connected subgraph. If a tree is required, take a spanning tree of it.
+
+### Complexity
+
+Merges: $\sum_{s} \binom{k}{s} (2^{s-1} - 1) \cdot n = \big(\frac{3^k + 1}{2} - 2^k\big) n$. Moves: $2^k$ runs of Dijkstra, $O((n + m) \log m)$ each. Total $O(3^k n + 2^k (n + m) \log m)$ time and $O(2^k n)$ memory.
+
+### Counterexample: The MST Of The Terminal Distances
+
+The best-known shortcut is to compute the distances between terminals and take their MST. It is a 2-approximation ([Approximation And Relaxation](../../advanced/approximation-and-relaxation/), proof as in [Metric TSP And k-Center](../../advanced/metric-tsp-k-center/)), not an exact algorithm:
+
+<GraphAlgoFrame def={closureDef} step="last" lang="en" />
+
+What to notice: the distances are $d(1, 2) = 7$, $d(2, 3) = 7$, $d(1, 3) = 8$. The MST takes the two 7s: 14. The optimum, the star at the Steiner vertex 4, costs 12. The terminal distances cannot see a branching vertex outside the terminals.
+
+## Implementation
+
+<CodeFromFile path="templates/dp/steiner-tree.cpp" mark="37-69,72-83" />
+
+- **Line 43 (base):** `dp[{i}][t_i] = 0`. Repeated terminals are harmless: their bits merge at cost 0.
+- **Lines 46–52 (merge):** `low` is the lowest bit of `S`; only splits with `T & low` are tried. `split[S][v]` remembers the winning `T`.
+- **Lines 53–62 (move):** a lazy Dijkstra whose heap starts with every finite cell of the row. A relaxation records `from[S][w] = v` and clears the split.
+- **Lines 64–68 (answer):** the minimum of the full row; `root` is where it is reached. Any terminal would do as root, vertex 1 would not (it may not be in the tree).
+- **Lines 72–83 (`tree_edges`):** the walk of Theorem 3, then sort and remove repeated edges.
+
+`INF` is `LLONG_MAX / 4`, so `a[v] + b[v]` of two unreachable cells does not overflow.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/dp/steiner-tree-dp/minsteinertree.cpp" />
+
+The template with a problem header. On the kit's max tests ($n = 100$, $m = 500$, $k = 10$) it runs in 0.01–0.03 s.
+
+### Recovering The Tree On A Grid
+
+Luogu P4294 (WC2008 游览计划) prints the plan: an $N \times M$ grid, $N, M \le 10$; cell value 0 is an attraction (at most 10), any other value is the number of volunteers a road cell needs. Print the minimum total and the grid with `x` (attraction), `o` (chosen road cell) and `_` (unused). The cost is on **cells**, so the DP counts vertex weights ([Vertex Weights And Grids](#vertex-weights-and-grids)), and the walk marks cells instead of edges:
+
+<CodeFromFile path="solutions/dp/steiner-tree-dp/tourplan.cpp" mark="36-66" />
+
+- **Line 41:** the merge subtracts `a[v]`: both parts count the shared cell $v$.
+- **Line 51:** the move adds the weight of the new cell $w$.
+- **Lines 58–65:** root at the first attraction (every plan contains it); the walk marks every cell it visits.
+
+Any optimal plan is accepted (special judge), so the kit has a checker.
+
+## Common Mistakes
+
+1. **No Dijkstra (merge only).** A singleton row is then 0 at its terminal and $\infty$ elsewhere, merges only combine cells of the same vertex, and no edge is ever added: every row with two distinct terminals stays $\infty$. The kit's edge 1 (the P6192 sample) catches it.
+2. **Merging one terminal at a time** (`T` or `S \ T` must be a single terminal). It builds only "caterpillars": a path plus single branches to terminals. A spider of three cherries (center 7, three Steiner vertices with two terminals each, weight 1) costs 9 but this version prints 10. Kit edge 13.
+3. **Answer `dp[full][1]`.** Vertex 1 need not be in the tree; take the row minimum or `dp[full][terminal]`. Edge 1 (P6192 sample: 14 instead of 11).
+4. **Undirected edges stored once.** Dijkstra then misses half the moves (Luogu's discussion of P6192 warns about the doubled edge array for the same reason). Edge 4.
+5. **Vertex weights: the shared vertex counted twice.** `dp[T][v] + dp[S \ T][v]` contains `a[v]` twice; subtract it. P4294 edge 8, Codeforces 152E edge 1.
+6. **Vertex weights: the terminals' own weights forgotten.** In P4294 attractions cost 0, in Codeforces 152E the important squares also lose their flowers: the base is `dp[{i}][t_i] = a[t_i]`. Edge 1 of Garden.
+7. **`int` and two infinities.** With `INF = 1e9` in `int`, `INF + INF` overflows and becomes "cheaper". Use `long long`, or an `INF` below $2^{30}$ (the grid solutions use $2^{30}$ and $2^{29}$, real costs stay below $2^{23}$).
+8. **A Steiner forest solved as one tree.** In P3264 different frequencies need not be connected to each other: one tree over all stations overpays ([Steiner Forest Over Groups](#steiner-forest-over-groups)). Kit edge 4.
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). Specific here: the brute force for a tree is "every vertex set plus MST"; for the grid problems several plans are optimal, so they have **checkers**.
+
+| Problem | Brute force | Checker | Edge cases |
+| --- | --- | --- | --- |
+| Luogu P6192 (motivating) | every vertex set containing the terminals, MST of the induced subgraph | exact answer | 13 |
+| Luogu P4294 | every set of road cells, BFS from an attraction | plan format, `x` exactly on attractions, total = sum under `o`, connected, optimal | 12 |
+| Codeforces 152E | every set of other squares | plan format, important squares covered and connected, total = flowers under `X`, optimal | 11 |
+| Luogu P3264 | every subset of the edges, DSU per frequency | exact answer | 11 |
+
+<CodeFromFile path="solutions/dp/steiner-tree-dp/minsteinertree.gen.cpp" mark="9-25" />
+
+The marked lines are the edge list of P6192, all small enough for the brute force. Max inputs have $n = 100$, $m = 500$, $k = 10$ in four shapes: random weights; a $10 \times 10$ grid with the terminals on the border; all weights $10^6$ (huge ties); a long cheap path with heavy chords (long Dijkstra chains in every mask).
+
+Run it: `bash ../../../scripts/stress.sh minsteinertree 500` in `solutions/dp/steiner-tree-dp` (Windows: `stress.bat`), or `python3 scripts/run_cpp_tests.py templates/dp/steiner-tree.cpp templates/dp/steiner-tree.test.cpp solutions/dp/steiner-tree-dp --max 3` from the repo root.
+
+**What the kit caught.** Template test: no Dijkstra and no merge (worked example), one-terminal merges (worked example split and the random check of `dp[S][v]`), root fixed at vertex 1 (P6192 sample). P6192: no Dijkstra (edge 1), one terminal at a time (edge 13), answer at vertex 1 (edge 1), edges stored one way (edge 4). P4294: the shared cell counted twice (edge 8), root at cell 0 (edge 6), a BFS that sets each cell once instead of Dijkstra (edge 1), a walk that follows only one side of a merge (edge 1, the checker sees a plan whose sum differs from the total). Codeforces 152E: the shared square counted twice, the terminal weights left out, the walk started at square 0 (all edge 1). P3264: one tree for all stations (edge 4), never sharing a tree between frequencies (edge 6), a forest DP over station sets that splits a frequency (edge 1).
+
+**When a test fails,** print the table `dp[S][v]` for the small input (it is at most $2^5 \times 10$) and compare row by row with the brute force run on $S$ plus $v$; the first wrong row tells you whether the merge (wrong already before Dijkstra) or the move is at fault.
+
+**Edge-case checklist** (all in the generators): $k = 1$; $k = n$ (the MST); $n = 1$ with a self-loop; repeated edges with different weights; a branching vertex that is not a terminal; branches that all hold two or more terminals; terminals adjacent to each other; maximum weights; for grids $1 \times 1$, one row, every cell a terminal; for P3264 $m = 0$, zero weights, a disconnected graph, a station with two frequencies.
+
+## Going Deeper
+
+The rest of the page: vertex weights, the Steiner forest over groups, trees and other special graphs, the approximation side, and faster exact algorithms (reading).
+
+## Variants
+
+### Vertex Weights And Grids
+
+When the cost is on vertices (a cell's volunteers, a square's flowers), let `dp[S][v]` include the weight of $v$:
+
+$$
+\mathrm{dp}[\{i\}][t_i] = a(t_i), \qquad \mathrm{merge}: \mathrm{dp}[T][v] + \mathrm{dp}[S \setminus T][v] - a(v), \qquad \mathrm{move}: \mathrm{dp}[S][w] = \mathrm{dp}[S][v] + a(w).
+$$
+
+The proof of Theorem 1 is the same with $w(H)$ = the sum of the vertex weights (all at least 0); the merge subtracts $a(v)$ because both subtrees contain $v$. On a grid the neighbors are the four adjacent cells. Codeforces 152E Garden is this DP with $k \le 7$, $nm \le 200$ and weights on the terminals too; P4294 has weight 0 on the terminals.
+
+### Steiner Forest Over Groups
+
+Luogu P3264 (JLOI2015 管道连接): $n \le 1000$, $m \le 3000$, $p \le 10$ important stations, each with a frequency; build channels of minimum cost so that stations **with the same frequency** are connected. Different frequencies may share channels, or not.
+
+**Theorem 4.** Let $g(S) = \min_v \mathrm{dp}[S][v]$, the cheapest tree for the stations of $S$. For a set $X$ of frequencies with stations $S(X)$, define $h(\emptyset) = 0$ and
+
+$$
+h(X) = \min\Big( g(S(X)),\ \min_{\emptyset \ne Y \subsetneq X} h(Y) + h(X \setminus Y) \Big).
+$$
+
+Then $h(\text{all frequencies})$ is the optimum.
+
+**Proof.** An optimal solution is a forest; each frequency lies inside one of its trees, so the trees split the frequencies into parts $X_1, \dots, X_r$, and the tree of part $X_j$ costs at least $g(S(X_j))$. Conversely, the union of optimal trees for the parts of any partition is feasible and costs at most the sum. So the optimum is the minimum over partitions of $\sum_j g(S(X_j))$, and $h$ computes that minimum: a partition with one part is the first term, and a partition with two or more parts splits into two nonempty unions of parts. $\blacksquare$
+
+The cost is $3^p n + 2^p m \log m$ for the table and $3^f$ for $h$ ($f \le p$ frequencies). Doing the second DP over **station** sets instead of frequency sets is wrong: it allows a frequency to be split between two trees (kit edge 1).
+
+<CodeFromFile path="solutions/dp/steiner-tree-dp/pipeconnection.cpp" mark="59-73" />
+
+### Steiner Tree In A Tree
+
+If the graph is a tree, the minimal subtree that contains the terminals is unique: the union of the paths between them. Sort the terminals by DFS entry time; the total edge length is half the sum of the distances between cyclically consecutive terminals, computed with [LCA](../../graphs/lca/). With many queries on one tree, a [virtual tree](../../graphs/virtual-tree/) builds that subtree in $O(k \log k)$.
+
+### Approximation For Many Terminals
+
+When $k$ is too large for $3^k$: compute shortest-path distances between the terminals and take their MST. Its weight is at most twice the optimum, more precisely $2(1 - 1/k)$ times (the doubling-and-shortcut argument of [Metric TSP And k-Center](../../advanced/metric-tsp-k-center/); the framework of lower bounds is on [Approximation And Relaxation](../../advanced/approximation-and-relaxation/)). Kou, Markowsky and Berman (1981) turn it into a tree of the original graph with the same guarantee. The best known factor is $\ln 4 + \varepsilon \approx 1.39$ (Byrka, Grandoni, Rothvoß and Sanità, 2010), and no factor below $96/95$ is possible unless P = NP (Chlebík and Chlebíková, 2008). Reading, not contest material.
+
+### Faster Exact Algorithms
+
+The merge step is a $(\min, +)$ **subset convolution** of rows. Björklund, Husfeldt, Kaski and Koivisto (2007) computed it with ranked Möbius transforms ([FWHT / Subset Convolution](../fwht-subset-convolution/)); for bounded integer weights this gives about $2^k n^2 + nm$ (up to factors polynomial in $k$ and the weight bound) instead of $3^k n$. In contests $k \le 10$ and the $3^k$ loop is simpler and fast enough.
+
+### Variant Chooser
+
+| Situation | Tool | Cost |
+| --- | --- | --- |
+| $k \le 10$ terminals, edge weights | this page's template | $3^k n + 2^k m \log m$ |
+| weights on vertices or grid cells | [vertex-weighted DP](#vertex-weights-and-grids) | same |
+| only same-group terminals must be connected | [Steiner forest](#steiner-forest-over-groups): template + DP over groups | $+ 3^f$ |
+| the graph is a tree | union of paths, [virtual tree](../../graphs/virtual-tree/) | $O(k \log n)$ |
+| every vertex must be connected | [MST](../../graphs/mst/) | $O(m \log m)$ |
+| many terminals, factor 2 accepted | MST of the terminal distances | $k$ Dijkstras + MST |
+| narrow grid, many terminals | [Broken Profile](../broken-profile/) over connectivity states | exponential in the width |
+
+## Special Cases And Optimizations
+
+- **$k = 1$:** 0. **$k = 2$:** one shortest path. **All vertices terminals:** the MST, much faster than the DP.
+- **Root at a terminal.** `dp[full][t_0]` is already the answer; skip the scan of the row.
+- **Halving the merge loop** (done in the template): only splits whose first part holds the lowest terminal.
+- **Skipping infinite cells.** In the merge loop, `if (dp[T][v] == INF) continue;` saves time on sparse rows.
+- **SPFA instead of Dijkstra.** Many published solutions use SPFA for the move step. It is correct for weights at least 0 but has no good worst case; Dijkstra is safer at the same length of code.
+- **Memory.** With `int` costs (P4294, Codeforces 152E) the tables halve; for P3264 without recovery only `dp` is needed, in `int` (costs stay below $2^{25}$): $2^{10} \cdot 1001 \cdot 4$ bytes $= 4.1$ MB.
+
+## Connections And History
+
+- **Where it sits.** It is a [bitmask DP](../bitmask-dp/) whose rows are filled by [Dijkstra](../../graphs/shortest-paths/): the masks are over terminals, the vertices are the second index. Compare Held–Karp, where the mask is over all vertices and $n \le 20$.
+- **Parameterized view.** Steiner tree is NP-hard (Karp, 1972) but FPT in the number of terminals; it is the FPT algorithm most often coded in contests ([Parameterized Algorithms](../../advanced/parameterized-algorithms/), Steiner Tree: FPT In The Number Of Terminals). Parameterized by the number of Steiner vertices used, it is W[2]-hard (reading).
+- **Approximation.** The [MST of the terminal distances](#approximation-for-many-terminals) is the classical 2-approximation; the same doubling argument gives the 2-approximation for metric TSP.
+- **History.** Dreyfus and Wagner published the subset DP in 1971 (*The Steiner problem in graphs*); the version with Dijkstra in each row and the vertex-weighted grid form became standard in Chinese olympiad training (WC2008 游览计划 is a classic) and on Luogu as a template problem.
+
+## Check Yourself
+
+1. For $k = 4$ terminals, how many (mask, split) pairs does the template's merge loop visit, and how many would it visit without the lowest-bit rule?
+
+<Hint title="Answer">
+$\frac{3^4 + 1}{2} - 2^4 = 41 - 16 = 25$ with the rule; without it every proper nonempty submask, $3^4 - 2 \cdot 2^4 + 1 = 50$ ([How Far It Scales](#how-far-it-scales)).
+</Hint>
+
+2. **Find the bug.** A solution fills the masks in order of popcount instead of numeric order. Is it still correct?
+
+<Hint title="Answer">
+Yes: every proper submask has a smaller popcount too, so its row is final when it is used. Any order in which submasks come first works; numeric order is just the simplest ([Theorem 2](#theorem-2-the-order-of-computation)).
+</Hint>
+
+3. **Is the invariant still valid?** With a negative edge weight, which step of the proof breaks first?
+
+<Hint title="Answer">
+Two steps: the pruning of non-terminal leaves (removing a negative edge makes the subgraph heavier, and a cheaper subgraph may even use cycles of negative edges), and Dijkstra. The theorem needs $w \ge 0$ ([Theorem 1](#theorem-1-the-recurrence)).
+</Hint>
+
+4. In P4294 the attractions have value 0. A student writes the merge without `- a[v]`. On which inputs does the answer stay correct?
+
+<Hint title="Answer">
+It stays correct when some optimal plan branches only at attractions (value 0): there the double count adds 0. It fails as soon as every optimal plan needs a branching road cell, such as the center of the plus shape (kit edge 10, center 50): the center is counted once per merge ([Common Mistakes 5](#common-mistakes)).
+</Hint>
+
+5. **Which statement fits this page?** (a) "Connect all 100 000 cities with the cheapest roads." (b) "Connect 8 marked cities of a 500-city map; other cities may be used." (c) "Connect 8 marked nodes of a tree." (d) "Cover squares of a $6 \times 6$ board so that 5 buildings are connected; minimize the cost of the squares." (e) "Connect 200 marked cities; within twice the optimum is accepted."
+
+<Hint title="Answer">
+(a) [MST](../../graphs/mst/). (b) this page, $k = 8$. (c) union of paths ([Steiner Tree In A Tree](#steiner-tree-in-a-tree)). (d) this page with vertex weights. (e) the MST of the terminal distances ([Approximation For Many Terminals](#approximation-for-many-terminals)).
+</Hint>
+
+6. In P3264, why is $h$ computed over frequency sets and not with $g$ alone?
+
+<Hint title="Answer">
+Stations of different frequencies need not be connected; one tree over all of them overpays when the groups are far apart (kit edge 5). $h$ chooses which groups share a tree ([Theorem 4](#steiner-forest-over-groups)).
+</Hint>
+
+## Practice Ladder
+
+Steiner tree problems on judges are few and well known; the list below is what we found. Luogu tiers are placed by feel; the Codeforces rating is from the Codeforces API. All four statements were checked against the teacher's saved copies (2026-12-03). No VNOJ problem fits (no VNOI Wiki article covers the topic).
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Luogu', name: 'P6192 【模板】最小斯坦纳树', url: 'https://www.luogu.com.cn/problem/P6192', note: 'the motivating problem, solved in full above: the template as is (Theorem 1, Theorem 2)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Luogu', name: 'P4294 [WC2008] 游览计划', url: 'https://www.luogu.com.cn/problem/P4294', note: 'vertex weights on a grid and the plan printed: the walk back of Theorem 3 (Recovering The Tree On A Grid)' },
+		{ judge: 'Codeforces', name: '152E - Garden', url: 'https://codeforces.com/problemset/problem/152/E', rating: 2500, note: 'the same with k ≤ 7 and weights on the terminals too (Vertex Weights And Grids, Common Mistakes 6)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Luogu', name: 'P3264 [JLOI2015] 管道连接', url: 'https://www.luogu.com.cn/problem/P3264', note: 'a Steiner forest: the template for every station set, then a subset DP over frequencies (Steiner Forest Over Groups)' },
+	]}
+/>
+
+For *P3264*:
+
+<Hint n={1}>
+Run the Steiner DP over all $p$ stations: you get the cheapest tree $g(S)$ for **every** set $S$ of stations, not only the full one.
+</Hint>
+
+<Hint n={2}>
+An optimal answer is a forest; group the frequencies by the tree they end up in. A second DP over sets of frequencies chooses that grouping: one tree for the whole set, or two independent halves.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Steiner tree DP: contest checklist">
+
+**Key takeaways:**
+
+- `dp[S][v]` = cheapest connected subgraph containing the terminals of $S$ and $v$.
+- Per mask, increasing: **merge** (`dp[T][v] + dp[S\T][v]`, submasks) then **move** (Dijkstra from all vertices at once).
+- $O(3^k n + 2^k m \log m)$: FPT in the number of terminals.
+- Recovery: remember the split or the predecessor of every cell; walk back from the root.
+
+**Recognition cues:** "connect these $k \le 10$ special vertices / cells", other vertices optional, total cost of what is built; a grid where buildings must be joined by paved cells; "same color must be connected" (forest).
+
+**Core to know by heart:**
+
+```cpp
+// for S = 1..full:
+//   for T proper submask of S containing low(S): d[v] = min(d[v], dp[T][v] + dp[S^T][v])   (- a[v] for vertex weights)
+//   Dijkstra in row S from every finite d[v]: d[w] = min(d[w], d[v] + w(v, w))           (+ a[w] for vertex weights)
+// answer = min_v dp[full][v] = dp[full][any terminal]
+```
+
+**Before submitting:**
+
+- both moves, merge first, for every mask ([Common Mistakes 1](#common-mistakes));
+- all splits, not just one terminal at a time ([Common Mistakes 2](#common-mistakes));
+- the answer read at a terminal or as the row minimum ([Common Mistakes 3](#common-mistakes));
+- vertex weights: base `a[t]`, merge `- a[v]` ([Common Mistakes 5, 6](#common-mistakes));
+- groups that need not meet: Steiner forest ([Common Mistakes 8](#common-mistakes)).
+
+**Limits ↔ complexity:** $k \le 10$, $n \le 1000$ → the DP as is; $k \le 15$ with $n \le 50$ → still fits; $k$ large with a factor 2 allowed → the MST of the terminal distances; a tree → union of paths.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The motivating problem; why MST is not enough; brute force $2^{n-k}$.
+2. (10 min) The shape of an optimal tree: prune leaves, walk to the first branching vertex; the two moves.
+3. (12 min) The worked example frames: base, Dijkstra for one terminal, merge and move for $\{1, 2\}$, the full mask, the walk back.
+4. (10 min) Theorem 1 and Theorem 2 on the board; the lowest-bit rule.
+5. (8 min) Guided exercise tasks 3–5 in the visualizer; the counterexample (MST of distances 14 against 12).
+
+**Homework:** the motivating problem with the kit; Check Yourself 1, 2 and 5.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Vertex weights: the base, the $- a(v)$ in the merge; P4294 with the plan printed (Theorem 3).
+7. (15 min) The Steiner forest: Theorem 4 and the DP over frequency sets; students code P3264.
+8. (10 min) Common Mistakes 2 with the spider of cherries: why one terminal at a time builds only caterpillars.
+9. (5 min) The map: FPT in $k$, the 2-approximation, trees and grids.
+
+**Homework:** Codeforces 152E and Luogu P3264; strong students prove that the walk back of Theorem 3 terminates.
+
+**Board example:** the six-vertex worked example (star at 4 costs 12, the MST of distances 14) and the spider of three cherries (9 against 10).
+
+**Questions to ask:** "Where does this tree branch, and which terminals hang on each side?" "Why may Dijkstra start from all vertices at once?" "Which vertex weight is counted twice in a merge?"
+
+**Typical mistakes:** Common Mistakes 1, 2 and 5; students also try the MST over the terminals only (Check Yourself 5 (a) versus (b)).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- S. E. Dreyfus, R. A. Wagner, *The Steiner problem in graphs*, Networks 1(3), 1971, 195–207.
+- R. M. Karp, *Reducibility among combinatorial problems*, in Complexity of Computer Computations, 1972 (Steiner tree in graphs is NP-complete).
+- M. Cygan, F. V. Fomin, Ł. Kowalik, D. Lokshtanov, D. Marx, M. Pilipczuk, M. Pilipczuk, S. Saurabh, *Parameterized Algorithms*, Springer 2015, Chapter 6 (dynamic programming over subsets: Steiner tree in $3^k n^{O(1)}$).
+- A. Björklund, T. Husfeldt, P. Kaski, M. Koivisto, *Fourier meets Möbius: fast subset convolution*, STOC 2007 ([arXiv cs/0611101](https://arxiv.org/abs/cs/0611101)).
+- L. Kou, G. Markowsky, L. Berman, *A fast algorithm for Steiner trees*, Acta Informatica 15, 1981 (reading).
+- J. Byrka, F. Grandoni, T. Rothvoß, L. Sanità, *An improved LP-based approximation for Steiner tree*, STOC 2010 (reading).
+- Luogu [P6192](https://www.luogu.com.cn/problem/P6192), [P4294](https://www.luogu.com.cn/problem/P4294), [P3264](https://www.luogu.com.cn/problem/P3264) and Codeforces [152E](https://codeforces.com/problemset/problem/152/E) (statements, limits and samples read from the teacher's saved copies on 2026-12-03).
+
+**Repo anchors:**
+
+- Template: [steiner-tree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/steiner-tree.cpp) (with `steiner-tree.test.cpp`)
+- Notes: [Minimum Steiner Tree](../../../practice/ladders/dp/steiner-tree-dp/minsteinertree/), [Tour Plan](../../../practice/ladders/dp/steiner-tree-dp/tourplan/), [Garden](../../../practice/ladders/dp/steiner-tree-dp/garden/), [Pipe Connection](../../../practice/ladders/dp/steiner-tree-dp/pipeconnection/), [Steiner Tree DP ladder](../../../practice/ladders/dp/steiner-tree-dp/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Parameterized Algorithms](../../advanced/parameterized-algorithms/) for the theory behind "exponential in $k$ only", [FWHT / Subset Convolution](../fwht-subset-convolution/) for the faster merge, and [Broken Profile](../broken-profile/) for grid DPs over connectivity states.

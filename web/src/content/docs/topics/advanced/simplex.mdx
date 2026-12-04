@@ -1,269 +1,580 @@
 ---
 title: "Simplex"
-description: "The simplex method for small continuous linear programs: write the problem in standard max form Ax <= b, x >= 0 and solve it with one numeric LP solver."
+description: "The simplex method for small linear programs in contests: standard form maximize c^T x with Ax <= b and x >= 0, the dictionary (tableau), pivots along the edges of the feasible polygon, Bland's rule against cycling, phase 1 with one artificial variable, floating point with an epsilon, and how to read the optimal dual prices off the last tableau."
 level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 110
 prerequisites:
-  - topics/advanced/optimization-and-duality
   - topics/math/gaussian-elimination
+related:
+  - topics/advanced/optimization-and-duality
+  - topics/graphs/min-cost-flow
+  - topics/graphs/flow
+  - topics/dp/lagrangian-relaxation
+  - topics/geometry/half-plane-intersection
+  - topics/geometry/minimum-enclosing-circle
+  - topics/advanced/approximation-and-relaxation
+templates:
+  - templates/advanced/simplex-max-ax-le-b.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Level 4 wave 4f rewrite to the two-layer standard (roadmap W4 'Simplex page: degeneracy and Bland's rule', Course Audit row 'degeneracy, Bland's rule, the geometry of vertices'). Template rewritten: the old one (KACTL style) chose the entering column by the most negative reduced cost, which is Dantzig's rule and can cycle; the new one uses Bland's rule for both choices (ratio ties within EPS broken by the smallest basic-variable index), phase 1 with one artificial variable (CLRS INITIALIZE-SIMPLEX), long double with EPS = 1e-9, and a safe clean-up pivot (the old one could pivot on a zero entry when x0 stayed basic in a redundant row). Proved on the page: dictionaries are equivalent systems, the ratio test keeps feasibility, the optimality and unboundedness certificates, basic feasible solutions are vertices, phase 1 is correct, Bland's rule never cycles (Chvatal's proof); cited: Klee-Minty 1972 and Avis-Chvatal 1978 (exponential worst cases), Khachiyan 1979, Karmarkar 1984, Spielman-Teng 2004. Motivating problem Cheese, If You Please (Kattis), statement, limits (n, m up to 50, 1 s) and both samples read from open.kattis.com on 2026-12-03. Figure plan: overview yes (feasible polygon with the simplex path, geometry Plane), step figures 5 (tableau, dp-table engine), counterexample figure yes (Dantzig's rule cycling on Chvatal's example, computed by dantzigTrace), visualizer yes (SimplexViz on the dp-table engine, code panel = run() and solve() of the template, own input, phase 1 shown). viz/simplex/simplex.test.ts checks the model against vertex enumeration on 1500 random LPs and asserts every printed number. Kit: cheeseifyouplease (brute: exact rational vertex enumeration, m up to 4; checker: half a penny from the exact optimum, any rounding of a half-penny tie; 12 edge cases; 4 max shapes, at most 117 pivots, --max 3 0.18 s). Template test: 6000 random LPs (n up to 4, m up to 5, many zero right-hand sides, negative b) vs exact vertex enumeration with boxes for unboundedness, Chvatal's cycling example, Klee-Minty cubes n up to 8, the UOJ 179 samples, redundant and equality rows. Injected bugs caught: solution: percentages not divided by 100 (edge 1), ratio test over rows with negative entries (edge 5, timeout), first positive row instead of the minimum ratio (edge 5); template: Dantzig entering rule (hangs on Chvatal's example), phase 1 on the first negative row (random test, x < 0), infeasibility test dropped (random test, status), artificial column allowed in phase 2 (Chvatal's example). NOT caught: ratio ties broken by row number instead of variable index (Bland's proof needs the index; no test of ours cycles with it); recorded on the page. VNOJ: none (no VNOI Wiki article on linear programming). Old facts kept: the three statuses, normalization of >= and = rows and free variables, integrality warning, numerical warning, links to duality, flow, min-cost flow, Aliens trick. Open questions: tiers of Kattis and UOJ by feel; CF 375E listed as an LP-solvable Hard problem whose LP integrality is not proved here; Vietnamese terms (quy hoạch tuyến tính, phương pháp đơn hình, biến bù, biến cơ sở, phép xoay, kiểm tra tỉ số, chi phí rút gọn, suy biến, lặp vòng) need glossary entries."
 ---
 
-This lane is for the rare contest situation where the shortest honest route really is:
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import SimplexViz from '~/components/viz/simplex/SimplexViz.svelte';
+import LpPlaneFigure from '~/components/viz/simplex/LpPlaneFigure.svelte';
+import { workedSteps, stepIndex, stepLegend, cycleRows, cycleCaption, cycleLegend } from '~/components/viz/simplex/figures';
+import { messages } from '~/components/viz/simplex/simplex';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- write the optimization problem as one small continuous linear program
-- normalize it to standard max form
-- and run one numeric LP solver
+export const S = workedSteps();
+export const W = stepIndex(S);
 
-The repo's exact first route is intentionally narrow:
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (110 min):* the whole page, including other pivot rules, exact arithmetic and reading the dual off the tableau.
 
-$$
-\text{maximize } c^T x
-\quad
-\text{subject to } Ax \le b,\ x \ge 0.
-$$
-
-This page is not a general linear-programming textbook, and it is definitely not an integer-programming page.
-
-It is the contest route that sits next to:
-
-- [Optimization And Duality](../optimization-and-duality/) for the proof / benchmark lens
-- [Min-Cost Flow](../../graphs/min-cost-flow/) when the model is really a network
-- [Lagrangian Relaxation / Aliens Trick](../../dp/lagrangian-relaxation/) when the "LP feel" is actually one penalized DP family
+A **linear program** (LP) maximizes a linear function of real variables under linear inequalities. Its feasible region is a convex polygon (a polytope in higher dimensions), and an optimum sits at a corner. The **simplex method** starts at a corner and walks along edges to better corners until no edge improves. In contests it solves small blending, diet and resource problems exactly as stated, with about 80 lines of code.
 
 ## At A Glance
 
-- **Use when:**
-  - the variables are continuous real quantities such as pounds, liters, percentages, or fractional allocations
-  - the objective and every constraint are linear
-  - after light normalization, the model fits `Ax <= b, x >= 0`
-  - you want one optimum value and one primal assignment, not an integral witness
-- **Prerequisites:**
-  - [Optimization And Duality](../optimization-and-duality/)
-  - [Reasoning](../../foundations/reasoning/)
-- **Boundary with nearby pages:**
-  - use [Optimization And Duality](../optimization-and-duality/) when the missing piece is the benchmark / certificate / proof language
-  - use [Min-Cost Flow](../../graphs/min-cost-flow/) when the structure is already a flow network with capacities and costs
-  - use this page when the whole job is now "solve one small LP numerically"
-- **Strongest cues:**
-  - blending, diet, mixing, resource-allocation, or production-planning wording
-  - coefficients are real-valued and the output itself is real-valued
-  - the natural variables are "how much of each product / plan / action"
-  - the editorial or intended route mentions `linear programming`, `simplex`, or `LP`
-- **Strongest anti-cues:**
-  - the variables must be integers or binary -> this is not integer programming
-  - the real challenge is still graph / DP / geometry modeling
-  - the task needs exact rational arithmetic or proof-grade certificates
-  - the constraints do not naturally collapse into one small dense LP
-- **Success after studying this page:**
-  - you can map one contest story into `maximize c^T x, Ax <= b, x >= 0`
-  - you can explain the meanings of `optimal`, `infeasible`, and `unbounded`
-  - you know when simplex is the right shortcut and when it is the wrong abstraction
+- **Use when:** the quantities are real numbers ("how many pounds of each blend", "what fraction of each plan"), the objective and every constraint are linear, and $n, m$ are at most a few hundred; the statement accepts a real answer with an error bound; "Infeasible" / "Unbounded" must be detected.
+- **Do not use when:**
+  - the variables must be integers: the LP optimum is only a bound (an integer program is NP-hard in general, [Approximation And Relaxation](../approximation-and-relaxation/));
+  - the LP is a flow or a cut in disguise: [Maximum Flow](../../graphs/flow/) and [Min-Cost Flow](../../graphs/min-cost-flow/) are faster, exact and integral;
+  - there are two variables and many constraints: half-plane intersection or Seidel's randomized algorithm ([Half-Plane Intersection](../../geometry/half-plane-intersection/)) is $O(m \log m)$ or expected $O(m)$;
+  - a DP has one awkward "exactly $K$" constraint: the [Aliens trick](../../dp/lagrangian-relaxation/) penalizes it instead.
+- **Key idea:** add a slack variable per row; keep a **dictionary** (basic variables written in terms of nonbasic ones); while some nonbasic variable has a negative entry in the objective row, raise it until the first basic variable hits 0 (ratio test) and swap the two (pivot).
+- **Complexity:** $O(mn)$ time per pivot and $(m + 2)(n + 2)$ numbers of memory; the number of pivots is small in practice (at most 117 on our $50 \times 50$ tests) but exponential in the worst case ([How Far It Scales](#how-far-it-scales)).
+- **Template:** [simplex-max-ax-le-b.cpp](#implementation): `solve_lp(A, b, c)` for $\max c^\top x$, $Ax \le b$, $x \ge 0$; 0-based vectors ($A$ is $m \times n$); returns `OPTIMAL` with `value` and `x`, `INFEASIBLE` or `UNBOUNDED`.
+- **Main trap:** a model that is not in the form $Ax \le b$, $x \ge 0$ yet (a $\ge$ row not negated, a minimum not turned into a maximum, a free variable treated as non-negative); a pivot rule without anti-cycling ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. write a contest story as $\max c^\top x$, $Ax \le b$, $x \ge 0$, converting $\ge$ rows, equalities, minimization and free variables;
+  2. run the simplex method by hand on a dictionary: entering column, ratio test, pivot, the three outcomes;
+  3. prove why the final dictionary is optimal and why Bland's rule cannot cycle;
+  4. (Going Deeper) choose between pivot rules, big-M and two phases, floating and exact arithmetic, and read the optimal dual prices off the last dictionary.
 
-## Problem Model And Notation
+## Before You Start
 
-The exact starter in this repo solves:
+- **Gaussian elimination** ([Gaussian Elimination](../../math/gaussian-elimination/)): solving for one variable in one row and substituting it into the others does not change the solution set; a pivot here is exactly that.
+- **Inequalities and convexity:** a set $\{x : a^\top x \le \beta\}$ is a half-space; an intersection of half-spaces is convex, so a segment between two feasible points stays feasible.
+- **Floating point with an epsilon** ([Algorithm Engineering](../algorithm-engineering/)): compare `x < -EPS`, not `x < 0`, when `x` comes out of many subtractions.
 
-$$
-\text{maximize } c^T x
-\quad
-\text{subject to } Ax \le b,\ x \ge 0
-$$
+**Can you start?** If one of these is hard, read the linked page first.
 
-where:
+1. Solve $x + y = 5$, $x - y = 1$ by substitution. Which step is "solve row 1 for $x$"?
+2. Points $(0, 0)$ and $(4, 2)$ both satisfy $x + y \le 6$. Does $(2, 1)$?
+3. Why is `if (a - b == 0)` dangerous for doubles?
 
-- `x_j` are continuous nonnegative decision variables
-- row `i` of `A` and value `b_i` encode one upper-bound resource constraint
-- `c_j` is the profit / score / gain per unit of variable `x_j`
+<Hint title="Answers">
+1. Row 1 gives $x = 5 - y$; substituting into row 2 gives $5 - 2y = 1$, so $y = 2$, $x = 3$. The simplex pivot does the same with one row and one variable ([Gaussian Elimination](../../math/gaussian-elimination/)).
+2. Yes: it is the midpoint, and half-spaces are convex.
+3. Rounding leaves residues like $10^{-17}$; compare with a tolerance ([Algorithm Engineering](../algorithm-engineering/)).
+</Hint>
 
-This starter is meant for the contest normalization step:
+**Key terms**
 
-- a constraint `a^T x >= beta` becomes `(-a)^T x <= -beta`
-- an equality `a^T x = beta` usually becomes two inequalities
-- a free variable is **not** in the exact first route; split it into `x^+ - x^-` only if the problem size still stays small and honest
+- **linear program (LP):** maximize or minimize $c^\top x$ subject to linear constraints; **standard form** here is $\max c^\top x$, $Ax \le b$, $x \ge 0$.
+- **feasible region:** the set of $x$ satisfying all constraints; the LP is **infeasible** when it is empty and **unbounded** when $c^\top x$ grows without limit on it.
+- **slack variable:** $s_i = b_i - a_i^\top x \ge 0$, the unused amount of row $i$.
+- **dictionary (tableau):** each **basic** variable written as a constant minus a combination of the **nonbasic** ones; setting the nonbasic ones to 0 gives the **basic solution**.
+- **pivot:** one nonbasic variable **enters** the basis and one basic variable **leaves**; the **ratio test** picks the leaving one.
+- **reduced cost:** the change of the objective per unit of a nonbasic variable; the template stores its negative in the objective row.
+- **degenerate pivot / cycling:** a pivot whose step length is 0 (the point does not move); a sequence of degenerate pivots that returns to a basis already seen.
+- **Bland's rule:** among the candidates, always take the variable with the smallest index, for entering and for leaving; it never cycles.
 
-The point of the lane is not "learn every LP form."
+## Motivating Problem: Cheese, If You Please
 
-The point is:
+> A store has $n$ types of cheese, $w_i$ pounds of type $i$ on hand, and sells $m$ blends. Blend $j$ is made of $p_{ij}$ percent of cheese $i$ and earns $t_j$ per pound. Find the maximum profit, assuming every blended pound is sold. Round to the nearest penny.
+> Limits: $1 \le n, m \le 50$; integers $0 \le w_i \le 500$; $0.0 \le p_{ij} \le 100.0$ with one decimal; $0.00 \le t_j \le 10.00$ with two decimals. Time limit 1 s.
 
-- recognize when a statement already wants one small standard-form LP
-- translate it cleanly
-- trust one reusable solver
+This is Kattis [Cheese, If You Please](https://open.kattis.com/problems/cheeseifyouplease). Input: `n m`, then the $n$ stocks, then $m$ lines `p_1 … p_n t`. Output: the profit with two decimals.
 
-## Why This Exists Next To Optimization And Duality
-
-[Optimization And Duality](../optimization-and-duality/) teaches the language:
-
-- lower bounds
-- certificates
-- relaxations
-- primal-vs-dual thinking
-
-This page teaches the narrower contest move:
-
-- sometimes the continuous relaxation itself **is** the task you have to solve
-- and a direct simplex implementation is the smallest exact route
-
-That means the division of labor is:
-
-- **duality page:** why LP language matters
-- **simplex page:** how to solve one small LP when the statement really needs it
-
-## Core Route In This Repo
-
-The exact starter route is:
-
-- dense tableau simplex
-- two phases: first find feasibility, then optimize
-- return:
-  - status
-  - optimal value when it exists
-  - one primal assignment `x`
-
-The exact contract is:
-
-- objective: maximize
-- constraints: `Ax <= b`
-- variables: `x >= 0`
-- arithmetic: floating-point (`long double`)
-
-The exact non-promises are just as important:
-
-- no integer-programming guarantee
-- no exact rational certificate
-- no claim of numerical perfection on pathological instances
-- no promise that every LP modeling trick belongs here
-
-## Core Invariants
-
-### 1. Stay In One Honest Standard Form
-
-Before calling the solver, every constraint must already mean:
-
-$$
-a_i^T x \le b_i
-$$
-
-with the same variable vector `x >= 0`.
-
-If you are still mixing:
-
-- `<=`
-- `>=`
-- free variables
-- hidden integrality
-
-then the modeling step is not finished yet.
-
-### 2. Distinguish The Three Outcomes
-
-The solver can return three qualitatively different answers:
-
-- `optimal`: one best value exists
-- `infeasible`: no feasible point exists
-- `unbounded`: feasible points exist and the objective can grow without bound
-
-Contest translation:
-
-- `infeasible` usually means the normalized story has contradictory resource constraints
-- `unbounded` usually means you forgot one real-world upper bound or modeled a quantity with the wrong sign
-
-### 3. Numerical Stability Is A Contract Issue
-
-Simplex in contest code is a floating-point implementation.
-
-So:
-
-- tiny `eps` comparisons are part of correctness
-- noisy coefficients deserve scaling or careful normalization
-- tasks that need exact combinatorial witnesses are usually a sign to step back and model differently
-
-## Worked Example: Cheese, If You Please
-
-Use [Cheese, If You Please](../../../practice/ladders/advanced/simplex/cheeseifyouplease/).
-
-Let:
-
-- `x_j` = pounds of blend `j` we choose to produce
-
-For cheese type `i`, each pound of blend `j` consumes:
-
-$$
-\frac{p_{ij}}{100}
-$$
-
-pounds of cheese `i`.
-
-So every cheese type gives one resource constraint:
-
-$$
-\sum_j \frac{p_{ij}}{100} x_j \le w_i.
-$$
-
-The profit objective is:
-
-$$
-\max \sum_j t_j x_j.
-$$
-
-That is already the repo's exact route:
-
-- continuous nonnegative variables
-- one linear objective
-- one upper-bound constraint per resource
-
-No graph reduction is cleaner than the LP itself.
-
-## Variant Chooser
-
-| Situation | Best first move | Why it fits | Where it fails |
+| Sample input 1 | Output | Sample input 2 | Output |
 | --- | --- | --- | --- |
-| small continuous resource-allocation model with real-valued outputs | use simplex directly | the LP is already the natural object | weak if integrality is actually required |
-| optimization story where the missing piece is the proof lens | use [Optimization And Duality](../optimization-and-duality/) | the algorithm is known but the certificate is not | weak if you actually need a numeric solver |
-| capacitated transport or path/cut model | use [Min-Cost Flow](../../graphs/min-cost-flow/) or [Maximum Flow](../../graphs/flow/) | network structure gives a stronger specialized solver | weak if the problem is not naturally a network |
-| exact-`K` DP where one penalty removes the hard dimension | use [Lagrangian Relaxation / Aliens Trick](../../dp/lagrangian-relaxation/) | the object is still a DP family, not a dense LP | weak if you force an LP viewpoint where a DP route is already exact |
+| `3 2`<br />`100 150 100`<br />`50.0 50.0 0.0 3.20`<br />`0.0 50.0 50.0 2.80` | `920.00` | `3 2`<br />`100 150 100`<br />`50.0 50.0 0.0 3.20`<br />`0.0 40.0 60.0 2.80` | `1000.00` |
 
-## Complexity And Tradeoffs
+**Sample 1 by hand.** Let $x_1, x_2$ be the pounds of the two blends. A pound of blend 1 uses half a pound of cheeses 1 and 2, so the stocks give
+$0.5 x_1 \le 100$, $0.5 x_1 + 0.5 x_2 \le 150$, $0.5 x_2 \le 100$, and we maximize $3.2 x_1 + 2.8 x_2$.
+Blend 1 earns more, so make as much as possible: $x_1 = 200$ uses up cheese 1. The remaining 50 pounds of cheese 2 allow $x_2 = 100$ (cheese 3 would allow 200). Profit $640 + 280 = 920$.
+Is that the best? Pairing the constraints proves it: $0.8 \cdot (0.5 x_1) + 5.6 \cdot (0.5 x_1 + 0.5 x_2) = 3.2 x_1 + 2.8 x_2 \le 0.8 \cdot 100 + 5.6 \cdot 150 = 920$ for **every** feasible $x$.
+The simplex method finds both the plan and these multipliers (they are the [dual prices](#reading-the-dual-from-the-last-dictionary)).
 
-The relevant contest tradeoff is:
+## From Brute Force To The Idea
 
-- tiny modeling surface area
-versus
-- floating-point implementation risk
+### Notation
 
-Practical notes:
+Standard form: $\max c^\top x$ subject to $Ax \le b$, $x \ge 0$, with $n$ variables and $m$ rows. In the cheese problem the variables are the $m$ blends and the rows are the $n$ cheeses: $A_{ij} = p_{ij} / 100$, $b = w$, $c = t$ (the statement's $n$ and $m$ swap roles; the template's `m` is the number of rows).
+Adding a slack $s_i = b_i - a_i^\top x$ per row turns every row into an equation with all $n + m$ variables non-negative.
 
-- worst-case simplex complexity is exponential
-- small contest LPs often run very well in practice
-- the solver becomes more trustworthy when:
-  - `x = 0` is already feasible
-  - coefficients are not wildly scaled
-  - the model is genuinely small and dense
+### Brute Force: Try Every Corner
 
-This is why the lane belongs in `advanced`:
+The feasible region is an intersection of $n + m$ half-spaces (the $m$ rows and $x_j \ge 0$). A **vertex** is a feasible point where $n$ of them are tight and their normals are linearly independent.
+If the LP has an optimum, one of its vertices is optimal ([Theorem 5](#theorem-5-basic-feasible-solutions-are-vertices) and the termination of the method prove it). So: choose $n$ of the $n + m$ constraints, solve the $n \times n$ system, keep the feasible solutions, take the best.
+That is $\binom{n+m}{n}$ systems of cost $O(n^3)$: $\binom{5}{2} = 10$ for the sample, but $\binom{100}{50} \approx 1.0 \cdot 10^{29}$ at $n = m = 50$. The kit's brute force does exactly this, in exact fractions, for $m \le 4$ blends.
 
-- it is powerful
-- but it is not a first-choice hammer for routine core problems
+### The Observation: Walk Uphill Along Edges
 
-## Main Traps
+Start at a vertex (if $b \ge 0$, the origin $x = 0$ is one). Look at the edges leaving it. If one of them increases $c^\top x$, follow it to the next vertex; if none does, stop.
+Because the region is convex and the objective is linear, **a vertex with no improving edge is optimal** (a local optimum is global; [Theorem 3](#theorem-3-optimality-test) proves it algebraically). The dictionary makes "edges" concrete: raising one nonbasic variable from 0 while the basic ones adjust is moving along an edge, and the pivot is arriving at the next vertex.
 
-- forgetting that percentages must be divided by `100`
-- modeling a variable that should be unrestricted as if it were nonnegative
-- forcing an integer problem into continuous LP and then trusting the fractional optimum
-- treating `unbounded` as a numeric bug instead of a modeling bug
-- using simplex when a cleaner combinatorial model already exists
+<LpPlaneFigure lang="en" />
 
-## Reopen Path
+What to notice: the method visits only 3 of the 5 vertices, always uphill: $z = 0 \to 640 \to 920$. At $(200, 100)$ both edges lead downhill ($z = 880$ at $(100, 200)$; going back is 640), so it stops.
 
-- Topic page: [Simplex](./)
-- Practice ladder: [Simplex ladder](../../../practice/ladders/advanced/simplex/)
-- Starter template: [simplex-max-ax-le-b.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/simplex-max-ax-le-b.cpp)
-- Notebook refresher: [Simplex hot sheet](../../../notebook/simplex-hot-sheet/)
-- Compare points:
-  - [Optimization And Duality](../optimization-and-duality/)
-  - [Min-Cost Flow](../../graphs/min-cost-flow/)
-  - [Cheese, If You Please](../../../practice/ladders/advanced/simplex/cheeseifyouplease/)
+### How Far It Scales
 
-## References And Practice
+- **One pivot** updates the $(m + 2) \times (n + 2)$ tableau: $52 \cdot 52 \approx 2.7 \cdot 10^3$ multiply-adds for the cheese limits.
+- **Number of pivots:** usually a small multiple of $m + n$; on the kit's $50 \times 50$ max tests Bland's rule needed between 5 and 117 pivots (dense, sparse, degenerate and zero-heavy shapes), 0.18 s in total for the runner's three max tests including start-up. In the worst case it is exponential: the Klee-Minty cube makes Dantzig's rule visit all $2^n$ vertices, and Avis and Chvátal built similar inputs for Bland's rule.
+- **Memory:** $(m + 2)(n + 2)$ `long double`s: 43 KB at $50 \times 50$ (16 bytes each on x86-64 Linux; on Apple Silicon `long double` is an 8-byte `double`). A dense $10^4 \times 10^3$ tableau holds $10^7$ numbers: 160 MB in `long double`, 80 MB in `double`.
 
-- [KACTL Simplex header](https://raw.githubusercontent.com/kth-competitive-programming/kactl/main/content/numerical/Simplex.h)
-- [Cheese, If You Please](https://open.kattis.com/problems/cheeseifyouplease)
-- [ICPC World Finals 2016 Problem I: Road Times](https://icpc.global/worldfinals/problems/2016-ICPC-World-Finals/icpc2016.pdf)
+| Size ($m$ rows × $n$ variables) | Corners to try ($\binom{n+m}{n}$) | Simplex (pivots × $mn$) | Fits 1 s? |
+| --- | --- | --- | --- |
+| $3 \times 2$ (sample) | 10 | 2 pivots | yes, both |
+| $20 \times 20$ | $1.4 \cdot 10^{11}$ | about $10^2 \cdot 400$ | simplex only |
+| $50 \times 50$ (cheese) | $1.0 \cdot 10^{29}$ | at most $117 \cdot 2.7 \cdot 10^3 \approx 3 \cdot 10^5$ (measured) | simplex only |
+| $300 \times 100$ | astronomical | about $10^3 \cdot 3 \cdot 10^4 = 3 \cdot 10^7$ (a few hundred pivots expected) | usually |
+| $10^4 \times 10^3$ | astronomical | $10^7$ per pivot | only with sparsity and luck |
+
+## Worked Example, Step By Step
+
+Sample 1 of the motivating problem: $\max 3.2 x_1 + 2.8 x_2$ with the rows $0.5 x_1 \le 100$, $0.5 x_1 + 0.5 x_2 \le 150$, $0.5 x_2 \le 100$. The figures are the template's tableau: row $i$ reads $x_{\text{row}} = b - \sum \text{entry} \cdot x_{\text{column}}$, and row $z$ reads $z = b_z - \sum \text{entry} \cdot x_{\text{column}}$, so a **negative** entry in row $z$ means "raising this column raises $z$".
+
+### Step 1: The First Dictionary
+
+<DpTableFigure steps={S} at={W.init} messages={messages} lang="en" legend={stepLegend(W.init, 'en', S)} />
+
+What to notice: the slacks $s_1, s_2, s_3$ are basic and equal to $b$; $x_1 = x_2 = 0$ is the vertex $(0, 0)$, feasible because $b \ge 0$, so no phase 1 is needed.
+
+### Step 2: Choose The Entering Column, Then The Leaving Row
+
+<DpTableFigure steps={S} at={W.firstRatio} messages={messages} lang="en" legend={stepLegend(W.firstRatio, 'en', S)} />
+
+What to notice: $x_1$ has entry $-3.2$, so raising it pays. Row $s_1$ allows $100 / 0.5 = 200$ and row $s_2$ allows $150 / 0.5 = 300$; row $s_3$ has entry 0 and sets no limit. The smallest ratio, 200, decides: $s_1$ hits 0 first and leaves.
+
+### Step 3: The First Pivot
+
+<DpTableFigure steps={S} at={W.firstPivot} messages={messages} lang="en" legend={stepLegend(W.firstPivot, 'en', S)} />
+
+What to notice: row $s_1$ was solved for $x_1$ ($x_1 = 200 - 2 s_1$) and substituted everywhere; the vertex is now $(200, 0)$ with $z = 640$. Row $z$ still has $-2.8$ under $x_2$.
+
+### Step 4: The Second Ratio Test
+
+<DpTableFigure steps={S} at={W.secondRatio} messages={messages} lang="en" legend={stepLegend(W.secondRatio, 'en', S)} />
+
+What to notice: the row of $x_1$ has entry 0 under $x_2$ (blend 2 does not use cheese 1); $s_2$ allows $50 / 0.5 = 100$, $s_3$ allows $100 / 0.5 = 200$. So $s_2$ leaves.
+
+### Step 5: Optimal
+
+<DpTableFigure steps={S} at={W.final} messages={messages} lang="en" legend={stepLegend(W.final, 'en', S)} />
+
+What to notice: row $z$ reads $z = 920 - 0.8 s_1 - 5.6 s_2$. Slacks are never negative, so no feasible point beats 920. The entries 0.8 and 5.6 under $s_1$ and $s_2$ are the multipliers of the by-hand proof in the [Motivating Problem](#motivating-problem-cheese-if-you-please).
+
+## Guided Exercise
+
+The player runs `solve()` of the template on your LP. Input: the objective coefficients, then each row as `a1 a2 <= b`, separated by semicolons.
+
+<SimplexViz client:visible lang="en" />
+
+1. Before playing: in the worked example, which column enters first and which row leaves? Check with the player.
+2. Enter `3 2; 1 1 <= 4; 1 0 <= 2; 0 1 <= 3`. Predict the vertices visited and the optimum.
+3. Enter `1 1; 1 0 <= 0; 1 1 <= 2`. What is special about the first pivot?
+4. Enter `1 1; 1 -1 <= 1`. Predict the outcome before stepping.
+5. Enter `-1 -2; -1 -1 <= -2; 1 0 <= 1` (minimize $x_1 + 2x_2$ with $x_1 + x_2 \ge 2$, $x_1 \le 1$). Why does the run start differently, and what is the minimum?
+
+<Hint title="Check 1">
+$x_1$ enters (the smallest index with a negative entry, $-3.2$) and $s_1$ leaves (ratio 200 against 300).
+</Hint>
+
+<Hint title="Check 2">
+$(0, 0) \to (2, 0) \to (2, 2)$: $x_1$ enters and $s_2$ leaves (ratio 2 against 4), then $x_2$ enters and $s_1$ leaves (ratio 2 against 3). The optimum is $z = 10$ at $(2, 2)$ after 2 pivots.
+</Hint>
+
+<Hint title="Check 3">
+It is **degenerate**: $x_1$ enters, but row $s_1$ has ratio $0 / 1 = 0$, so $x_1$ stays 0. The basis changes, the point does not. The next pivot raises $x_2$ to 2: optimum $z = 2$ at $(0, 2)$.
+</Hint>
+
+<Hint title="Check 4">
+After the first pivot ($x_1 = 1$), column $x_2$ has no positive entry: $x_1 = 1 + x_2 - s_1$ grows with $x_2$, so nothing stops $x_2$. UNBOUNDED ([Theorem 4](#theorem-4-unboundedness-certificate)).
+</Hint>
+
+<Hint title="Check 5">
+$b_1 = -2 < 0$, so $x = 0$ is infeasible and phase 1 runs with the artificial $x_0$ ([Lemma 6](#lemma-6-phase-1)). It reaches $(1, 1)$ with $w = 0$; phase 2 has nothing to improve: the maximum of $-x_1 - 2x_2$ is $-3$, so the minimum is 3.
+</Hint>
+
+## Why It Works
+
+Write the current dictionary as $x_{B_i} = \beta_i - \sum_{j} d_{ij} x_{N_j}$ for $i = 1..m$ and $z = v - \sum_j r_j x_{N_j}$ (the template stores $d_{ij}$ in `D[i][j]`, $\beta_i$ in `D[i][n+1]`, $r_j$ in `D[m][j]`, $v$ in `D[m][n+1]`). It is **feasible** when every $\beta_i \ge 0$; its basic solution is $x_N = 0$, $x_B = \beta$.
+
+### Lemma 1: A Pivot Keeps The Same Solutions
+
+**Lemma 1.** The set of $(x, s)$ satisfying the dictionary after a pivot is the same as before, and equals the solutions of $Ax + s = b$, with $z = c^\top x$.
+
+**Proof.** The first dictionary is $s = b - Ax$, $z = c^\top x$. A pivot solves row $r$ for the entering variable (possible since $d_{rs} \ne 0$) and substitutes it into the other rows: these are invertible row operations, as in [Gaussian elimination](../../math/gaussian-elimination/). $\blacksquare$
+
+### Lemma 2: The Ratio Test Keeps Feasibility
+
+**Lemma 2.** If the dictionary is feasible, $x_{N_s}$ enters and row $r$ minimizes $\beta_i / d_{is}$ over the rows with $d_{is} > 0$, the new dictionary is feasible and $v$ does not decrease.
+
+**Proof.** Raise $x_{N_s}$ to $t \ge 0$ with the other nonbasic variables at 0: $x_{B_i} = \beta_i - d_{is} t$. Rows with $d_{is} \le 0$ never become negative; the others stay non-negative exactly while $t \le \beta_i / d_{is}$. The new basic solution is this point at $t^* = \beta_r / d_{rs} \ge 0$, so all values are non-negative, and $z$ changes by $-r_s t^* \ge 0$ because $r_s < 0$. $\blacksquare$
+
+The step $t^*$ is 0 exactly when $\beta_r = 0$: a **degenerate** pivot.
+
+### Theorem 3: Optimality Test
+
+**Theorem 3.** If the dictionary is feasible and every $r_j \ge 0$, its basic solution is optimal with value $v$.
+
+**Proof.** By Lemma 1, every feasible $(x, s)$ satisfies $z = v - \sum_j r_j x_{N_j}$. Every $x_{N_j} \ge 0$ and $r_j \ge 0$, so $z \le v$, and the basic solution attains $v$. $\blacksquare$
+
+### Theorem 4: Unboundedness Certificate
+
+**Theorem 4.** If the dictionary is feasible, $r_s < 0$ and $d_{is} \le 0$ for every row $i$, the LP is unbounded.
+
+**Proof.** The points of Lemma 2's proof, $x_{N_s} = t$, $x_{B_i} = \beta_i - d_{is} t$, are feasible for every $t \ge 0$, and $z = v - r_s t \to \infty$. $\blacksquare$
+
+### Theorem 5: Basic Feasible Solutions Are Vertices
+
+**Theorem 5.** The basic solution of a feasible dictionary, restricted to $x$, is a vertex of $\{x : Ax \le b,\ x \ge 0\}$; every vertex arises this way. Pivots with $t^* > 0$ move along an edge to an adjacent vertex.
+
+**Proof.** In a basic solution the $n$ nonbasic variables are 0. A nonbasic $x_j$ means "$x_j \ge 0$ is tight"; a nonbasic $s_i$ means "row $i$ is tight". These $n$ tight constraints determine the point uniquely, since the dictionary expresses every variable through the nonbasic ones; so their normals are independent and the point is a vertex.
+Conversely, at a vertex pick $n$ tight constraints with independent normals; the remaining $m$ variables can be solved for (the corresponding columns of $[A \mid I]$ are independent), which is a dictionary. During a pivot, $n - 1$ of the tight constraints stay tight: the points for $0 \le t \le t^*$ form an edge. $\blacksquare$
+
+Several dictionaries can describe the same vertex when more than $n$ constraints are tight there: that is **degeneracy**. A degenerate pivot changes the dictionary without moving.
+
+### Lemma 6: Phase 1
+
+**Lemma 6.** Let $L_{\text{aux}}$ be: maximize $-x_0$ subject to $Ax - x_0 \mathbf{1} \le b$, $x \ge 0$, $x_0 \ge 0$. The LP is feasible iff the optimum of $L_{\text{aux}}$ is 0. Pivoting $x_0$ into the row with the most negative $b_r$ gives a feasible dictionary of $L_{\text{aux}}$.
+
+**Proof.** A feasible $x$ of the LP with $x_0 = 0$ is feasible for $L_{\text{aux}}$ with value 0, the largest possible since $x_0 \ge 0$; conversely a solution with $x_0 = 0$ is feasible for the LP. After the pivot on row $r$, $x_0 = -b_r + \dots$ and each $s_i = b_i - b_r + \dots$; at the basic solution $x_0 = -b_r > 0$ and $s_i = b_i - b_r \ge 0$. $\blacksquare$
+
+When phase 1 ends with value 0, $x_0$ is 0; if it is still basic, the template pivots it out on any non-zero entry of its row (a degenerate pivot, so feasibility is kept). If that row is all zeros, the row is redundant and $x_0$ stays basic at 0 forever. Phase 2 then never lets $x_0$ enter.
+
+### Theorem 7: Bland's Rule Never Cycles
+
+With a nondegenerate pivot $z$ strictly increases, so no dictionary repeats; there are at most $\binom{n+m}{m}$ dictionaries. The only danger is a long run of degenerate pivots that comes back to a dictionary already seen: **cycling**.
+
+**Theorem 7 (Bland 1977).** If the entering variable is always the candidate with the smallest index ($r_j < 0$) and the leaving variable is always, among the rows attaining the minimum ratio, the one whose basic variable has the smallest index, the simplex method never cycles, so it terminates.
+
+**Proof (following Chvátal).** Suppose it cycles. All pivots in the cycle are degenerate (z never changes), so the basic solution is the same point throughout. Call a variable **fickle** if it is basic in some dictionary of the cycle and nonbasic in another; a fickle variable is 0 at that point. Let $x_t$ be the fickle variable with the largest index.
+Let $D$ be a dictionary of the cycle where $x_t$ leaves, $x_s$ the variable that enters there, and $D^*$ a dictionary where $x_t$ enters. Write $D$ as $x_i = \beta_i - \sum_{j \in N} d_{ij} x_j$ ($i \in B$), $z = v + \sum_{j \in N} c_j x_j$ (so $c_j = -r_j$), and write $z = v + \sum_k c^*_k x_k$ in $D^*$, with $c^*_k = 0$ for $D^*$'s basic variables.
+By Lemma 1 both expressions of $z$ agree on every solution of the equations. Take $x_s = y$, the other nonbasic variables of $D$ at 0, $x_i = \beta_i - d_{is} y$: comparing gives
+$c_s y = c^*_s y + \sum_{i \in B} c^*_i (\beta_i - d_{is} y)$ for all $y$, hence $c_s - c^*_s + \sum_{i \in B} c^*_i d_{is} = 0$.
+
+- $c_s > 0$ since $x_s$ enters in $D$. $x_s$ is fickle and $s \ne t$, so $s < t$; in $D^*$ the rule picked $x_t$, so $c^*_s \le 0$. Hence $\sum_{i \in B} c^*_i d_{is} < 0$ and some $r \in B$ has $c^*_r d_{rs} < 0$.
+- $c^*_r \ne 0$, so $x_r$ is nonbasic in $D^*$; it is basic in $D$, so it is fickle and $r \le t$. For $r = t$: $c^*_t > 0$ ($x_t$ enters in $D^*$) and $d_{ts} > 0$ ($x_t$ leaves in $D$), a positive product. So $r < t$.
+- $x_r$ is nonbasic in $D^*$ with a smaller index than the chosen $x_t$, so $c^*_r \le 0$, hence $c^*_r < 0$ and $d_{rs} > 0$. And $x_r$ is fickle, so $\beta_r = 0$: row $r$ attains the minimum ratio 0 in $D$, like row $t$. The leaving rule would have chosen $x_r$ ($r < t$), not $x_t$. Contradiction. $\blacksquare$
+
+Both halves of the rule are used: the entering half in the first two bullets, the leaving half in the last one.
+
+### Counterexample: Dropping Bland's Rule
+
+Chvátal's example: maximize $10x_1 - 57x_2 - 9x_3 - 24x_4$ subject to
+$0.5x_1 - 5.5x_2 - 2.5x_3 + 9x_4 \le 0$, $0.5x_1 - 1.5x_2 - 0.5x_3 + x_4 \le 0$, $x_1 \le 1$. Use the **largest-coefficient rule** (Dantzig's: enter the most negative entry of row $z$; ties by the smallest index for both choices):
+
+<DpTableFigure state={cycleRows('en')} caption={cycleCaption('en')} legend={cycleLegend('en')} lang="en" />
+
+What to notice: every pivot is degenerate ($b_1 = b_2 = 0$), and after six of them the basis is $\{s_1, s_2, s_3\}$ again, so the run repeats forever. The template's test runs this LP; with Dantzig's rule injected, the test hangs.
+
+## Implementation
+
+<CodeFromFile path="templates/advanced/simplex-max-ax-le-b.cpp" mark="42-53,55-66,69-86,88-106" />
+
+- **Lines 42–53 (constructor):** row $i$ holds $A_i$, the column of $x_0$ (all $-1$) and $b_i$; the slack $n + i$ is basic. Row $m$ is the objective with entries $-c_j$; row $m + 1$ is the phase-1 objective "maximize $-x_0$". Variable indices: $0..n-1$ the $x_j$, $n..n+m-1$ the slacks, $-1$ the artificial $x_0$.
+- **Lines 55–66 (`pivot`):** solve row $r$ for the entering variable and substitute it into every other row, including both objective rows; rows with a zero in the pivot column are skipped (a large saving on sparse tableaus). Then swap the names in `B` and `N`.
+- **Lines 69–86 (`run`):** Bland's rule for the entering column (smallest variable index with entry below $-\mathrm{EPS}$; the column of $x_0$ only in phase 1), then the ratio test over rows with entry above $\mathrm{EPS}$, ties within $\mathrm{EPS}$ to the smallest basic index. No row means unbounded.
+- **Lines 88–106 (`solve`):** phase 1 only when some $b_i < -\mathrm{EPS}$ ([Lemma 6](#lemma-6-phase-1)); then phase 2 on row $m$; read $x$ from the rows whose basic variable is an original one.
+
+**Arithmetic and EPS.** The template computes in `long double` and treats numbers within $\mathrm{EPS} = 10^{-9}$ of 0 as 0 in three places: the entering test, the ratio-test filter and the phase-1 verdict. That suits inputs with entries up to about $10^6$ and a few hundred pivots. With coefficients of very different sizes, scale each row (divide it by its largest entry) before calling; for an exact answer use fractions ([Exact Arithmetic](#exact-arithmetic)).
+
+**Converting a model to standard form.**
+
+| You have | Write |
+| --- | --- |
+| minimize $c^\top x$ | maximize $(-c)^\top x$, answer $= -$value |
+| $a^\top x \ge \beta$ | $(-a)^\top x \le -\beta$ (this is what makes $b$ negative and triggers phase 1) |
+| $a^\top x = \beta$ | two rows: $a^\top x \le \beta$ and $(-a)^\top x \le -\beta$ |
+| $x_j$ free (any sign) | $x_j = x_j^+ - x_j^-$ with both $\ge 0$ (one more column) |
+| $x_j \ge \ell$ | substitute $x_j = \ell + x_j'$ (shift every $b_i$ by $a_{ij} \ell$, add $c_j \ell$ to the answer) |
+| $x_j \le u$ | one more row |
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/advanced/simplex/cheeseifyouplease.cpp" />
+
+Notes: rows are cheeses, columns are blends, $A_{ij} = p_{ij} / 100$; all $b_i = w_i \ge 0$, so phase 1 never runs. The optimum is never negative ($x = 0$ is feasible), and the guard against a tiny negative value prevents printing `-0.00`. The output rounds with `printf("%.2Lf")`.
+
+## Common Mistakes
+
+**1. Percentages used as fractions.** `A[i][j] = p;` instead of `p / 100`: sample 1 prints `9.20` instead of `920.00` (every row is 100 times too tight).
+
+**2. A $\ge$ row or a minimization left as it is.** "Minimize $x_1 + 2x_2$ with $x_1 + x_2 \ge 2$, $x_1 \le 1$" passed as `A = {{1, 1}, {1, 0}}`, `b = {2, 1}`, `c = {-1, -2}` gives 0 (the row now says $x_1 + x_2 \le 2$, and $x = 0$ wins) instead of 3. Negate the row: `{-1, -1}`, `-2`.
+Negating the row but not the objective (`c = {1, 2}`) gives UNBOUNDED.
+
+**3. A free variable treated as non-negative.** "Maximize $-y$ with $y \ge -5$" has answer 5 at $y = -5$; with $y \ge 0$ assumed, the template returns 0. Split $y = y^+ - y^-$.
+
+**4. A ratio test over rows with non-positive entries.**
+
+```cpp
+if (fabsl(D[i][s]) <= EPS) continue;   // wrong: lets negative entries into the ratio test
+```
+
+A row with a negative entry never limits the entering variable; using its (negative) ratio breaks feasibility. On kit edge case 5 (sample 2) the run never ends.
+
+**5. Dantzig's rule without anti-cycling.** Choosing the most negative entry of row $z$ is the classic rule and usually takes fewer pivots, but it can cycle ([Counterexample](#counterexample-dropping-blands-rule)); the template test hangs on Chvátal's example. Use Bland's rule, or switch to it after a degenerate pivot ([Other Pivot Rules](#other-pivot-rules)).
+
+**6. Trusting the LP for an integer problem.** "Maximize $x_1 + x_2$ with $2x_1 + 2x_2 \le 3$, integers" has answer 1; the LP says 1.5. Rounding the LP solution is not a method ([Integer Programs](#integer-programs-and-total-unimodularity)).
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+Specific to LPs: the answer is a real number, and the brute force must not share the solution's floating-point mistakes, so it **enumerates vertices in exact fractions**.
+
+| Problem | Brute force | Checker | Edge cases |
+| --- | --- | --- | --- |
+| Cheese, If You Please (motivating) | every choice of $m$ tight constraints among $n + m$, Gaussian elimination in `__int128` fractions, $m \le 4$ | two decimals, within half a penny of the exact optimum | 12 |
+
+<CodeFromFile path="solutions/advanced/simplex/cheeseifyouplease.gen.cpp" mark="10-22" />
+
+Small inputs have at most 4 cheeses and 4 blends with percentages often in multiples of 10, so ties and degenerate vertices are common. Max inputs are $50 \times 50$ in four shapes: dense random blends, sparse blends (1 to 3 cheeses each), a degenerate shape (equal stocks, repeated blends, round percentages) and a zero-heavy shape (a third of the stocks 0, half of the profits 0).
+
+Run it: `bash ../../../scripts/stress.sh cheeseifyouplease 500` in `solutions/advanced/simplex` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/advanced/simplex-max-ax-le-b.cpp templates/advanced/simplex-max-ax-le-b.test.cpp solutions/advanced/simplex --max 3` from the repo root.
+The template test compares `solve_lp` with exact vertex enumeration on 6000 random LPs ($n \le 4$, $m \le 5$, a third of the right-hand sides 0, half of the runs with negative $b$), using two box sizes to recognize unbounded LPs; it also runs Chvátal's cycling example, Klee-Minty cubes up to $n = 8$, the four samples of UOJ 179, redundant rows and equalities written as two rows.
+
+**What the kit caught.** With bugs injected on purpose: percentages not divided by 100 (edge case 1); a ratio test over rows with negative entries (edge case 5, never finished); the first positive row instead of the minimum ratio (edge case 5, 1050.00 against 1000). In the template: Dantzig's entering rule (hangs on Chvátal's example); phase 1 starting on the first negative row instead of the most negative (random LPs, a negative $x$); the infeasibility verdict dropped (random LPs, wrong status); the column of $x_0$ allowed to enter in phase 2 (Chvátal's example). **Not caught:** breaking ratio ties by row number instead of by variable index. Bland's proof needs the index, but none of our tests happens to cycle with that rule; keep the index.
+
+**When a test fails,** print the dictionary after every pivot (`B`, `N`, the rows) and the entering column and leaving row; compare with the vertices of the brute force. Check the status before the value.
+
+**Edge-case checklist** (the generator's edge cases cover the first eight): one variable and one row; all stocks 0 or all profits 0 (answer 0); identical columns; a column blocked by a row with stock 0; a degenerate vertex (several rows tight); large values; a half-penny tie in the output; one column spread over many rows; for general LPs also: negative $b$ (phase 1), an infeasible system, an unbounded direction, $m = 0$, equality rows, redundant rows (the template test covers these).
+
+## Going Deeper
+
+This layer collects the rest: other pivot rules and why they terminate, big-M, exact arithmetic, reading the dual prices off the last dictionary, integer programs, and the history from Dantzig to interior-point methods.
+
+## Variants
+
+### Other Pivot Rules
+
+- **Dantzig's rule (largest coefficient):** enter the most negative entry of row $z$. Fewer pivots on typical inputs, but it can cycle (the [counterexample](#counterexample-dropping-blands-rule)) and Klee-Minty cubes make it exponential.
+- **Dantzig, then Bland after a degenerate pivot:** use Dantzig while pivots make progress, switch to Bland's rule after a degenerate pivot and back after a nondegenerate one. It terminates: a cycle consists of degenerate pivots only, every pivot of the cycle follows a degenerate one, so every pivot of the cycle is a Bland pivot, which Theorem 7 excludes. **Pitfall:** "after a degenerate pivot" must be decided with the same EPS as the ratio test, or noise switches the rules at random.
+- **Lexicographic rule / perturbation:** break ratio ties by comparing whole rows lexicographically (equivalently, perturb $b$ by $\varepsilon, \varepsilon^2, \dots$); never cycles, more code.
+- **Steepest edge, random edge:** used by industrial solvers; random edge has good expected behavior but no polynomial bound is known for general LPs.
+
+### Big-M Instead Of Two Phases
+
+Add an artificial variable per violated row with cost $-M$ in the objective, for a huge $M$. One phase suffices, but the right $M$ depends on the data, and a large $M$ next to small coefficients loses precision in floating point. The one-variable phase 1 of the template has neither problem.
+
+### Exact Arithmetic
+
+When the answer must be exact (print a fraction, or decide "exactly 0"), run the same pivots on fractions with big integers, or keep an integer tableau with a common denominator and divide exactly after each pivot (the Bareiss idea of [Gaussian Elimination](../../math/gaussian-elimination/)). Numbers grow with the determinants of the basis: fine for $n, m \le 20$ with small inputs, too slow for $50 \times 50$ dense data. The kit's brute force uses `__int128` fractions on at most 4 variables.
+
+### Reading The Dual From The Last Dictionary
+
+At the optimum, the entries of row $z$ under the slack columns are an optimal solution $y$ of the **dual LP**, $\min b^\top y$ with $A^\top y \ge c$, $y \ge 0$: $y_i$ is the entry under $s_i$ if $s_i$ is nonbasic, else 0.
+In the worked example $y = (0.8, 5.6, 0)$: $b^\top y = 100 \cdot 0.8 + 150 \cdot 5.6 = 920$, and $A^\top y = (3.2, 2.8) \ge c$. This is the certificate of the [by-hand proof](#motivating-problem-cheese-if-you-please), and $y_i$ is the **shadow price** of row $i$: one more pound of cheese 2 is worth 5.6. Why it works and what it means is on [Optimization And Duality](../optimization-and-duality/).
+In code: `y[i] = D[m][j]` for the column $j$ with `N[j] == n + i`.
+
+### Integer Programs And Total Unimodularity
+
+An LP with integer data can have a fractional optimum (Mistake 6); integer programming is NP-hard. Two exits:
+
+- **Totally unimodular matrices** (every square submatrix has determinant $0, \pm 1$) with integer $b$ have integer vertices, so the LP optimum is integral. Interval matrices (each column covers a contiguous range of rows) and incidence matrices of bipartite graphs and of directed graphs are totally unimodular; this is why flows and bipartite matchings are integral. Luogu P3980 *NOI2008 Employee* is an interval LP ([Practice Ladder](#practice-ladder)).
+- **Relax and round, or branch and bound:** [Approximation And Relaxation](../approximation-and-relaxation/).
+
+### Variant Chooser
+
+| Situation | Use | Why |
+| --- | --- | --- |
+| $b \ge 0$ (resources, capacities) | the template; phase 1 never runs | $x = 0$ is a vertex |
+| $\ge$ rows, equalities, minimization | the template after [conversion](#implementation) | phase 1 finds a start |
+| covering LP (minimize, all $\ge$, $c \ge 0$) | dualize: the dual is a packing LP with $b \ge 0$ | no phase 1, often far fewer rows |
+| typical inputs, speed matters | Dantzig with a switch to Bland | fewer pivots, still terminates |
+| exact answer needed, tiny LP | fractions | no EPS decisions |
+| two variables, many rows | [half-plane intersection](../../geometry/half-plane-intersection/) or Seidel's algorithm | $O(m \log m)$ or expected $O(m)$ |
+
+## Special Cases And Optimizations
+
+- **$m = 0$:** the answer is 0 if $c \le 0$, else unbounded; the template handles it without phase 1.
+- **Redundant or duplicated rows:** harmless; after phase 1 a redundant row may keep $x_0$ basic at 0 ([Lemma 6](#lemma-6-phase-1)).
+- **Sparse tableaus:** the `fabsl(D[i][s]) > EPS` test in `pivot` skips rows with a zero in the pivot column; on interval LPs most rows are skipped.
+- **Memory:** use `double` instead of `long double` when the tableau is large (half the memory); keep EPS around $10^{-9}$ and scale the rows.
+- **Many queries on one feasible region** (Road Times): solve each objective separately from the same constraints; the region does not change, only $c$.
+- **2D LP:** Seidel's randomized incremental algorithm solves it in expected $O(m)$, by the same backward analysis as Welzl's [minimum enclosing circle](../../geometry/minimum-enclosing-circle/).
+
+## Connections And History
+
+- **Duality.** The final dictionary certifies optimality through the dual prices; max-flow min-cut and König's theorem are LP duality on totally unimodular matrices ([Optimization And Duality](../optimization-and-duality/)).
+- **Flows.** Min-cost flow is an LP whose simplex method on the network (the network simplex) works on spanning trees instead of tableaus; contest flow algorithms are faster and integral ([Min-Cost Flow](../../graphs/min-cost-flow/), [Maximum Flow](../../graphs/flow/)).
+- **Gaussian elimination.** A pivot is one elimination step ([Gaussian Elimination](../../math/gaussian-elimination/)); the "pivot" of the simplex method is named after it.
+- **Lagrangian relaxation.** Moving one constraint into the objective with a multiplier is the dual idea behind the [Aliens trick](../../dp/lagrangian-relaxation/).
+- **History.** Dantzig proposed the simplex method in 1947 (book: *Linear Programming and Extensions*, 1963). Klee and Minty (1972) showed that Dantzig's rule can take exponentially many pivots; Bland (1977) gave the anti-cycling rule; Avis and Chvátal (1978) showed Bland's rule can also be exponential. Khachiyan (1979, ellipsoid method) and Karmarkar (1984, interior-point method) proved that LP is solvable in polynomial time. Spielman and Teng (2004) explained the practical speed by **smoothed analysis**: with small random perturbations of the input, the shadow-vertex simplex method takes polynomially many pivots in expectation.
+- **In Chinese OI** the method is called 单纯形; OI Wiki (Chinese) has [线性规划](https://oi-wiki.org/math/linear-programming/) and [单纯形法](https://oi-wiki.org/math/simplex/) with more solved problems (reading).
+
+## Check Yourself
+
+1. A dictionary has row $z$: $z = 50 - 2 x_2 + 3 s_1$ (in the template's sign convention the entries are $2$ and $-3$). Is it optimal? Which variable enters?
+
+<Hint title="Answer">
+No: $s_1$ has coefficient $+3$ in $z$ (template entry $-3$), so raising $s_1$ raises $z$ and $s_1$ enters ([Theorem 3](#theorem-3-optimality-test)).
+</Hint>
+
+2. **Find the bug.** A contestant's ratio test is `if (D[i][s] > EPS && D[i][n+1] / D[i][s] < best) { best = ...; r = i; }` with `best` starting at `INF`. It passes the samples. What rule does it break, and when can that matter?
+
+<Hint title="Answer">
+Ties keep the **first** row, not the smallest basic-variable index: Bland's leaving rule is broken, so on degenerate inputs the method may cycle ([Theorem 7](#theorem-7-blands-rule-never-cycles)). It also compares ratios without EPS, so noise picks among ties at random.
+</Hint>
+
+3. Is the invariant "every $\beta_i \ge 0$" still true after a pivot in phase 2 if the entering column was chosen by Dantzig's rule instead of Bland's?
+
+<Hint title="Answer">
+Yes: feasibility depends only on the ratio test ([Lemma 2](#lemma-2-the-ratio-test-keeps-feasibility)); the entering rule affects termination, not feasibility.
+</Hint>
+
+4. Minimize $2x_1 + 3x_2$ subject to $x_1 + x_2 \ge 4$, $x_1 \le 3$, $x \ge 0$. Write the call to `solve_lp` and the answer.
+
+<Hint title="Answer">
+`A = {{-1, -1}, {1, 0}}`, `b = {-4, 3}`, `c = {-2, -3}`; phase 1 runs. The optimum is $x = (3, 1)$, cost $6 + 3 = 9$, so print $-\text{value} = 9$ ([conversion table](#implementation)).
+</Hint>
+
+5. Why does phase 1 pivot on the **most** negative $b_r$?
+
+<Hint title="Answer">
+After the pivot every $s_i = b_i - b_r$, which is non-negative only if $b_r$ is the minimum ([Lemma 6](#lemma-6-phase-1)).
+</Hint>
+
+6. **Which statement fits this technique?** (a) "Mix 30 fertilizers with real amounts to meet 40 nutrient minimums at least cost." (b) "Choose a subset of 50 items, each taken or not, to maximize value under 3 budgets." (c) "Ship goods from 100 factories to 100 shops along roads with capacities, minimize cost." (d) "Find the point of a convex polygon with $10^5$ sides that maximizes $3x + 2y$." (e) "Given 20 linear constraints on 20 real variables, print 'Infeasible', 'Unbounded' or the maximum."
+
+<Hint title="Answer">
+(a) this page: a covering LP (minimize, $\ge$ rows), dualize or run phase 1. (b) not this page: an integer program, a [knapsack](../../dp/knapsack-family/) or a search. (c) not this page: [min-cost flow](../../graphs/min-cost-flow/), integral and faster. (d) not this page: check the vertices or use [half-plane intersection](../../geometry/half-plane-intersection/) tools. (e) this page: the template as is (UOJ 179).
+</Hint>
+
+## Practice Ladder
+
+LP problems are rare in contests; the list is short on purpose. Kattis and UOJ problems are placed by feel; the Codeforces rating is from the problem set. Statements read on 2026-12-03 (Kattis and UOJ pages; the Codeforces and Luogu pages from the teacher's saved copies).
+No VNOJ problem was found: the VNOI Wiki articles in the index do not cover linear programming.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'UOJ', name: '#179 线性规划 (Linear Programming)', url: 'https://uoj.ac/problem/179', note: 'the template problem: n, m ≤ 20 integers up to 100, print Infeasible, Unbounded or the maximum and an optimal x; exercises phase 1 and the statuses (Implementation)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Kattis', name: 'Cheese, If You Please', url: 'https://open.kattis.com/problems/cheeseifyouplease', note: 'the motivating problem, solved in full above: one variable per blend, one row per cheese (Motivating Problem)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Kattis', name: 'Road Times', url: 'https://open.kattis.com/problems/roadtimes', note: 'ICPC World Finals 2016: one LP per query (min and max of a path time), equalities from known trips, bounds per road; degenerate, so the anti-cycling rule matters (Special Cases)' },
+		{ judge: 'Luogu', name: 'P3980 [NOI2008] 志愿者招募 (Employee)', url: 'https://www.luogu.com.cn/problem/P3980', note: 'a covering LP with an interval matrix: dualize to a packing LP with b ≥ 0, integral by total unimodularity; n ≤ 1000 days, m ≤ 10^4 kinds (Integer Programs)' },
+		{ judge: 'Codeforces', name: '375E - Red and Black Tree', url: 'https://codeforces.com/problemset/problem/375/E', rating: 3000, note: 'choose black vertices covering every vertex within distance x with a fixed number of blacks, minimize swaps: an LP model solved by simplex in many accepted solutions; its integrality is not proved here (Integer Programs)' },
+	]}
+/>
+
+For *Road Times*:
+
+<Hint n={1}>
+The truck's route is fixed (the unique shortest path by distance), so a trip's time is a linear function of the per-road times $t_e$, with $d_e \le t_e \le 2 d_e$ minutes. Each known trip is an equality.
+</Hint>
+
+<Hint n={2}>
+Per query, minimize and maximize the sum of $t_e$ on its path: two LPs over at most 100 variables. Substitute $t_e = d_e + u_e$ with $0 \le u_e \le d_e$ so the bounds become rows with $b \ge 0$; only the equalities need phase 1.
+</Hint>
+
+For *Employee (P3980)*:
+
+<Hint n={1}>
+Primal: $\min \sum c_j x_j$ with $\sum_{j : s_j \le i \le t_j} x_j \ge a_i$ for every day. Its dual is $\max \sum a_i y_i$ with $\sum_{i = s_j}^{t_j} y_i \le c_j$, $y \ge 0$: standard form with $b = c \ge 0$.
+</Hint>
+
+<Hint n={2}>
+The matrix is an interval matrix, so the optimum is integral. The tableau has $10^4$ rows and $10^3$ columns: use `double` and rely on the sparse skip in `pivot`. A min-cost flow solution also exists.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Simplex: contest checklist">
+
+**Key takeaways:**
+
+- Standard form $\max c^\top x$, $Ax \le b$, $x \ge 0$; an optimum (if any) is at a vertex = a basic feasible solution.
+- Pivot: enter a column with a negative entry in row $z$, leave by the minimum ratio; stop when row $z$ has no negative entry (optimal) or the column has no positive entry (unbounded).
+- Bland's rule (smallest index for both choices) never cycles; phase 1 with one artificial variable finds a start or proves infeasibility.
+- The last row $z$ under the slacks holds the optimal dual prices.
+
+**Recognition cues:** real-valued amounts, linear profit and resource limits, "Infeasible / Unbounded", $n, m$ up to a few hundred.
+
+**Core to know by heart:**
+
+```cpp
+// D[i]: x_B[i] = D[i][n+1] - sum D[i][j] x_N[j]; D[m]: -reduced costs
+// enter: smallest N[j] with D[m][j] < -EPS; leave: min D[i][n+1]/D[i][s] over D[i][s] > EPS, ties smallest B[i]
+```
+
+**Before submitting:**
+
+- every row is $\le$, the objective is a maximum, every variable is $\ge 0$ ([conversion](#implementation));
+- percentages and units converted ([Mistake 1](#common-mistakes));
+- the answer is not expected to be an integer ([Mistake 6](#common-mistakes));
+- no `-0.00` in the output.
+
+**Limits ↔ complexity:** $n, m \le 50$ → milliseconds; a few hundred → usually fine; $10^4$ rows → only sparse.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The cheese sample by hand, and the pairing proof of 920.
+2. (10 min) Slacks, the first dictionary, the overview figure: corners and edges.
+3. (15 min) The worked example on the board: two pivots, then Theorem 3.
+4. (10 min) Degeneracy and cycling: Chvátal's table; Bland's rule stated.
+5. (5 min) Phase 1 in one sentence; the conversion table.
+
+**Homework:** UOJ 179 with the template; Cheese, If You Please.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (20 min) The proof of Theorem 7 (Bland), slowly.
+7. (15 min) Dual prices from the last row; check $y = (0.8, 5.6, 0)$ on the example.
+8. (10 min) Integer programs: the $2x_1 + 2x_2 \le 3$ example; total unimodularity and P3980.
+
+**Homework:** Road Times (hard); explain why P3980's LP answer is an integer.
+
+**Board example:** the cheese sample: dictionaries with $z = 0, 640, 920$.
+
+**Questions to ask:** "Which constraint is tight at each vertex?" "Why can a negative entry in a column never limit the entering variable?" "Where does the proof of Bland's rule use the leaving half of the rule?"
+
+**Typical mistakes:** Mistakes 1, 2 and 5; students also forget that the template's objective row stores $-c$.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- V. Chvátal, *Linear Programming*, W. H. Freeman 1983: Chapters 2–3 (dictionaries, the two-phase method, degeneracy, the cycling example used here, and the proof of Bland's rule followed on this page).
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, 3rd ed., MIT Press 2009, Chapter 29 (standard and slack forms, SIMPLEX, INITIALIZE-SIMPLEX with one auxiliary variable, duality).
+- R. G. Bland, *New finite pivoting rules for the simplex method*, Mathematics of Operations Research 2(2), 1977.
+- V. Klee, G. J. Minty, *How good is the simplex algorithm?*, in Inequalities III, Academic Press 1972; D. Avis, V. Chvátal, *Notes on Bland's pivoting rule*, Mathematical Programming Study 8, 1978.
+- D. A. Spielman, S.-H. Teng, *Smoothed analysis of algorithms: why the simplex algorithm usually takes polynomial time*, Journal of the ACM 51(3), 2004 (reading).
+- KACTL, [Simplex.h](https://github.com/kth-competitive-programming/kactl/blob/main/content/numerical/Simplex.h): the tableau layout the template keeps (its entering rule is Dantzig's).
+- Kattis problem page [Cheese, If You Please](https://open.kattis.com/problems/cheeseifyouplease) (statement, limits, samples), read on 2026-12-03.
+
+**Repo anchors:**
+
+- Template: [simplex-max-ax-le-b.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/simplex-max-ax-le-b.cpp) (with `simplex-max-ax-le-b.test.cpp`)
+- Notes: [Cheese, If You Please](../../../practice/ladders/advanced/simplex/cheeseifyouplease/), [Simplex ladder](../../../practice/ladders/advanced/simplex/)
+- [Simplex hot sheet](../../../notebook/simplex-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Optimization And Duality](../optimization-and-duality/) for why the dual prices certify optimality, [Min-Cost Flow](../../graphs/min-cost-flow/) for the network LPs, and [Approximation And Relaxation](../approximation-and-relaxation/) for LP relaxations of integer problems.

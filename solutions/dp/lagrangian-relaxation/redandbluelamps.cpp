@@ -1,107 +1,64 @@
 // Problem: Red and Blue Lamps
 // Judge: AtCoder ABC218 H
 // Source URL: https://atcoder.jp/contests/abc218/tasks/abc218_h
-// Topic: Aliens trick, weighted independent set on a path, penalty search
-// Idea: transform to choosing exactly R non-adjacent positions of weights
-// B_i = A_{i-1} + A_i, then binary search an integer penalty lambda and solve
-// the penalized path DP while tie-breaking equal values by larger counts.
+// Topic: Aliens trick (Lagrangian relaxation), exactly k non-adjacent picks on a path
+// Idea: with R <= N / 2 (swap the colors otherwise) some optimal coloring has no two adjacent red lamps, and then
+//       the reward is the sum over red lamps i of B_i = A_{i-1} + A_i (A_0 = A_N = 0). f(k) = best sum of exactly k
+//       non-adjacent B's is concave in k, so binary search an integer penalty lambda per red lamp: the relaxed path
+//       DP keeps (value, count), ties broken by the larger count; answer = g(lambda) + lambda * R.
+// Complexity: O(N log(sum B)), about 50 passes of an O(N) DP.
 
 #include <algorithm>
 #include <iostream>
-#include <limits>
 #include <string>
 #include <vector>
 
 using namespace std;
 
-struct PenalizedState {
-    __int128 value = 0;
-    int count = 0;
+struct Relaxed {
+    __int128 value;
+    long long count;
 };
 
-bool better(const PenalizedState& a, const PenalizedState& b) {
-    if (a.value != b.value) {
-        return a.value > b.value;
-    }
+bool better(const Relaxed& a, const Relaxed& b) {
+    if (a.value != b.value) return a.value > b.value;
     return a.count > b.count;
 }
 
-PenalizedState solve_penalized_nonadjacent(const vector<long long>& weights, long long lambda) {
-    static constexpr __int128 NEG_INF = -(static_cast<__int128>(1) << 120);
-
-    PenalizedState skip{0, 0};
-    PenalizedState take{NEG_INF, numeric_limits<int>::min() / 4};
-
-    for (long long weight : weights) {
-        PenalizedState new_skip = better(skip, take) ? skip : take;
-
-        PenalizedState new_take = take;
-        if (skip.value > NEG_INF / 2) {
-            new_take.value = skip.value + static_cast<__int128>(weight) - lambda;
-            new_take.count = skip.count + 1;
-        }
-
-        skip = new_skip;
-        take = new_take;
+Relaxed relaxed_nonadjacent(const vector<long long>& w, long long lambda) {
+    const __int128 NEG = -((__int128)1 << 120);
+    Relaxed skip{0, 0}, take{NEG, 0};
+    for (long long x : w) {
+        Relaxed t{skip.value + x - lambda, skip.count + 1};
+        skip = better(skip, take) ? skip : take;
+        take = t;
     }
-
     return better(skip, take) ? skip : take;
-}
-
-string to_string_i128(__int128 x) {
-    if (x == 0) {
-        return "0";
-    }
-    bool neg = x < 0;
-    if (neg) {
-        x = -x;
-    }
-    string s;
-    while (x > 0) {
-        s.push_back(static_cast<char>('0' + x % 10));
-        x /= 10;
-    }
-    if (neg) {
-        s.push_back('-');
-    }
-    reverse(s.begin(), s.end());
-    return s;
 }
 
 int main() {
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
 
-    int n, r;
+    int n;
+    long long r;
     cin >> n >> r;
-    r = min(r, n - r);
+    r = min(r, n - r);  // the reward is symmetric in the two colors
 
-    vector<long long> edge(n + 1, 0);
-    for (int i = 1; i <= n - 1; ++i) {
-        cin >> edge[i];
+    vector<long long> a(n + 1, 0);  // a[0] = a[n] = 0
+    for (int i = 1; i <= n - 1; ++i) cin >> a[i];
+    vector<long long> b(n);
+    long long sum = 0;
+    for (int i = 1; i <= n; ++i) b[i - 1] = a[i - 1] + a[i], sum += b[i - 1];
+
+    // every slope of f lies in [-2 sum, sum]
+    long long lo = -2 * sum - 1, hi = sum + 1;
+    while (lo + 1 < hi) {  // largest lambda with count >= r
+        long long mid = lo + (hi - lo) / 2;
+        if (relaxed_nonadjacent(b, mid).count >= r) lo = mid;
+        else hi = mid;
     }
-
-    vector<long long> weight(n, 0);
-    long long max_weight = 0;
-    for (int i = 1; i <= n; ++i) {
-        weight[i - 1] = edge[i - 1] + edge[i];
-        max_weight = max(max_weight, weight[i - 1]);
-    }
-
-    long long low = -1;
-    long long high = max_weight + 1;
-    while (low + 1 < high) {
-        long long mid = low + (high - low) / 2;
-        PenalizedState state = solve_penalized_nonadjacent(weight, mid);
-        if (state.count >= r) {
-            low = mid;
-        } else {
-            high = mid;
-        }
-    }
-
-    PenalizedState best = solve_penalized_nonadjacent(weight, low);
-    __int128 answer = best.value + static_cast<__int128>(low) * r;
-    cout << to_string_i128(answer) << '\n';
+    __int128 ans = relaxed_nonadjacent(b, lo).value + (__int128)lo * r;
+    cout << (long long)ans << '\n';  // at most (N - 1) * 10^9 < 2^63
     return 0;
 }

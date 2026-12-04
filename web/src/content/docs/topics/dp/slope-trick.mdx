@@ -1,255 +1,657 @@
 ---
 title: "Slope Trick"
-description: "Slope trick: run a DP over a convex piecewise-linear function by storing only its breakpoints in heaps, with lazy shifts and the current minimum."
+description: "Run a DP whose state is one convex piecewise-linear function f(x) of an integer coordinate by storing only its breakpoints: two heaps with lazy offsets and the current minimum. Hinges max(0, x − a), |x − a|, prefix minima and sliding-window minima each cost O(log n); proofs, reconstruction of a minimizer, slope clamping, weighted hinges and merging on trees."
 level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 40
+fullMinutes: 95
 prerequisites:
   - topics/dp/foundations
   - topics/data-structures/heaps-and-ordered-sets
 related:
   - topics/dp/cht-li-chao
   - topics/dp/lagrangian-relaxation
+  - topics/dp/monge-smawk
+  - topics/foundations/selection-median-finding
+  - topics/data-structures/pairing-leftist-heap
+  - topics/advanced/optimization-and-duality
+templates:
+  - templates/dp/slope-trick-basic.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (wave 4f), pageType technique. Correctness fixes: (1) the old page described the left heap as 'too-far-right breakpoints' and never stated what the heaps represent; the page now states and proves the exact invariant f(x) = min_f + Σ_L max(0, l − x) + Σ_R max(0, x − r) with max L ≤ min R, and proves every operation from it (the hinge identity, the window-minimum shift, prefix minimum = clear R); (2) the old seeding rule 'enough copies' is made exact: more copies than later hinge updates, with the proof that the wall never tips (Why It Works); (3) the template gained prefix_min, suffix_min, add_const, value_at and isotonic_l1_fit (the old one could not express the CF 13C / 713C / P4331 family the page named), and its test now checks every value of f, not only the minimum, plus seeded starts; (4) the old 'Absolute Minima is a lighter median route' is kept and explained as the special case 'only |x − a| + b'; (5) the ladder had ARC163 F (a counting problem, not slope trick): removed. Kept from the old page: the four operations, the two heaps with lazy offsets, Snuketoon as the flagship, the anti-cues (CHT, D&C DP, Knuth, Lagrangian), Absolute Minima and ABC406 G, the hot sheet link. Added: overview figure, 7 step figures, counterexample figure (min of two valleys), visualizer SlopeTrickViz (geometry engine, runs the template's lines, 12 steps on Snuketoon sample 1), Going Deeper with prefix minimum and reconstruction (template function isotonic_l1_fit; CF 713C solved with kit; Luogu P4331 is owned by the Pairing / Leftist Heap note and linked), slope clamping (ABC406 G), weighted hinges, CF 1534G, CF 865D, merging on trees (APIO 2016 Fireworks), real coordinates. Every number in viz/slope-trick/slope-trick.test.ts. Kits: snuketoon (12 edge, 3 max shapes, 0.3-0.7 s), sonyaandproblemwihtoutalegend (CF 713C: 12 edge, 3 max shapes at n = 3000, under 0.01 s); template test: 3000 random operation lists against a table of f, 2000 seeded runs, 3000 isotonic fits against a DP. Injected bugs caught: template: the left-hinge comparison reversed, push_left without the lazy offset, prefix_min clearing L (all by the stress test); snuketoon: add_left += d (edge 2), D swapped (edge 1), int min_f (edge 3), one seed copy (edge 8); 713C: no a − i shift (edge 1), no push after the pop (edge 2), int cost (edge 9); template: reconstruction b_i = opt_i (isotonic test). An int input value is NOT a bug (2·10^9 fits in int32); the page does not claim it. VNOJ: none (no VNOI Wiki article on slope trick in data/vnoj-index.json). Statements: AtCoder ABC217 H, ABC127 F and ABC406 G read on atcoder.jp; Luogu P3642 and Codeforces 13C, 713C, 865D, 1534G checked against the teacher's saved statements (2026-12-03); CF ratings from the API. Open questions: tiers of the AtCoder and Luogu problems are by feel."
 ---
 
-This lane is about one narrow optimization pattern:
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import SlopeTrickViz from '~/components/viz/slope-trick/SlopeTrickViz.svelte';
+import { slopeDemo, overviewDemo, counterDemo, workedSteps } from '~/components/viz/slope-trick/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- the DP state is a convex piecewise-linear function `f(x)`
-- each transition adds one simple convex hinge like `max(0, x - a)` or `max(0, a - x)`
-- and sometimes the minimizer interval may slide by a bounded amount
+export const W = workedSteps();
 
-The point is not "advanced heaps for no reason."
+*Core route (40 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (95 min):* the whole page.
 
-The point is that many one-dimensional convex DPs can be updated online if we store only:
-
-- the current minimum value
-- the breakpoints where the slope changes
-- and lazy offsets for how those breakpoints shift
-
-This page is not about generic convex optimization.
-
-It is about the exact contest lane that sits next to:
-
-- [DP Foundations](../foundations/)
-- [Convex Hull Trick / Li Chao Tree](../cht-li-chao/)
-- the later follow-up lane `Lagrangian Relaxation / Aliens Trick`
+Some DPs keep, for every coordinate $x$, the best cost of ending at $x$: a whole function $f(x)$ over a huge range. When every step only adds a "hinge" like $\max(0, x - a)$ or lets the minimum slide, $f$ stays **convex and piecewise linear**, and it is enough to store the points where its slope changes.
+**Slope trick** keeps those breakpoints in two heaps, with lazy offsets and the current minimum: each step costs $O(\log n)$ instead of a pass over all $x$.
 
 ## At A Glance
 
-- **Use when:** the DP over one integer coordinate stays convex and piecewise linear, and every step adds one hinge penalty or widens the minimizer interval
-- **Core worldview:** maintain the convex function itself through its slope-change points, not the full DP table
-- **Main tools:** two heaps of breakpoints, lazy offsets, current minimum value, operations like `add max(0, x-a)`, `add max(0, a-x)`, `add |x-a|`, and `shift_min`
-- **Typical complexity:** `O(log n)` per local update
-- **Main trap:** reaching for slope trick before checking whether the problem is really just median maintenance, or whether the transition is actually affine and wants [CHT / Li Chao](../cht-li-chao/)
+- **Use when:**
+  - the DP state is "best cost if I end at position / value $x$" for one integer coordinate, and every step adds a convex penalty: "takes $X - p$ damage if $p \lt X$", "pay $|x - a_i|$ to change $a_i$ into $x$", "cost $|$new value $-$ old value$|$";
+  - between steps the position may move: "moves at most 1 per second" ($\min$ over $|y - x| \le d$), "can only increase" (prefix minimum), "move right by 0 to $d$";
+  - the target is a monotone sequence: "make the array non-decreasing / strictly increasing with the fewest $\pm 1$ operations" ([Variants](#prefix-minimum-monotone-sequences-and-reconstruction));
+  - editorials say "convex function", "slope changes", "breakpoints", "two priority queues".
+- **Do not use when:**
+  - the transition is $\min_j (m_j x + b_j)$ over earlier states: previous states are lines, use [CHT / Li Chao](../cht-li-chao/);
+  - the bottleneck is choosing a split point $j$ for every $i$ in a partition DP: [Divide And Conquer DP](../divide-and-conquer-dp/), [Knuth Optimization](../knuth-optimization/) or [Monge / SMAWK](../monge-smawk/);
+  - "exactly $K$ items / segments" is the expensive dimension: penalize the count with [Lagrangian Relaxation / Aliens Trick](../lagrangian-relaxation/);
+  - the state becomes non-convex (a minimum of two choices, a capped penalty $\min(|x - a|, c)$): two heaps cannot store it ([counterexample](#counterexample-a-minimum-of-two-valleys));
+  - you only add $|x - a| + b$ and ask for the minimizer: two balanced heaps of a running median are enough ([Variants](#only-absolute-values-a-running-median)).
+- **Key idea:** a convex piecewise-linear $f$ with integer slopes is $f(x) = \text{min}_f + \sum_{l \in L} \max(0, l - x) + \sum_{r \in R} \max(0, x - r)$ with $\max L \le \min R$. Store $L$ in a max-heap, $R$ in a min-heap: adding a hinge compares it with one heap top, moves one breakpoint, and raises $\text{min}_f$ by the part that cuts the flat bottom; a sliding window minimum only shifts the heaps (lazy offsets).
+- **Complexity:** $O(\log n)$ time per hinge, $O(1)$ per shift and amortized per prefix / suffix minimum, $O(n)$ memory for $n$ breakpoints; Snuketoon at $N = 2 \cdot 10^5$: about $7.7 \cdot 10^6$ heap steps and 5 MB ([numbers](#how-far-it-scales)).
+- **Template:** [slope-trick-basic.cpp](#the-template): `SlopeTrick` with `add_x_minus_a`, `add_a_minus_x`, `add_abs`, `add_const`, `prefix_min`, `suffix_min`, `shift_min(dl, dr)`, `expand_argmin_by(d)`, `seed_argmin_point(a, copies)`, `min_value`, `argmin_interval`, `value_at`, and `isotonic_l1_fit(a)` (0-based `vector`). No array indexing: $x$ is an integer coordinate, values are `long long`.
+- **Main trap:** swapping the two one-sided hinges, pushing a coordinate into a heap without subtracting its lazy offset, and a start point seeded with too few copies ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. recognize a DP whose state is a convex piecewise-linear function of one coordinate;
+  2. translate each step into hinge additions, shifts and prefix / suffix minima, and code it with two heaps;
+  3. prove that the two heaps represent $f$ exactly and that each operation keeps the representation;
+  4. (Going Deeper) recover an optimal sequence, clamp slopes for "move at cost $C$ per unit", handle weighted hinges and merge functions on a tree.
 
-Strong contest signals:
+## Before You Start
 
-- `dp_i(x)` is the minimum cost to end at coordinate / value `x`
-- each new event adds a one-sided damage or penalty like `max(0, X-x)` or `max(0, x-X)`
-- movement between states creates a transition like `min_{|y-x| <= d} f(y)`
-- editorials talk about a convex function, slope changes, breakpoints, or two heaps
+- **DP over a coordinate** ([DP Foundations](../foundations/)): a state $f_i(x)$ = best cost after $i$ steps, ending at $x$; a transition reads $f_{i-1}$ near $x$.
+- **Heaps** ([Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)): `priority_queue` is a max-heap; `greater<>` makes a min-heap; top, push, pop in $O(\log n)$.
+- **Convex functions:** a function on integers is convex when its slopes $f(x + 1) - f(x)$ never decrease. A sum of convex functions is convex. A convex function has an interval of minimizers.
+- **The median minimizes $\sum |x - a_i|$** ([Selection / Median Finding](../../foundations/selection-median-finding/)): this page's first example.
 
-Strong anti-cues:
+**Can you start?** If one of these is hard, read the linked page first.
 
-- the transition is `min_j(m_j x + b_j)` over previous states -> [Convex Hull Trick / Li Chao Tree](../cht-li-chao/)
-- you only ever add `|x-a| + b` and query the smallest minimizer -> often a lighter median-maintenance route is enough
-- the real bottleneck is one partition split or interval split -> [Divide and Conquer DP](../divide-and-conquer-dp/) or [Knuth Optimization](../knuth-optimization/)
-- you are tuning a penalty parameter over counts / resources, not maintaining one convex function in `x`
-- **Practice ladder:** [Slope Trick Ladder](../../../practice/ladders/dp/slope-trick/)
+1. What are the slopes of $|x - 1| + |x - 4|$ left of 1, between 1 and 4, and right of 4? Where is its minimum?
+2. A `priority_queue<long long>` holds 3, 7, 5. What is `top()` after one `pop()`?
+3. Is $\min(|x|, |x - 6|)$ convex?
 
-## Prerequisites
+<Hint title="Answers">
+1. $-2$, $0$, $+2$; the minimum 3 is reached on the whole interval $[1, 4]$ (Convex functions above).
+2. 5: the max-heap pops 7 first ([Heaps](../../data-structures/heaps-and-ordered-sets/)).
+3. No: its slope goes from $+1$ back to $-1$ at $x = 3$ (the [counterexample](#counterexample-a-minimum-of-two-valleys) of this page).
+</Hint>
 
-- [DP Foundations](../foundations/)
-- [Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)
+**Key terms**
 
-Helpful neighboring topics:
+- **convex piecewise-linear function:** a function made of straight pieces whose slope never decreases from left to right.
+- **breakpoint:** a point where the slope changes; a breakpoint of multiplicity $k$ raises the slope by $k$.
+- **hinge:** the function $\max(0, x - a)$ (right hinge) or $\max(0, a - x)$ (left hinge); $|x - a|$ is both.
+- **minimizer interval (flat bottom):** the set $[\max L, \min R]$ where $f$ reaches its minimum $\text{min}_f$.
+- **lazy offset:** a number added to every element of a heap without touching them (`add_left`, `add_right`).
+- **sliding window minimum:** $g(x) = \min_{y \in [x - d_r,\, x - d_l]} f(y)$: "from $y$ you may move by $d_l$ to $d_r$".
+- **prefix minimum:** $g(x) = \min_{y \le x} f(y)$.
 
-- [Convex Hull Trick / Li Chao Tree](../cht-li-chao/)
-- [Lagrangian Relaxation / Aliens Trick](../lagrangian-relaxation/) when the real move is penalizing a count dimension rather than maintaining one convex piecewise-linear state
+## Motivating Problem: Snuketoon
 
-## Problem Model And Notation
+> Snuke stands at point 0 of a number line at time 0 and moves at most 1 per second (left, right, or stay). $N$ water shots come at times $T_1 \lt T_2 \lt \dots \lt T_N$. Shot $i$ with $D_i = 0$ hits him for $X_i - p$ if he is at $p \lt X_i$; with $D_i = 1$ it hits him for $p - X_i$ if $p \gt X_i$. Minimize the total damage.
+> Limits: $1 \le N \le 2 \cdot 10^5$, $1 \le T_i \le 10^9$, $-10^9 \le X_i \le 10^9$, all integers. Time limit 2 s.
 
-The canonical setup is:
+This is AtCoder ABC217 H [Snuketoon](https://atcoder.jp/contests/abc217/tasks/abc217_h). Input: $N$, then $N$ lines `T D X`; output one integer.
+
+| Sample input | Sample output |
+| --- | --- |
+| `3`<br />`1 0 3`<br />`3 1 0`<br />`4 0 6` | `7` |
+
+By hand (the official explanation): go to 1 at $t = 1$ (damage $3 - 1 = 2$), back to 0 by $t = 3$ (no damage, $0 \le 0$), to 1 at $t = 4$ (damage $6 - 1 = 5$): total 7.
+
+## From Brute Force To The Idea
+
+### Notation
+
+$f_i(x)$ = the least damage of the first $i$ shots, standing at $x$ at time $T_i$; $f_0(0) = 0$ and $f_0(x) = +\infty$ for $x \ne 0$. With $d_i = T_i - T_{i-1}$ ($T_0 = 0$):
 
 $$
-f_i(x) = \text{best value after processing the first } i \text{ events and ending at } x.
+f_i(x) = \min_{|y - x| \le d_i} f_{i-1}(y) \;+\; \begin{cases} \max(0, X_i - x) & D_i = 0, \\ \max(0, x - X_i) & D_i = 1. \end{cases}
 $$
 
-The function stays convex and piecewise linear over integer `x`.
+The answer is $\min_x f_N(x)$.
 
-The exact starter in this repo is built around four operations:
+### Brute Force
 
-1. add a right hinge:
+Store $f$ on every reachable position $x \in [-T_N, T_N]$ and step one second at a time (each $x$ takes the minimum of its three neighbors), or one shot at a time with a sliding window minimum. That is $(2T_N + 1)$ values per step: up to $2 \cdot 10^9$ values, $N \cdot 2 \cdot 10^9 = 4 \cdot 10^{14}$ operations. It is the kit's brute force when $T_N \le 3000$.
 
-$$
-f(x) \leftarrow f(x) + \max(0, x-a)
-$$
+### The Observation
 
-2. add a left hinge:
+Look at the *shape* of $f_i$, not its values:
 
-$$
-f(x) \leftarrow f(x) + \max(0, a-x)
-$$
+- $f_0$ is a single point, a convex function (with $+\infty$ outside);
+- the window minimum of a convex function is convex: the left side slides left by $d$, the right side slides right by $d$, and the flat bottom widens by $2d$;
+- adding a hinge keeps convexity.
 
-3. add an absolute-value penalty:
+So every $f_i$ is convex and piecewise linear with integer slopes. Such a function is fixed by its minimum value and its **breakpoints**:
 
 $$
-f(x) \leftarrow f(x) + |x-a|
+f(x) = \text{min}_f + \sum_{l \in L} \max(0, l - x) + \sum_{r \in R} \max(0, x - r), \qquad \max L \le \min R .
 $$
 
-4. widen the minimizer interval:
+$L$ holds the breakpoints left of the flat bottom (each one adds 1 to the steepness on its left), $R$ those right of it. Keep $L$ in a max-heap and $R$ in a min-heap: their tops are the two ends of the bottom, and every operation of the DP touches only those tops ([Why It Works](#why-it-works)).
+
+<GeometryFrame demo={overviewDemo} lang="en" />
+
+What to notice: five stored numbers and $\text{min}_f$ describe the function on the whole line. The slope is $-|L|$ at the far left and $+|R|$ at the far right, and it changes only at the purple points.
+
+### How Far It Scales
+
+Counts at the limits of Snuketoon ($T_N$ up to $10^9$), with 1 second ≈ $3 \cdot 10^8$ simple steps. Slope trick does at most two heap operations per shot on heaps of at most $2(N + 10) + N$ values.
+
+| $N$ | brute force, $N \cdot 2T_N$ with $T_N = 10^9$ | 1 s? | slope trick, $2N \log_2 3N$ | 1 s? |
+| --- | --- | --- | --- | --- |
+| $10^3$ | $2 \cdot 10^{12}$ | no | $2.3 \cdot 10^4$ | yes |
+| $10^5$ | $2 \cdot 10^{14}$ | no | $3.6 \cdot 10^6$ | yes |
+| $2 \cdot 10^5$ | $4 \cdot 10^{14}$ | no | $7.7 \cdot 10^6$ | yes |
+| $10^6$ | $2 \cdot 10^{15}$ | no | $4.3 \cdot 10^7$ | yes |
+
+- **Memory:** $2(N + 10) + N = 600\,020$ breakpoints of 8 bytes at $N = 2 \cdot 10^5$: 4.8 MB (up to twice that while a `vector` grows), far below 1024 MiB.
+- **Values:** one shot costs at most $|X_i| + T_i \le 2 \cdot 10^9$, the answer at most $4 \cdot 10^{14}$: `long long` (the third official sample, 4999999997, already exceeds 32 bits).
+- **Measured:** the kit's max tests ($N = 2 \cdot 10^5$) run in 0.3–0.7 s on this machine, most of it reading input.
+
+## Worked Example, Step By Step
+
+The official sample: shots $(T, D, X) = (1, 0, 3), (3, 1, 0), (4, 0, 6)$. As operations of the template: `start 0; widen 1; ax 3; widen 2; xa 0; widen 1; ax 6` (`ax a` adds $\max(0, a - x)$, `xa a` adds $\max(0, x - a)$). The pictures show $f$ with the heaps beside it; the start point is seeded with 4 copies (one more than the three hinges).
+
+### Step 1: The Start Point
+
+<GeometryFrame demo={slopeDemo} step={W.seed} lang="en" />
+
+What to notice: "$f = 0$ at 0, $+\infty$ elsewhere" is stored as slopes $\pm 4$; three hinges can lower a slope by at most 3, so the walls never become flat ([why](#why-the-seed-works)).
+
+### Step 2: One Second Of Movement
+
+<GeometryFrame demo={slopeDemo} step={W.widen1} lang="en" />
+
+What to notice: no heap element changed. `add_left` became $-1$ and `add_right` $+1$, so every left breakpoint reads one less, every right one reads one more, and the bottom is $[-1, 1]$.
+
+### Step 3: Shot 1 Cuts The Bottom
+
+<GeometryFrame demo={slopeDemo} step={W.cut1} lang="en" />
+
+What to notice: the hinge $\max(0, 3 - x)$ is positive on the whole bottom $[-1, 1]$; its cheapest point there is the right end 1, where it costs $3 - 1 = 2$. That is exactly how much $\text{min}_f$ rises.
+
+### Step 4: One Breakpoint Changes Sides
+
+<GeometryFrame demo={slopeDemo} step={W.move1} lang="en" />
+
+What to notice: 3 goes into $R$ and the old top 1 of $R$ moves to $L$. The bottom shrinks to the single point $[1, 1]$: standing at 1 at time 1 is the only way to pay 2.
+
+### Step 5: Two Seconds Of Movement
+
+<GeometryFrame demo={slopeDemo} step={W.widen2} lang="en" />
+
+What to notice: the bottom $[1, 1]$ widens to $[-1, 3]$; the slope pattern is unchanged, only shifted.
+
+### Step 6: The Last Shot
+
+<GeometryFrame demo={slopeDemo} step={W.cut3} lang="en" />
+
+What to notice: shot 2 (`xa 0`, steps 6 and 7 of the player) did not cut the bottom: it starts at 0, right of the left end $-1$, so $\text{min}_f$ stayed 2. After one more second the bottom is $[-2, 1]$ and shot 3 needs $6 - 1 = 5$ more.
+
+### Step 7: The Answer
+
+<GeometryFrame demo={slopeDemo} step={W.done} lang="en" />
+
+What to notice: $\text{min}_f = 7$, the official answer, reached for any final position in $[1, 4]$. The program never built a table of $f$.
+
+## Guided Exercise
+
+The player runs the template's `SlopeTrick` on a list of operations: `start a`, `xa a` ($+\max(0, x - a)$), `ax a` ($+\max(0, a - x)$), `abs a`, `widen d`, `shift dl dr`, `pmin`, `smin`, separated by semicolons. It opens on the worked example.
+
+<SlopeTrickViz client:visible lang="en" />
+
+1. On the worked example, before step 3: how much does $\text{min}_f$ rise, and why is it not $3 - (-1) = 4$?
+2. Enter `abs 4; abs 1`. Predict $\text{min}_f$ and the bottom.
+3. Enter `abs 2; abs 5; abs 9`. Predict $\text{min}_f$ and the bottom. Which element of the input is the answer's position?
+4. Enter `abs 3; widen 2; xa 1`. Does the last hinge raise the minimum?
+5. Enter Snuketoon's second sample as operations, `start 0; widen 1; ax 1; widen 5; xa 1; widen 2; ax -1`. Predict the answer before playing.
+
+<Hint title="Check 1">
+It rises by 2: the hinge $\max(0, 3 - x)$ is cheapest at the right end of the bottom, $x = 1$; the comparison is with the top of $R$, not of $L$.
+</Hint>
+
+<Hint title="Check 2">
+$\text{min}_f = 3$ on $[1, 4]$: between the two points the slopes $-1$ and $+1$ cancel.
+</Hint>
+
+<Hint title="Check 3">
+$\text{min}_f = 7$ at $[5, 5]$: the median of 2, 5, 9 ([Variants](#only-absolute-values-a-running-median)).
+</Hint>
+
+<Hint title="Check 4">
+No. After `abs 3; widen 2` the bottom is $[1, 5]$; $\max(0, x - 1)$ is 0 at $x = 1$, so $\text{min}_f$ stays 0 and the bottom shrinks to $[1, 1]$.
+</Hint>
+
+<Hint title="Check 5">
+0 (the official answer): stand at 1 at $t = 1$, at 1 at $t = 6$, at $-1$ at $t = 8$. The player shows 12 steps.
+</Hint>
+
+## Why It Works
+
+### The Invariant
+
+At every moment
 
 $$
-f(x) \leftarrow \min_{y \in [x-r,\,x-l]} f(y)
+f(x) = \text{min}_f + \sum_{l \in L} \max(0, l - x) + \sum_{r \in R} \max(0, x - r), \qquad \max L \le \min R,
 $$
 
-The starter exposes the widening step as `shift_min(delta_left, delta_right)`, meaning:
+where the true breakpoint value of a heap element $v$ is $v$ plus its heap's lazy offset. On $[\max L, \min R]$ every term is 0, so $\text{min}_f$ is the minimum and that interval is the set of minimizers (an empty heap means the bottom extends to $\mp\infty$). Each operation below keeps this form.
 
-- every minimizing point `x` may move to the interval `[x + delta_left, x + delta_right]`
+**Right hinge** ($+\max(0, x - a)$, `add_x_minus_a`). Let $l_0 = \max L$.
+If $a \ge l_0$: push $a$ into $R$; $\max L \le a$ still holds and $\text{min}_f$ is unchanged (the template pushes $a$ into $L$ and pops it straight back to $R$, the same result).
+If $a \lt l_0$: for every $x$,
 
-The common movement relaxation `|y-x| <= d` is therefore:
+$$
+\max(0, l_0 - x) + \max(0, x - a) = (l_0 - a) + \max(0, a - x) + \max(0, x - l_0)
+$$
 
-```text
-shift_min(-d, +d)
+(check the three ranges $x \le a$, $a \le x \le l_0$, $x \ge l_0$: both sides are $l_0 - x$, $l_0 - a$, $x - a$). So replace $l_0$ by $a$ in $L$, put $l_0$ into $R$, and add $l_0 - a$ to $\text{min}_f$. The new $\max L \le l_0 \le \min R$. This is exactly lines 45–47 of the template. $\square$
+
+**Left hinge** ($+\max(0, a - x)$) is the mirror image with $r_0 = \min R$: $\text{min}_f$ rises by $\max(0, a - r_0)$.
+
+**Window minimum** ($g(x) = \min_{y \in [x - d_r,\, x - d_l]} f(y)$, $d_l \le d_r$, `shift_min`). With the bottom $[l_0, r_0]$: for $x \le l_0 + d_l$ the window's best point is its right end, $g(x) = f(x - d_l)$; for $x \ge r_0 + d_r$ it is the left end, $g(x) = f(x - d_r)$; in between the window meets the bottom, $g(x) = \text{min}_f$. So every element of $L$ moves by $d_l$ and every element of $R$ by $d_r$, and $\max L \le \min R$ still holds because $d_l \le d_r$. Adding $d_l$ to `add_left` and $d_r$ to `add_right` does it in $O(1)$. $\square$
+
+**Prefix minimum** ($g(x) = \min_{y \le x} f(y)$): $g = f$ left of $r_0$ and $g = \text{min}_f$ right of it: drop every element of $R$. **Suffix minimum** drops $L$.
+
+Each heap operation is $O(\log n)$; a clear is $O(\text{size})$ but every breakpoint is pushed once and cleared at most once.
+
+### Why The Seed Works
+
+"$f = 0$ at $x_0$, $+\infty$ elsewhere" is not a finite convex function, so the template stores $k$ copies of $x_0$ in both heaps instead: $k\,|x - x_0|$. A hinge changes every slope by at most 1 and a shift moves slopes without changing them, so after $h$ hinges the slope outside the reachable interval still has absolute value at least $k - h \ge 1$ when $k \gt h$. Then no point outside the reachable interval can be a minimizer or tie with one, and on the reachable interval the two functions agree exactly (the extra terms are 0 there). Snuketoon uses $k = N + 10$. The template test checks the seeded values against a table with real $+\infty$.
+
+### Counterexample: A Minimum Of Two Valleys
+
+The representation needs the slopes to grow at every breakpoint. A DP that takes the **minimum** of two convex options breaks it:
+
+<GeometryFrame demo={counterDemo} lang="en" />
+
+What to notice: $g(x) = \min(2|x|, 2|x - 6|)$ (stand near 0 or near 6) has slope $+2$ just left of 3 and $-2$ just right of it. No choice of $L$ and $R$ produces a falling slope, and "compare with the heap top" would see only one valley. Capped penalties $\min(|x - a|, c)$ fail the same way. Such DPs need the full table, or another structure (a segment tree over $x$).
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/dp/slope-trick-basic.cpp" mark="43-48,50-55,63-66,73-78,83-88,106-110" />
+
+- **Lines 43–48 (`add_x_minus_a`):** compare $a$ with the top of $L$, the left end of the bottom, and raise `min_f` by the part of the hinge that is positive there; push $a$ into $L$ and move the larger of the two to $R$.
+- **Lines 50–55 (`add_a_minus_x`):** the mirror image against the top of $R$. `add_abs(a)` calls both.
+- **Lines 63–66 (`prefix_min`):** the right side becomes flat: clear $R$. `suffix_min` clears $L$.
+- **Lines 73–78 (`shift_min`):** only the lazy offsets change; `expand_argmin_by(d)` is `shift_min(-d, d)`.
+- **Lines 83–88 (`seed_argmin_point`):** the start "$f = 0$ at $a$" as copies of $a$ in both heaps; use more copies than later hinges ([why](#why-the-seed-works)).
+- **Lines 106–110:** every push subtracts the heap's offset and every read adds it back, so a stored value never has to change.
+
+`min_value()` is $\text{min}_f$, `argmin_interval()` returns the bottom (with $\pm 10^{18}$ for an empty side), and `value_at(x)` evaluates $f$ in $O(n)$ by copying the heaps; use it for a final answer like "$f(0)$", not inside a loop.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/dp/slope-trick/snuketoon.cpp" mark="88-103" />
+
+Notes: the solution carries the template's struct (without the unused members). Movement comes before the shot: first widen by $T_i - T_{i-1}$, then add the hinge. $D_i = 0$ hurts positions left of $X_i$, so it is the **left** hinge $\max(0, X_i - x)$ (`add_a_minus_x`). The answer is `min_f`, a `long long`.
+
+## Common Mistakes
+
+1. **The two hinges swapped.** "Damage $X - p$ when $p \lt X$" is $\max(0, X - x)$, the left hinge.
+
+   ```cpp
+   if (d == 0) st.add_x_minus_a(x);   // should be add_a_minus_x(x)
+   ```
+
+   Tiny test: sample 1 prints 0 instead of 7 (kit edge case 1).
+
+2. **A coordinate pushed without its lazy offset.**
+
+   ```cpp
+   void push_left(long long x) { left.push(x); }   // should be left.push(x - add_left)
+   ```
+
+   Tiny test: `start 0; widen 2; xa 1`: the pushed 1 is stored raw and read back as $1 + (-2) = -1$; the template stress test fails on its first list with a hinge after a shift.
+
+3. **The start point not seeded, or seeded with one copy.** Without a seed $f_0 = 0$ everywhere: Snuke may start anywhere. With one copy, the walls tip after one hinge.
+
+   ```cpp
+   st.seed_argmin_point(0, 1);   // should be more copies than hinges, e.g. n + 10
+   ```
+
+   Tiny test: 2000 shots at $T_i = i$ all with $D = 0$, $X = 10^9$ (kit edge case 8): with one copy the function "teleports" to the far side.
+
+4. **A 32-bit minimum.** The answer reaches $4 \cdot 10^{14}$.
+
+   ```cpp
+   int min_f = 0;   // should be long long
+   ```
+
+   Tiny test: the third official sample, answer 4999999997 (kit edge case 3).
+
+5. **A wrong window sign.** "Moves at most $d$" is `shift_min(-d, d)`; `shift_min(d, d)` moves every minimizer exactly $d$ to the right, and `add_left += d` instead of `-= d` shrinks the bottom.
+
+   Tiny test: the second official sample (kit edge case 2).
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to slope trick.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Snuketoon (motivating) | DP over every reachable position, one second at a time, $O(T_N^2)$ | 12 |
+| Codeforces 713C ([Variants](#prefix-minimum-monotone-sequences-and-reconstruction)) | DP over the values $a_j - j$ with prefix minima, $O(n^2)$ | 12 |
+
+<CodeFromFile path="solutions/dp/slope-trick/snuketoon.gen.cpp" mark="9-21" />
+
+The marked lines are the edge list (all with $T_N \le 3000$, so the brute force runs on them). Small inputs have $N \le 8$, $T_N \le 25$, $|X| \le 10$; max inputs have $N = 2 \cdot 10^5$: random times and positions over the full range, $X = \pm 10^9$ alternating with $T_i = i$ (every shot cuts the bottom), and $|X| \le 5$ (many equal breakpoints).
+
+<CodeFromFile path="solutions/dp/slope-trick/snuketoon.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh snuketoon 500` in `solutions/dp/slope-trick` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/dp/slope-trick-basic.cpp templates/dp/slope-trick-basic.test.cpp solutions/dp/slope-trick --max 3` from the repo root.
+The template test compares `min_value`, `argmin_interval` and `value_at` at every point of a table of $f$ after each of 1–12 random operations (3000 lists, all seven operations), and checks seeded starts against a table with real $+\infty$.
+
+**What the kit caught.** With bugs injected on purpose: in the template, the right-hinge comparison written as `a - top_left()`, `push_left` without the offset (mistake 2) and `prefix_min` clearing $L$ all failed the template stress test; in Snuketoon, swapped hinges (mistake 1) failed edge case 1, `add_left += d` (mistake 5) edge case 2, an `int` minimum (mistake 4) edge case 3, and one seed copy (mistake 3) edge case 8; in 713C, the missing $a_i - i$ shift failed edge case 1, forgetting to push $a$ back after the pop failed edge case 2, and an `int` cost failed edge case 9; in the template, a reconstruction without the minimum ($b_i = o_i$) failed the `isotonic_l1_fit` test.
+
+**When a test fails,** print $\text{min}_f$, the two heaps (with offsets added) and `value_at` on a few points after each operation, next to the brute-force table; the first operation where they differ names the bug. Check $\max L \le \min R$ after every step.
+
+**Edge-case checklist for slope trick:**
+
+- one event; an event that does not touch the bottom (answer unchanged) and one that cuts it;
+- the start point with the walls tested (a long run of events pulling one way);
+- huge coordinates ($\pm 10^9$) and answers above $2^{31}$;
+- events at consecutive times (window 1) and a long gap (wide window);
+- equal breakpoints (many events at the same $a$);
+- for monotone-sequence problems: all equal, already sorted, reverse sorted, strict vs non-strict.
+
+The two generators cover every item.
+
+## Going Deeper
+
+This layer covers prefix minima and monotone sequences with the reconstruction of an optimal sequence, the running-median special case, slope clamping for "move at cost $C$ per unit", weighted and real-valued breakpoints, the shift form of other problems (CF 1534G), the heap greedy of CF 865D, merging functions on a tree, and where the technique comes from.
+
+## Variants
+
+### Prefix Minimum, Monotone Sequences And Reconstruction
+
+"Change $a_1..a_n$ into a non-decreasing $b$ with the least $\sum |a_i - b_i|$" (Codeforces 13C). Let $f_i(x)$ = least cost of the first $i$ terms with $b_i = x$:
+
+$$
+f_i(x) = |x - a_i| + \min_{y \le x} f_{i-1}(y).
+$$
+
+So each step is `prefix_min()` then `add_abs(a_i)`. After a prefix minimum $R$ is empty, so `add_abs` reduces to three lines on $L$ alone:
+
+```cpp
+L.push(a);
+if (L.top() > a) { cost += L.top() - a; L.pop(); L.push(a); }
 ```
 
-## Why Two Heaps Are Enough
+(the right hinge cuts by $\max L - a$ when $a \lt \max L$ and sends $\max L$ to $R$, where the next prefix minimum drops it; the left hinge then only moves $a$ through). **Strictly increasing** (Codeforces 713C, Luogu P4331): $z_1 \lt z_2 \lt \dots$ over integers is $b_i = z_i - i$ non-decreasing, so run the same on $a_i = t_i - i$.
 
-The function is convex, so its slope only changes at breakpoint positions.
+**Reconstruction.** Let $o_i$ = the top of $L$ after step $i$ (a minimizer of $f_i$). Set $b_n = o_n$ and, going back, $b_i = \min(o_i, b_{i+1})$. Proof: $f_n$ is minimized at $b_n$. Given $b_{i+1}$, the best $b_i$ minimizes the convex $f_i$ over $y \le b_{i+1}$; $f_i$ is non-increasing up to its minimizer $o_i$, so the best $y$ is $\min(o_i, b_{i+1})$. $\square$
 
-We keep:
+The template ships both halves as `isotonic_l1_fit(a)` (0-based; it returns the cost and one optimal non-decreasing $b$):
 
-- a max-heap for breakpoints on the left side
-- a min-heap for breakpoints on the right side
-- lazy offsets for both heaps
-- the current minimum value `min_f`
+<CodeFromFile path="templates/dp/slope-trick-basic.cpp" mark="127-142" />
 
-The heaps encode the current minimizer interval:
+Codeforces 713C *Sonya and Problem Wihtout a Legend* ($n \le 3000$, $1 \le a_i \le 10^9$, strictly increasing, cost only) is solved in this page's kit with the three-line loop on $a_i - i$: samples 9 and 12. Luogu P4331 [BalticOI 2004] *Sequence* ($n \le 10^6$, $0 \le t_i \le 2 \cdot 10^9$, 1 s, print the cost and one optimal $z$) is `isotonic_l1_fit` on $t_i - i$ plus $i$ added back; on its sample `9 4 8 20 14 15 18` the cost is 13 (template test). Its solved note, with the pool-adjacent-violators solution on leftist heaps, is on [Pairing / Leftist Heap](../../data-structures/pairing-leftist-heap/).
 
-- left boundary = top of the left heap after its lazy offset
-- right boundary = top of the right heap after its lazy offset
+**Pitfall:** several sequences are optimal; a judge for the sequence needs a checker. **Pitfall:** the cost exceeds 32 bits: $10^9$ three times then 1 three times costs 3000000006 (713C kit edge case 9); the values themselves fit in `int` ($2 \cdot 10^9 \lt 2^{31}$).
 
-When we add a hinge:
+### Only Absolute Values: A Running Median
 
-- if the hinge does not cut through the minimizer interval, `min_f` stays the same
-- otherwise, the function minimum rises by exactly how far the hinge cuts past the interval boundary
+AtCoder ABC127 F *Absolute Minima*: updates $f(x) \mathrel{+}= |x - a| + b$, queries "smallest minimizer and the minimum". With no shift and no one-sided hinge, $L$ and $R$ always hold the smaller and the larger half of all $a$'s (each update adds one point to each heap), the smallest minimizer is $\max L$, and $\text{min}_f$ grows by $b$ plus the cut. That is the classic two-heap running median; the template does it with `add_abs(a); add_const(b);` and `argmin_interval().first`.
 
-That is why each update is just:
+### Slope Clamping: Moving At Cost C Per Unit
 
-- compare against one heap top
-- move one breakpoint across heaps
-- update `min_f`
-
-## Core Invariants
-
-## 1. `min_f` Is The Current Global Minimum
-
-We do not reconstruct the whole function value table.
-
-We only maintain the minimum value itself, and how the breakpoint multiset changes around that minimum.
-
-## 2. The Left Heap Tracks "Too-Far-Right" Breakpoints
-
-After lazy offsets are restored, the left heap top is the greatest breakpoint still relevant on the left side of the minimizer interval.
-
-When `max(0, x-a)` is added, this left boundary decides whether the minimum must rise.
-
-## 3. The Right Heap Tracks "Too-Far-Left" Breakpoints
-
-Symmetrically, the right heap top is the smallest breakpoint still relevant on the right side.
-
-When `max(0, a-x)` is added, this right boundary decides whether the minimum must rise.
-
-## 4. `shift_min` Moves Breakpoints Lazily
-
-If the transition only widens where the minimizer may live, we do not touch every breakpoint.
-
-We shift the left and right heap coordinate systems lazily.
-
-That is the exact reason `Snuketoon` becomes `O(n log n)` instead of a huge coordinate DP.
-
-## Worked Example: Snuketoon
-
-In [Snuketoon](../../../practice/ladders/dp/slope-trick/snuketoon/), define:
+AtCoder ABC406 G *Travelling Salesman Problem*: receive items $1..N$ in order; you move at cost $C$ per unit, merchant $i$ (at $X_i$) moves at cost $D$ per unit. With $f_i(x)$ = least cost having received item $i$ at $x$:
 
 $$
-f_i(x) = \text{minimum total damage after the first } i \text{ shots, standing at } x \text{ at time } T_i.
+f_i(x) = \min_y \big(f_{i-1}(y) + C\,|x - y|\big) + D\,|x - X_i| .
 $$
 
-The exact start state is:
+The first part is the **infimal convolution** with $C|x|$: it keeps the slopes of $f$ inside $[-C, C]$ and cuts every steeper part (proof: on the epigraphs it is a Minkowski sum, so the slope sequences merge, and $C|x|$ contributes slopes $\pm C$ only). With breakpoints that means: keep only the $C$ largest elements of $L$ and the $C$ smallest of $R$. A heap can only remove its top, so store slopes with multiplicities `(position, count)` in a `std::map` or a `multiset` and erase from the outer ends; $D|x - X_i|$ is a hinge of weight $D$ (next variant). Reconstruction: $x_N$ = a minimizer of $f_N$, then $x_{i-1}$ = $x_i$ clamped into the interval where the slope of $f_{i-1}$ lies in $[-C, C]$ (inside it, walking costs more than it saves).
 
-$$
-f_0(0) = 0, \qquad f_0(x) = +\infty \text{ for } x \neq 0.
-$$
+**Pitfall:** the window minimum of `shift_min` is the infimal convolution with the indicator of $[d_l, d_r]$ (slope 0 inside, $\infty$ outside): it never clamps. Do not use it for "move at a cost".
 
-In code, a standard contest convention is to encode this pinned starting point by seeding enough copies of breakpoint `0` into both heaps before the updates begin.
+### Weighted Hinges And Real Coordinates
 
-If time advances by `dt = T_i - T_{i-1}`, then movement by at most `dt` means:
+- $k \cdot \max(0, x - a)$ is $k$ copies of the same breakpoint. For small $k$ push $k$ copies; for large $k$ store pairs `(position, multiplicity)` and split a pair when only part of it crosses the bottom. The cut is then $\sum$ (multiplicity × distance) over the crossed pairs.
+- Non-integer breakpoints work the same with `double`; integer slopes are what the heaps count, so the coordinates may be real.
+- A hinge with a non-integer slope (for example $0.5 \max(0, x - a)$) has no copy-based representation: scale every penalty to integers first.
 
-$$
-f(x) \leftarrow \min_{|y-x| \le dt} f(y),
-$$
+### Shifts In Disguise: Codeforces 1534G
 
-which is the exact `shift_min(-dt, +dt)` operation.
+*A New Beginning* (rating 3300): walk from $(0, 0)$ by unit steps right or up; potato $i$ at $(x_i, y_i)$ costs $\max(|X - x_i|, |Y - y_i|)$ from the planting point. It is optimal to plant each potato when the walk crosses the anti-diagonal $X + Y = x_i + y_i$, where the cost is $|X - x_i|$. Sort by $x_i + y_i$; between diagonals $s$ and $s'$ the coordinate $X$ may grow by 0 to $s' - s$: `shift_min(0, s' - s)`, then `add_abs(x_i)`, starting from `seed_argmin_point(0, ...)` (the seed keeps $0 \le X \le s$ by itself). $n \le 8 \cdot 10^5$, 5 s.
 
-Then one shot adds a one-sided hinge:
+### A Greedy That Is Slope Trick: Codeforces 865D
 
-- `D_i = 0` adds `max(0, X_i - x)`
-- `D_i = 1` adds `max(0, x - X_i)`
+*Buy Low Sell High* (rating 2400): one share per day, buy or sell or nothing, end with zero shares, maximize money. The known solution pushes every price into a min-heap and, when the cheapest earlier price $m$ is below today's $p$, takes $p - m$, pops $m$ and pushes $p$ **twice** (once as "sold today, can be bought back later" and once as an ordinary price). In slope-trick terms the state is a concave function of the number of shares held, and each day is a hinge plus a window; the double push is a breakpoint moving between the two sides. The exchange proof is in the official editorial; the page lists the problem to show the pattern behind the heap greedy.
 
-So the whole problem is nothing more than:
+### Merging Functions On A Tree: APIO 2016 Fireworks
 
-1. widen the minimizer interval by movement
-2. add one hinge penalty
+Luogu P3642 [APIO2016] 烟花表演 (Fireworks): change fuse lengths (cost $|$new $-$ old$|$) so that every leaf of a rooted tree is at the same distance from the root; $N + M \le 3 \cdot 10^5$. For a subtree, $f_v(t)$ = least cost to make every leaf below $v$ explode at time $t$; $f_v$ is the **sum** of the children's functions after each child's edge is applied. Adding functions means merging their breakpoint sets: use mergeable heaps ([Pairing / Leftist Heap](../../data-structures/pairing-leftist-heap/)) or small-to-large merging of `priority_queue`s ($O(n \log^2 n)$). Applying the edge of length $c$ above $v$ is an infimal convolution with "$|e - c|$ for $e \ge 0$": the slopes right of the bottom are cut to 1 (with $k$ children the merged slope at $+\infty$ is $k$: pop the $k - 1$ largest breakpoints), and the flat bottom slides right by $c$ (pop the two largest, push both plus $c$). Only one heap is needed: the slope at $+\infty$ is known, so $R$ is implicit.
 
-That is the cleanest in-repo first flagship for slope trick.
+### Variant Chooser
 
-## Variant Chooser
+| Situation | Operations | Cost |
+| --- | --- | --- |
+| position moves at most $d$ between penalties | `expand_argmin_by(d)` + hinges | $O(\log n)$ per event |
+| non-decreasing / strictly increasing fit, with a sequence | `prefix_min` + `add_abs` on $a_i$ (or $a_i - i$), reconstruct backward | $O(n \log n)$ |
+| only $|x - a| + b$ and "smallest minimizer" | running median with two heaps | $O(\log n)$ per update |
+| moving costs $C$ per unit | clamp slopes to $[-C, C]$ with a `map` of multiplicities | $O(\log n)$ amortized |
+| position may only grow by 0 to $d$ | `shift_min(0, d)` | $O(1)$ per step |
+| functions added along a tree | mergeable heaps, one side implicit | $O(n \log n)$ or $O(n \log^2 n)$ |
 
-### Use A Lighter Median / Two-Heaps Route When
+## Special Cases And Optimizations
 
-- the only update is `f(x) += |x-a| + b`
-- you only need one minimizer and the minimum value
-- there is no `shift_min` / movement relaxation
+- **Answer at a fixed point.** When the walk must end at $x = 0$, the answer is `value_at(0)`, not `min_value()`; it costs one pass over both heaps at the end.
+- **Empty heaps.** An empty $L$ means the bottom reaches $-\infty$ (slope 0 to the left); the template then skips the comparison. A problem with a start point never has an empty heap.
+- **Lazy offsets grow.** They add up all windows: at most $T_N \le 10^9$ in Snuketoon, at most $N$ times the largest window in general ($2 \cdot 10^{14}$ for $2 \cdot 10^5$ windows of $10^9$): still far inside `long long`.
+- **Two copies instead of `add_abs`.** For $|x - a|$ the two hinge calls do 4 heap operations; when $R$ is empty (after `prefix_min`) the three-line form of [Variants](#prefix-minimum-monotone-sequences-and-reconstruction) does 2–3.
+- **Reading input.** With $10^6$ events, reading dominates; a `fread` buffer is 10× faster than `cin` here.
 
-The official warm-up compare point here is `Absolute Minima`.
+## Connections And History
 
-### Use Slope Trick When
+- **[DP Foundations](../foundations/):** slope trick is a representation of a DP row, not a new recurrence; the recurrence is written first, then each step is mapped to an operation.
+- **[CHT / Li Chao](../cht-li-chao/)** stores the lower envelope of lines (a concave or convex function given by its pieces); slope trick stores a convex function by its breakpoints. Both use convexity; they answer different transitions.
+- **[Lagrangian Relaxation / Aliens Trick](../lagrangian-relaxation/)** uses convexity in the *count* $k$; slope trick in the *coordinate* $x$. Both appear in the same problems (a convex cost in $k$ whose evaluation is itself a slope-trick DP).
+- **[Monge / SMAWK](../monge-smawk/):** the infimal convolution of two convex sequences is their "merge of slopes"; min-plus convolution of convex functions is the general form of the clamp and the shift.
+- **[Selection / Median Finding](../../foundations/selection-median-finding/):** $\arg\min \sum |x - a_i|$ is a median; the running median is the simplest slope trick.
+- **[Optimization And Duality](../../advanced/optimization-and-duality/):** convex conjugates turn infimal convolution into addition, which is why slopes merge.
+- **History.** Fitting a monotone sequence under the $L_1$ norm is *isotonic regression*; the pool-adjacent-violators algorithm is its classic solution, and the heap algorithm of [Variants](#prefix-minimum-monotone-sequences-and-reconstruction) is an $O(n \log n)$ form of it. BalticOI 2004 *Sequence* and APIO 2016 *Fireworks* made the idea common in olympiads; the name "slope trick" spread through *zscoder*'s Codeforces tutorial (2016), Kuroni's follow-up (2020) and AtCoder editorials such as ABC217 H.
 
-- the state is truly one convex function `f(x)`
-- updates are hinge penalties or small convex local edits
-- movement / relaxation widens where the minimum can occur
+## Check Yourself
 
-### Use CHT / Li Chao When
+1. $f$ has $L = \{2, 5\}$, $R = \{7\}$, $\text{min}_f = 4$ (no offsets). What is $f(0)$, $f(6)$, $f(10)$?
 
-- previous states turn into lines
-- and current state is one point query `min_j(m_j x + b_j)`
+<Hint title="Answer">
+$f(0) = 4 + 2 + 5 = 11$, $f(6) = 4$ (on the bottom $[5, 7]$), $f(10) = 4 + 3 = 7$.
+</Hint>
 
-That is a different family from this one.
+2. **Find the bug.** A solution of Snuketoon prints 0 on the first sample. It reads `if (d == 0) st.add_x_minus_a(x); else st.add_a_minus_x(x);`. What is wrong?
 
-### Use Lagrangian / Aliens Trick Later When
+<Hint title="Answer">
+The hinges are swapped ([mistake 1](#common-mistakes)): $D = 0$ damages positions left of $X$, which is $\max(0, X - x)$, `add_a_minus_x`.
+</Hint>
 
-- you are not maintaining `f(x)` over a coordinate
-- instead, you are binary searching or sweeping a penalty parameter to control how many segments / operations are used
+3. **Is the invariant still valid?** You add the hinge $\max(0, x - a)$ with weight $-1$ (a reward for being right of $a$). Can the two heaps still represent $f$?
 
-## Implementation Notes
+<Hint title="Answer">
+Not in general: a negative weight lowers the slope at $a$ by 1, so the slope may fall there and $f$ stops being convex ([counterexample](#counterexample-a-minimum-of-two-valleys)). It is safe only when a breakpoint of $R$ (or $L$) already sits at $a$ and you remove it, which needs a removable structure, not a heap.
+</Hint>
 
-- store `min_f` as `long long`
-- represent the left heap as a max-heap and the right heap as a min-heap
-- keep two lazy offsets instead of eagerly shifting all breakpoints
-- `add_abs(a)` is just `add_x_minus_a(a)` followed by `add_a_minus_x(a)`
-- for `shift_min(left, right)`, ensure `left <= right`
-- if the initial function is the constant zero function, both heaps may start empty
+4. A Snuketoon-like problem says Snuke moves at most 1 per second **to the right only**. Which operation replaces `expand_argmin_by(dt)`?
 
-## Common Failure Modes
+<Hint title="Answer">
+`shift_min(0, dt)`: a minimizer at $y$ may end anywhere in $[y, y + dt]$; $L$ does not move, $R$ moves by $dt$.
+</Hint>
 
-- reversing the semantics of `add max(0, x-a)` and `add max(0, a-x)`
-- forgetting that `shift_min(-d, d)` corresponds to bounded movement by distance `d`
-- using slope trick when only an affine hull is needed
-- overclaiming that the starter reconstructs the full function, when it only tracks the minimum and minimizer interval
-- mixing integer-coordinate slope trick with floating geometry / continuous optimization
+5. How many seed copies does a start point need if the DP adds $N$ hinges of weight up to 3 each?
 
-## Reopen Paths
+<Hint title="Answer">
+More than $3N$: each weighted hinge changes a slope by up to 3 ([Why The Seed Works](#why-the-seed-works)).
+</Hint>
 
-- exact starter and quick refresher -> [Slope Trick hot sheet](../../../notebook/slope-trick-hot-sheet/)
-- flagship in-repo anchor -> [Snuketoon](../../../practice/ladders/dp/slope-trick/snuketoon/)
-- compare affine family -> [Convex Hull Trick / Li Chao Tree](../cht-li-chao/)
-- broader router -> [Dynamic Programming](../)
+6. **Which statement fits this technique?** (a) "Make the array strictly increasing with the fewest $\pm 1$ changes, $n \le 10^6$." (b) "$dp_i = \min_{j \lt i} (dp_j + (x_i - x_j)^2)$." (c) "Choose exactly $K$ disjoint segments with maximum total." (d) "A robot moves at most $v$ per second; each event costs the distance to a point when the robot is outside an interval." (e) "Choose positions to minimize the distance to the nearer of two given points, then repeat." (f) "Maintain $\sum |x - a_i|$ under insertions, report the best $x$."
+
+<Hint title="Answer">
+(a) this page (prefix minimum on $t_i - i$). (b) not this page: [CHT / Li Chao](../cht-li-chao/). (c) not this page: [Lagrangian Relaxation](../lagrangian-relaxation/). (d) this page (window plus hinges). (e) not this page: a minimum of two valleys is not convex ([counterexample](#counterexample-a-minimum-of-two-valleys)). (f) this page, its simplest case (running median).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. AtCoder and Luogu problems are placed by feel; Codeforces problems carry their rating (all above 1900, hence Hard).
+The AtCoder notes were checked on atcoder.jp, the Luogu and Codeforces notes against the teacher's saved statements (2026-12-03).
+No VNOJ problem: the VNOI Wiki articles in the index have no slope-trick article.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'AtCoder', name: 'ABC127 F - Absolute Minima', url: 'https://atcoder.jp/contests/abc127/tasks/abc127_f', note: 'Q ≤ 2·10^5 updates f += |x − a| + b and queries: the running median, the simplest slope trick (Only Absolute Values)' },
+		{ judge: 'AtCoder', name: 'ABC217 H - Snuketoon', url: 'https://atcoder.jp/contests/abc217/tasks/abc217_h', note: 'the motivating problem, solved in full above' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Luogu', name: 'P4331 [BalticOI 2004] Sequence', url: 'https://www.luogu.com.cn/problem/P4331', note: 'n ≤ 10^6, strictly increasing fit, print the sequence: isotonic_l1_fit on t_i − i (Prefix Minimum); solved note (leftist-heap solution) on Pairing / Leftist Heap' },
+		{ judge: 'AtCoder', name: 'ABC406 G - Travelling Salesman Problem', url: 'https://atcoder.jp/contests/abc406/tasks/abc406_g', note: 'N ≤ 2·10^5, move at cost C, merchants at cost D, print the meeting points: slope clamping plus weighted hinges and reconstruction (Slope Clamping)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '13C - Sequence', url: 'https://codeforces.com/problemset/problem/13/C', rating: 2200, note: 'N ≤ 5000, |a_i| ≤ 10^9, non-decreasing fit: prefix minimum + |x − a| (Prefix Minimum)' },
+		{ judge: 'Codeforces', name: '713C - Sonya and Problem Wihtout a Legend', url: 'https://codeforces.com/problemset/problem/713/C', rating: 2300, note: 'n ≤ 3000, strictly increasing fit: the same on a_i − i (Prefix Minimum); solved note with kit' },
+		{ judge: 'Codeforces', name: '865D - Buy Low Sell High', url: 'https://codeforces.com/problemset/problem/865/D', rating: 2400, note: 'N ≤ 3·10^5 prices: the heap greedy with the double push (A Greedy That Is Slope Trick)' },
+		{ judge: 'Codeforces', name: '1534G - A New Beginning', url: 'https://codeforces.com/problemset/problem/1534/G', rating: 3300, note: 'n ≤ 8·10^5 potatoes: plant on the anti-diagonal, shift_min(0, d) + |x − a| (Shifts In Disguise)' },
+		{ judge: 'Luogu', name: 'P3642 [APIO2016] 烟花表演 (Fireworks) (Chinese)', url: 'https://www.luogu.com.cn/problem/P3642', note: 'N + M ≤ 3·10^5 tree nodes: functions summed up the tree with mergeable heaps (Merging Functions On A Tree)' },
+	]}
+/>
+
+For *Codeforces 13C / 713C*:
+
+<Hint n={1}>
+Values can be assumed to come from the input (or $a_i - i$), but slope trick does not even need that: with $f_i(x) = |x - a_i| + \min_{y \le x} f_{i-1}(y)$, each step is `prefix_min(); add_abs(a_i);`.
+</Hint>
+
+<Hint n={2}>
+After `prefix_min` the right heap is empty, so keep only a max-heap: push $a$; if the top is larger than $a$, add the difference, pop and push $a$. Samples: 13C prints 4 and 1, 713C prints 9 and 12.
+</Hint>
+
+For *Buy Low Sell High*:
+
+<Hint n={1}>
+Greedy with a min-heap of prices: on day $p$, if the cheapest earlier price $m \lt p$, gain $p - m$. Selling at $p$ may later turn out wrong (a higher price comes); allow "undoing" it by making $p$ available to buy again.
+</Hint>
+
+<Hint n={2}>
+Pop $m$ and push $p$ twice: one copy undoes today's sale if a better day comes, the other is today's price as an ordinary candidate. Samples: 20 and 41.
+</Hint>
+
+For *A New Beginning*:
+
+<Hint n={1}>
+From a point on the anti-diagonal $X + Y = s$ the cost to plant $(x, y)$ with $x + y = s$ is $|X - x|$, and walking along the diagonals only makes this best. Sort potatoes by $x + y$.
+</Hint>
+
+<Hint n={2}>
+$f(X)$ = least cost so far with the walk crossing the current diagonal at $X$. Between sums $s$ and $s'$: `shift_min(0, s' − s)` and the domain $0 \le X \le s'$; then `add_abs(x_i)`. Samples: 0, 1, 2.
+</Hint>
+
+For *Fireworks*:
+
+<Hint n={1}>
+$f_v(t)$ for a leaf edge of length $c$ is $|t - c|$. For an inner node, $f_v$ is the sum of the children's functions after their edges: merge breakpoint heaps.
+</Hint>
+
+<Hint n={2}>
+With $k$ children the merged function has slope $k$ at $+\infty$. For the edge of length $c$ above $v$: pop the $k - 1$ largest breakpoints (the right slope becomes 1), then pop the two largest $l_1 \le l_2$ (the flat bottom) and push $l_1 + c$, $l_2 + c$. At the root pop its $k$ largest breakpoints (the right slope becomes 0). Then $f(0)$ is the sum of all lengths and every remaining breakpoint $b$ raises the slope by 1, so the minimum is $\sum c - \sum b$ over the remaining breakpoints. Sample: 5.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Slope Trick: contest checklist">
+
+**Key takeaways:**
+
+- $f = \text{min}_f + \sum_L \max(0, l - x) + \sum_R \max(0, x - r)$, $\max L \le \min R$; bottom $= [\max L, \min R]$.
+- Hinge: compare with one heap top, raise $\text{min}_f$ by the cut, move one breakpoint across.
+- Window minimum: lazy offsets only; prefix / suffix minimum: clear $R$ / $L$.
+- Start point: more seed copies than later hinges.
+- Strictly increasing = non-decreasing on $a_i - i$; reconstruct backward with $\min(o_i, b_{i+1})$.
+
+**Recognition cues:** "best cost ending at $x$", one-sided damage, "moves at most $d$", "make it non-decreasing with $\pm 1$ steps", two priority queues in the editorial.
+
+**Core to know by heart:**
+
+```cpp
+// + max(0, x - a)
+if (!L.empty()) min_f += max(0LL, topL() - a);
+pushL(a); pushR(popL());
+// window [dl, dr]: addL += dl; addR += dr;
+```
+
+**Before submitting:**
+
+- the right hinge for each event ([mistake 1](#common-mistakes));
+- offsets on every push and read ([mistake 2](#common-mistakes));
+- the start point seeded ([mistake 3](#common-mistakes));
+- `long long` for $\text{min}_f$ and offsets ([mistake 4](#common-mistakes)); the convexity of every step ([counterexample](#counterexample-a-minimum-of-two-valleys)).
+
+**Limits ↔ complexity:** $N \le 10^6$ events with coordinates up to $10^9$ → $O(N \log N)$ slope trick; coordinates up to a few thousand → the plain table may be enough.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Snuketoon by hand on the sample; the DP over positions and why $2 \cdot 10^9$ positions kill it.
+2. (10 min) Draw $f_i$ for the sample: convex, piecewise linear. Write the breakpoint formula.
+3. (15 min) The player on the worked example: seed, widen, cut, move.
+4. (10 min) The hinge identity on the board (three ranges), and the window-minimum shift.
+5. (5 min) The counterexample: a minimum of two valleys.
+
+**Homework:** AtCoder ABC127 F and ABC217 H.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Monotone fitting: prefix minimum, the strict case $a_i - i$, the backward reconstruction (Luogu P4331).
+7. (15 min) Slope clamping for "move at cost $C$" (ABC406 G) and why a heap is not enough there.
+8. (5 min) Inject mistake 1 and mistake 3 and run the kit.
+
+**Homework:** Luogu P4331 and Codeforces 13C; strong students try 1534G.
+
+**Board example:** $|x - 4| + |x - 1|$, widened by 2, plus $\max(0, x - 5)$: $L = \{-1, -1\}$, $R = \{5, 6, 6\}$, $\text{min}_f = 3$.
+
+**Questions to ask:** "Why does a hinge cut by $l_0 - a$ and not more?" "What does an empty heap mean?" "Why does the seed need more copies than hinges?"
+
+**Typical mistakes:** Common Mistakes 1, 2 and 3; students also try slope trick on a non-convex DP (Check Yourself 3 and 6e).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- AtCoder ABC217 H *Snuketoon*, statement and official editorial (Practice), read on atcoder.jp on 2026-12-03: the DP and its slope-trick solution.
+- [zscoder, *[Tutorial] Slope Trick*, Codeforces 2016, blog entry 47821](https://codeforces.com/blog/entry/47821) (Essay / Blog): the slope-change points in a heap, CF 13C / 713C and APIO 2016 *Fireworks*.
+- [Kuroni, *Slope Trick Explained*, Codeforces blog 77298](https://codeforces.com/blog/entry/77298) (Essay / Blog): the operations as functions, the clamping (infimal convolution) view.
+- R. E. Barlow, D. J. Bartholomew, J. M. Bremner, H. D. Brunk, *Statistical Inference under Order Restrictions*, Wiley 1972 (Primary): isotonic regression and the pool-adjacent-violators algorithm.
+- R. T. Rockafellar, *Convex Analysis*, Princeton 1970, §5 (Reference): infimal convolution and why the epigraphs add.
+- [OI Wiki: Slope Trick](https://oi-wiki.org/dp/opt/slope-trick/) (Chinese): the same operations with proofs (checked 2026-12-03).
+
+**Repo anchors:**
+
+- Template: [slope-trick-basic.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/slope-trick-basic.cpp) (with its `.test.cpp`)
+- Notes: [Snuketoon](../../../practice/ladders/dp/slope-trick/snuketoon/), [Sonya and Problem Wihtout a Legend](../../../practice/ladders/dp/slope-trick/sonyaandproblemwihtoutalegend/), [Sequence (on Pairing / Leftist Heap)](../../../practice/ladders/data-structures/pairing-leftist-heap/sequence/), [Slope Trick ladder](../../../practice/ladders/dp/slope-trick/)
+- [Slope Trick hot sheet](../../../notebook/slope-trick-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Lagrangian Relaxation / Aliens Trick](../lagrangian-relaxation/) for convexity in a count, and [Monge / SMAWK](../monge-smawk/) for convex min-plus convolution in general.

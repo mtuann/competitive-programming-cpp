@@ -1,253 +1,602 @@
 ---
 title: "Lagrangian Relaxation / Aliens Trick"
-description: "Lagrangian relaxation (Aliens trick): replace an exact count of K choices with a per-choice penalty lambda, solve the easier relaxed DP, and binary search lambda."
+description: "Answer 'the best value with exactly k picks' without a DP dimension for k: charge a penalty λ per pick, solve the relaxed problem with any number of picks, and binary search λ. Exact when f(k) is concave with integer slopes and ties go to the larger count; proof, the counterexample when f is not concave, minimization, 'at most k', real penalties and the classic problems."
 level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 40
+fullMinutes: 90
 prerequisites:
   - topics/dp/foundations
   - topics/foundations/patterns/binary-search
-  - topics/dp/cht-li-chao
 related:
-  - topics/foundations/reasoning
-  - topics/dp/divide-and-conquer-dp
-  - topics/dp/knuth-optimization
   - topics/dp/slope-trick
+  - topics/dp/monge-smawk
+  - topics/dp/divide-and-conquer-dp
+  - topics/dp/cht-li-chao
+  - topics/data-structures/heaps-and-ordered-sets
+  - topics/advanced/optimization-and-duality
+templates:
+  - templates/dp/aliens-trick-nonadjacent-max.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (wave 4f), pageType technique. Correctness fixes: (1) the old page said 'f behaves like a concave function in many contest lanes' and never stated the exact condition; the page now states and proves the theorem: f concave on the feasible k with integer slopes, the relaxed solver returns the largest optimal count, lo <= every slope < hi; then the largest λ with count >= K is d_K and f(K) = g(λ) + λK; (2) the tie-breaking rule is made exact (several k share one λ: K is among them, add back λ·K, never λ·count; the mirror rule smaller count + smallest λ with count <= K also works, mixing the two does not) and the concavity of the flagship f is proved (alternating-chain exchange); (3) the old template searched [-2^60, 2^60] without saying why; the bounds are now derived (every slope lies in [-2s, s]), and the template is split into a generic aliens_max(k, lo, hi, solve) plus the non-adjacent instance; (4) the old solution searched λ in [-1, max B + 1], which needs d_R >= 0, never proved; it now uses the proved range; (5) the claim that the trick works whenever 'the count moves monotonically' is false (the count always moves monotonically); the counterexample figure shows a non-concave f where the search returns the hull value 10 instead of f(2) = 6. Ladder: WTF22 Day1 D dropped (not verified, no note), ABC305 Ex and ABC400 G kept and verified on atcoder.jp. Added: figures (6 search steps, counterexample), visualizer AliensViz (geometry engine, the template's search loop, 9 steps on the sample), relaxed-DP trace table at λ = 5, Going Deeper (minimization and convex f, at most k, real penalties for CF 739E, reconstruction, IOI 2016 Aliens with CHT, Monge partition costs, Shojin, min-cost flow). Every number in viz/lagrangian-relaxation/aliens.test.ts. Kit redandbluelamps: brute = DP over the original colorings (no reduction, no penalty), 13 edge cases, 3 max shapes (0.3-0.5 s); template test: 3000 random concave tables (plateaus) x every k, 4000 arrays vs the O(nk) DP with a concavity check, the counterexample, the λ = 5 trace. Injected bugs caught: solution: ties to the smaller count (edge 10), λ·count instead of λ·R (edge 10), no color swap (edge 9); template: ties to the smaller count, λ·count, hi = s instead of s + 1 (all by the stress test). Not caught: λ starting at 0 in Red and Blue Lamps (d_R was never negative on the tests; not proved, so the page keeps the proved range). VNOJ: none found. Statements: ABC218 H, ABC400 G, ABC305 Ex (+ editorial) read on atcoder.jp; CF 958E2, 321E, 1279F, 739E and Luogu P5896 checked against the teacher's saved copies (2026-12-03). Open questions: AtCoder and Luogu tiers by feel; no Easy tier."
 ---
 
-This lane is about one very specific optimization pattern:
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import AliensViz from '~/components/viz/lagrangian-relaxation/AliensViz.svelte';
+import { aliensDemo, counterDemo, workedSteps } from '~/components/viz/lagrangian-relaxation/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- the original problem asks for the best value with **exactly** `K` choices / segments / operations
-- the direct DP over that count is too expensive
-- but if each choice costs a penalty `lambda`, the relaxed problem becomes easy
+export const W = workedSteps();
 
-Then we:
+*Core route (40 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Medium tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (90 min):* the whole page.
 
-1. solve the relaxed problem for a fixed `lambda`
-2. also track how many choices the relaxed optimum uses
-3. binary search `lambda`
-4. recover the answer for the exact count `K`
-
-This is the exact contest meaning of:
-
-- `Alien DP`
-- `Aliens Trick`
-- `wqs binary search`
-- `Lagrangian relaxation`
-
-This page is not about generic Lagrange multipliers in continuous optimization.
-
-It is about the discrete contest lane that sits next to:
-
-- [DP Foundations](../foundations/)
-- [Divide and Conquer DP](../divide-and-conquer-dp/)
-- [Knuth Optimization](../knuth-optimization/)
-- [Slope Trick](../slope-trick/)
+Many problems ask for the best value with **exactly $k$** picks, segments or operations. The DP then carries $k$ as a dimension and costs $O(nk)$ or worse.
+The **Aliens trick** (Lagrangian relaxation, "WQS binary search") removes that dimension: charge a penalty $\lambda$ for every pick, solve the easier problem "any number of picks", and binary search $\lambda$ until the relaxed optimum uses exactly $k$. It is exact when the answer is **concave in $k$**, with one rule for ties.
 
 ## At A Glance
 
-- **Use when:** the statement wants the best answer with exactly `K` picks / segments / operations, and adding one global penalty per pick makes the relaxed DP much cheaper
-- **Core worldview:** replace "use exactly `K`" by "each use costs `lambda`", solve that penalized DP, and search for the slope where the optimal count crosses `K`
-- **Main tools:** penalized objective, pair states `(penalized_value, count)`, tie-breaking by count, integer binary search on `lambda`
-- **Typical complexity:** `solve_relaxed(lambda)` multiplied by `O(log V)` search over the penalty range
-- **Main trap:** using the trick before proving or importing the needed monotonicity / concavity, or tie-breaking the count in the wrong direction
+- **Use when:**
+  - the statement fixes the count: "exactly $K$ red lamps", "split into $K$ groups", "at most $K$ operations", "$K$ photos";
+  - the DP over the count is too slow ($n K$ too big), but without the count it is fast ($O(n)$, $O(n \log n)$);
+  - the answer is concave in $k$ for a maximization (convex for a minimization): known for picks on a path, for Monge partition costs ([Monge / SMAWK](../monge-smawk/)), for min-cost flow by units, and provable by an exchange argument;
+  - editorials say "Alien DP", "WQS binary search", "wqs 二分", "convex in K", "Lagrangian relaxation".
+- **Do not use when:**
+  - $nK$ already fits: the plain DP is shorter and safer;
+  - the answer is not concave in $k$ (knapsack-like counts, see the [counterexample](#counterexample-a-count-that-is-not-concave)): the trick returns the concave hull, a wrong number;
+  - the slow part is the transition over split points for each layer, not the number of layers: [Divide and Conquer DP](../divide-and-conquer-dp/), [Knuth](../knuth-optimization/);
+  - the DP state is a convex function of a coordinate, not of a count: [Slope Trick](../slope-trick/).
+- **Key idea:** if $f$ is concave, every $k$ is the touching point of some line of slope $\lambda$ under the points $(k, f(k))$. The relaxed problem $g(\lambda) = \max_k \big(f(k) - \lambda k\big)$ finds that line without knowing $f$; binary search on $\lambda$ finds the line that touches at $K$, and $f(K) = g(\lambda) + \lambda K$.
+- **Complexity:** (one relaxed solve) $\times\ O(\log(\text{slope range}))$ time and the memory of one relaxed solve: for the motivating problem $52$ passes of an $O(N)$-time, $O(N)$-memory DP instead of a $2 \cdot 10^5 \times 10^5$ table ([numbers](#how-far-it-scales)).
+- **Template:** [aliens-trick-nonadjacent-max.cpp](#the-template): `aliens_max(k, lo, hi, solve)` for any relaxed solver returning `Relaxed{value, count}`, and the instance `max_exact_k_nonadjacent(w, k)` (0-based `vector`) with `relaxed_nonadjacent(w, lambda)`.
+- **Main trap:** breaking ties toward the smaller count while searching the largest $\lambda$ with count $\ge K$, and adding back $\lambda \cdot \text{count}$ instead of $\lambda \cdot K$ ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. recognize an "exactly $k$" problem whose answer is concave in $k$ and whose relaxed version is fast;
+  2. write the relaxed DP returning (value, count) with the right tie-break, and the integer binary search with proven bounds;
+  3. prove that the method is exact under concavity and explain why it fails without it;
+  4. (Going Deeper) handle minimization, "at most $k$", real-valued penalties, reconstruction of the picks, and the classic problems (IOI 2016 *Aliens*, CF 739E, 1279F).
 
-Strong contest signals:
+## Before You Start
 
-- "choose exactly `K` segments / facilities / picks"
-- the direct DP over `K` is too slow, but the unconstrained or penalized version is linear / near-linear
-- official editorials mention `Alien DP`, `wqs binary search`, `concavity of f(K)`, or `Lagrangian relaxation`
+- **DP with a count dimension** ([DP Foundations](../foundations/)): `dp[i][j]` = best over the first $i$ items with $j$ picks.
+- **Binary search on the answer** ([Binary Search](../../foundations/patterns/binary-search/)): the largest $x$ with a monotone predicate true, with the invariant `pred(lo)`, `!pred(hi)`.
+- **Concave sequence:** $f(k-1) + f(k+1) \le 2 f(k)$, that is, the slopes $d_k = f(k) - f(k-1)$ never grow.
 
-Strong anti-cues:
+**Are you ready?** If one item is hard, read the linked page first.
 
-- `K` is small enough that ordinary `O(NK)` DP is already fine
-- the expensive part is still one split-point row -> [Divide and Conquer DP](../divide-and-conquer-dp/)
-- the state is one convex function over position/value -> [Slope Trick](../slope-trick/)
-- the transition is affine and previous states become lines -> [Convex Hull Trick / Li Chao Tree](../cht-li-chao/)
-- **Practice ladder:** [Lagrangian Relaxation / Aliens Trick Ladder](../../../practice/ladders/dp/lagrangian-relaxation/)
+1. `dp[i][j]` for "exactly $j$ non-adjacent picks among the first $i$ items": what are the two transitions?
+2. On $0..100$ you need the largest $x$ with `ok(x)` (true, then false). Write the loop invariant.
+3. Is $f = 0, 6, 11, 14$ concave? Is $0, 10, 6, 9$?
 
-## Prerequisites
+<Hint title="Answers">
+1. Skip item $i$: from `dp[i-1][j]` (last item free); take it: from "first $i - 2$ items, $j - 1$ picks" (or a state that remembers whether item $i - 1$ was taken) plus $w_i$ ([DP Foundations](../foundations/)).
+2. `ok(lo)` is true and `ok(hi)` is false; stop when `lo + 1 == hi`, the answer is `lo` ([Binary Search](../../foundations/patterns/binary-search/)).
+3. The first is (slopes 6, 5, 3 fall). The second is not (slopes 10, −4, 3: the slope rises again).
+</Hint>
 
-- [DP Foundations](../foundations/)
-- [Reasoning](../../foundations/reasoning/) for "relaxed solver first" intuition and exchange-style proof habits
+**Key terms**
 
-Helpful neighboring topics:
+| Term | Meaning |
+| --- | --- |
+| relaxation | drop the hard constraint "exactly $k$" and charge $\lambda$ per pick instead |
+| penalty $\lambda$ | the price of one pick; its role in the math: a Lagrange multiplier |
+| relaxed value $g(\lambda)$ | $\max_k (f(k) - \lambda k)$: the best value minus $\lambda$ per pick, any number of picks |
+| count | the number of picks of the relaxed optimum the solver returns (the **largest** one, here) |
+| slope $d_k$ | $f(k) - f(k-1)$, the gain of the $k$-th pick |
+| concave | slopes never grow: $d_1 \ge d_2 \ge \dots$ |
 
-- [Divide and Conquer DP](../divide-and-conquer-dp/)
-- [Knuth Optimization](../knuth-optimization/)
-- [Slope Trick](../slope-trick/) as another "optimize the DP family, not the raw table" lane
+## Motivating Problem: Red and Blue Lamps
 
-## Problem Model And Notation
+> $N$ lamps stand in a row. Paint exactly $R$ of them red and the other $N - R$ blue. For each $i = 1..N-1$ you earn $A_i$ if lamps $i$ and $i + 1$ have different colors. Maximize the total.
+> Limits: $2 \le N \le 2 \cdot 10^5$, $1 \le R \le N - 1$, $1 \le A_i \le 10^9$, integers. Time limit 2 s.
 
-Let:
+This is AtCoder ABC218 H [Red and Blue Lamps](https://atcoder.jp/contests/abc218/tasks/abc218_h). Input: `N R`, then $A_1 \dots A_{N-1}$; output one integer.
 
-$$
-f(k) = \text{best original objective using exactly } k \text{ choices}.
-$$
+| Sample input | Sample output |
+| --- | --- |
+| `6 2`<br />`3 1 4 1 5` | `11` |
 
-The exact first route in this repo is a maximization problem.
+By hand: red lamps 3 and 5 make the edges $A_2, A_3, A_4, A_5 = 1 + 4 + 1 + 5 = 11$ "different"; no pair of red lamps does better.
 
-For a fixed integer penalty `lambda`, define the relaxed objective:
+## From Brute Force To The Idea
 
-$$
-g_{\lambda}(x) = \text{original value}(x) - \lambda \cdot \text{count}(x).
-$$
+### The Reduction
 
-The relaxed solver returns:
-
-- the maximum penalized value
-- and, among all optima with that value, the **largest** count
-
-So the relaxed answer is one pair:
-
-$$
-(\text{best penalized value},\ \text{count at that optimum})
-$$
-
-That tie-break direction is part of the algorithm, not a cosmetic choice.
-
-## Why Binary Search On `lambda` Works
-
-When we increase `lambda`, every extra choice becomes less attractive.
-
-So the optimal count in the relaxed problem moves downward.
-
-The exact math language is:
-
-- `f(k)` behaves like a concave discrete function in many contest lanes where Aliens trick applies
-- `lambda` acts like the slope we use to probe that concave envelope
-
-In practice, the usable contest rule is:
-
-- if `count(lambda) >= K`, the penalty is still cheap enough to allow at least `K` choices
-- if `count(lambda) < K`, the penalty is too expensive
-
-So we binary search the **largest** `lambda` such that the relaxed optimum still uses at least `K` choices.
-
-Then:
+Swap the colors when $R \gt N - R$ (the reward is symmetric), so $R \le N / 2$. The official editorial shows by an exchange argument that then some optimal coloring has **no two adjacent red lamps**; the brute force of this page's kit (a DP over all colorings, with no reduction) confirms it on every test. With red lamps pairwise non-adjacent, red lamp $i$ makes both of its edges "different", so the reward is
 
 $$
-f(K) = \text{best penalized value at } \lambda + \lambda \cdot K.
+\sum_{i \text{ red}} B_i, \qquad B_i = A_{i-1} + A_i \quad (A_0 = A_N = 0).
 $$
 
-## Core Invariants
+On sample 1, $B = 3, 4, 5, 5, 6, 5$. The problem is now: **exactly $R$ pairwise non-adjacent items of $B$, maximum sum**. Call that maximum $f(k)$ for $k$ items.
 
-## 1. The Relaxed Solver Must Return `(value, count)`
+### Brute Force
 
-A scalar DP value is not enough.
+`skip[i][j]`, `take[i][j]` = best of the first $i$ items with $j$ taken, item $i$ skipped / taken:
+`skip[i][j] = max(skip[i-1][j], take[i-1][j])`, `take[i][j] = skip[i-1][j-1] + B_i`. That is $O(NR)$ cells, $2 \cdot 10^{10}$ at the limits.
 
-You must also know how many choices that relaxed optimum used.
+### The Observation
 
-## 2. Tie-Breaking Controls Boundary Correctness
-
-For a maximization route with penalty subtraction:
-
-- maximize penalized value
-- on equal penalized value, prefer the **larger** count
-
-This is exactly what keeps the count monotone and makes flat slopes recoverable.
-
-Without the right tie-break, binary search may land on the wrong side of a plateau.
-
-## 3. Search On Integers When The Slopes Are Integral
-
-Do not default to floating-point binary search.
-
-If the objective and marginal slopes are integral, integer search is safer and exact.
-
-This is especially important when the answer scale is large.
-
-## 4. Recover The Original Objective At The End
-
-The relaxed solver returns:
-
-$$
-\text{original} - \lambda \cdot \text{count}.
-$$
-
-So after finding the final penalty:
+Drop the count. With a price $\lambda$ per item and **any** number of items, the same DP has no $j$:
 
 ```text
-answer = penalized_value + lambda * K
+skip = max(skip, take)      take = skip_old + B_i − λ
 ```
 
-Forgetting this last step is the most common implementation bug.
+$O(N)$ per $\lambda$. What it computes is $g(\lambda) = \max_k \big(f(k) - \lambda k\big)$: the highest point of $(k, f(k))$ after tilting the picture by $-\lambda k$, or, read geometrically, the line of slope $\lambda$ that touches the points from above. A large $\lambda$ makes items expensive and the best $k$ small; $\lambda$ below every gain makes it large. If the points lie on a **concave** chain, every $k$ is touched by some line, so some $\lambda$ makes $k = R$ optimal, and then $f(R) = g(\lambda) + \lambda R$.
 
-## Worked Example: Red and Blue Lamps
+The solver therefore returns a pair (value, count). Binary search $\lambda$ for the largest one with count $\ge R$ ([why that one](#the-theorem)).
 
-In [Red and Blue Lamps](../../../practice/ladders/dp/lagrangian-relaxation/redandbluelamps/), after the standard transformation:
+### How Far It Scales
 
-- choose exactly `R` positions
-- no two chosen positions are adjacent
-- each chosen position `i` contributes weight `B_i`
+Red and Blue Lamps at its limits ($N = 2 \cdot 10^5$, $R$ up to $10^5$, $A_i$ up to $10^9$), with 1 s ≈ $3 \cdot 10^8$ simple steps.
 
-Let:
+| method | work | 1 s? |
+| --- | --- | --- |
+| DP over the count, $O(NR)$, two states | $4 \cdot 10^{10}$ cells | no |
+| Aliens trick: $\lambda \in [-2S - 1, S + 1)$ with $S = \sum B \le 4 \cdot 10^{14}$ | $\lceil \log_2(3S + 2) \rceil = 51$ probes + 1 final pass, $52 \cdot 4 \cdot 10^5 \approx 2 \cdot 10^7$ cells | yes |
 
-$$
-f(k) = \text{maximum total weight using exactly } k \text{ non-adjacent picks}.
-$$
+- **Values:** the answer is at most $(N - 1) \cdot 10^9 \approx 2 \cdot 10^{14}$ (`long long`); during the search $\lambda \cdot \text{count}$ reaches $8 \cdot 10^{14} \cdot 10^5$, so the relaxed value is an `__int128`.
+- **Measured:** the kit's largest tests ($N = 2 \cdot 10^5$) run in 0.3–0.5 s on this machine.
 
-For fixed penalty `lambda`, the relaxed problem is:
+## Worked Example, Step By Step
 
-$$
-\max \left(\sum B_i - \lambda \cdot \#\text{picks}\right).
-$$
+Sample 1 after the reduction: $B = 3, 4, 5, 5, 6, 5$, $R = 2$. The figures draw the points $(k, f(k)) = (0, 0), (1, 6), (2, 11), (3, 14)$ for the picture only (the algorithm never computes them), and the line of slope $\lambda$ the relaxed DP finds. The search interval is $[-57, 29)$ since $S = 28$.
 
-That relaxed problem is just a linear DP on a path:
+### Step 1: The Picture The Algorithm Never Sees
 
-- skip this position
-- or take it and force the previous one to be skipped
+<GeometryFrame demo={aliensDemo} step={W.table} lang="en" />
 
-So the expensive exact-`R` constraint disappears into:
+What to notice: the slopes $6, 5, 3$ fall, so the points are a concave chain; $d_2 = 5$ is the slope at the asked $k = 2$.
 
-- one linear DP
-- one count field
-- one binary search
+### Step 2: A Cheap Penalty
 
-This is the cleanest in-repo first route for Aliens trick.
+<GeometryFrame demo={aliensDemo} step={W.p1} lang="en" />
 
-## Variant Chooser
+What to notice: at $\lambda = -14$ every item is a bonus, the line touches at $k = 3$ (the most items possible), count $3 \ge 2$: $\lambda$ may grow, $lo = -14$.
 
-### Use Plain `O(NK)` DP When
+### Step 3: An Expensive Penalty
 
-- `K` is small enough
-- or the direct table already fits comfortably
+<GeometryFrame demo={aliensDemo} step={W.p2} lang="en" />
 
-### Use Lagrangian / Aliens Trick When
+What to notice: at $\lambda = 7$ every gain is below the price, the line touches at $k = 0$, count $0 \lt 2$: $hi = 7$. Three more probes ($-4$, $1$, $4$) push $lo$ up to 4.
 
-- exact `K` is the only expensive dimension
-- the relaxed problem becomes much cheaper
-- and you can trust the needed monotonicity / concavity behavior
+### Step 4: A Tie At λ = 5
 
-### Use Divide and Conquer DP Instead When
+<GeometryFrame demo={aliensDemo} step={W.tie5} lang="en" />
 
-- the real optimized object is still one partition-DP row
-- and the exact `K` dimension is solved directly by row transitions
+What to notice: $\lambda = 5 = d_2$ is parallel to the segment from $k = 1$ to $k = 2$, so both are optimal with $g = 1$. The DP keeps the **larger** count, 2, so the test "count $\ge 2$" passes and $lo = 5$. With the smaller count it would fail here.
 
-### Use Slope Trick Instead When
+### Step 5: Another Tie At λ = 6
 
-- the state is a convex function over coordinate/value
-- not an exact-count family `f(k)`
+<GeometryFrame demo={aliensDemo} step={W.tie6} lang="en" />
 
-## Implementation Notes
+What to notice: $\lambda = 6 = d_1$ ties $k = 0$ and $k = 1$; even the larger count 1 is below 2, so $hi = 6$ and the search stops with $lo = 5$.
 
-- represent the relaxed DP state as `(value, count)`
-- for maximization with penalized subtraction, compare by:
-  1. larger `value`
-  2. on tie, larger `count`
-- binary search the largest `lambda` with `count >= K`
-- recover by adding `lambda * K` back
-- if the penalty range is wide, use `__int128` internally for penalized values
+### Step 6: The Answer
 
-## Common Failure Modes
+<GeometryFrame demo={aliensDemo} step={W.done} lang="en" />
 
-- tie-breaking by the smaller count in a maximization route
-- binary-searching decimals when the real slope is integral
-- forgetting to add back `lambda * K`
-- using Aliens trick with no evidence that the count moves monotonically
-- opening this lane when plain `O(NK)` DP was already enough
+What to notice: $f(2) = g(5) + 5 \cdot 2 = 1 + 10 = 11$, the sample answer. The returned count is 2 here, but the formula uses $K = 2$ on purpose: at a tie the count may be larger than $K$.
 
-## Reopen Paths
+The relaxed DP at $\lambda = 5$ (items $B_i - 5 = -2, -1, 0, 0, 1, 0$), pairs (value, count):
 
-- exact starter and quick refresher -> [Aliens Trick hot sheet](../../../notebook/aliens-trick-hot-sheet/)
-- exact flagship anchor -> [Red and Blue Lamps](../../../practice/ladders/dp/lagrangian-relaxation/redandbluelamps/)
-- compare direct-row optimization -> [Divide and Conquer DP](../divide-and-conquer-dp/)
-- broader router -> [Dynamic Programming](../)
+| item | $B_i - 5$ | skip | take |
+| --- | --- | --- | --- |
+| 1 | −2 | (0, 0) | (−2, 1) |
+| 2 | −1 | (0, 0) | (−1, 1) |
+| 3 | 0 | (0, 0) | (0, 1) |
+| 4 | 0 | (0, 1) | (0, 1) |
+| 5 | 1 | (0, 1) | (1, 2) |
+| 6 | 0 | (1, 2) | (0, 2) |
+
+The skip state after item 4 shows the tie-break at work: $(0, 0)$ and $(0, 1)$ have the same value, $(0, 1)$ wins.
+
+## Guided Exercise
+
+The player runs `aliens_max` with `relaxed_nonadjacent` of the template on your weights (0–9, up to 10) and $k$. It opens on the worked example.
+
+<AliensViz client:visible lang="en" />
+
+1. In the worked example, which count would a solver with the smaller-count rule return at $\lambda = 5$, where would the search go, and is the final answer still 11?
+2. Enter weights `5 5 5 5` and $k = 2$. Predict $f$, the slopes, and the final $\lambda$.
+3. Enter `9 1 9` and $k = 1$, then $k = 2$. Which final $\lambda$ do you expect for each?
+4. Enter `0 0 0` and $k = 2$. What is $f(2)$, and is the final $\lambda$ negative?
+5. Enter `3 4 5 5 6 5` and $k = 3$. Predict the answer before running.
+
+<Hint title="Check 1">
+Count 1, so "count $\ge 2$" fails, $hi = 5$, and the search ends at $\lambda = 4$: $g(4) + 8 = 3 + 8 = 11$, still right because $d_3 = 3 \ne d_2$. With a plateau ($B = 5, 5, 5, 5$, $R = 1$) the same rule gives 6 instead of 5 ([mistake 1](#common-mistakes), [The Theorem](#the-theorem)).
+</Hint>
+
+<Hint title="Check 2">
+$f = 0, 5, 10$, slopes $5, 5$ (a plateau); the final $\lambda$ is $d_2 = 5$ and the answer $g(5) + 10 = 0 + 10 = 10$.
+</Hint>
+
+<Hint title="Check 3">
+$f = 0, 9, 18$. $k = 1$: $\lambda = 9$, answer 9. $k = 2$: $\lambda = d_2 = 9$ too, answer 18: both $k$ share the same $\lambda$, and only the added $\lambda K$ differs.
+</Hint>
+
+<Hint title="Check 4">
+$f(2) = 0$ and $f(1) = 0$, slopes $0, 0$, so $\lambda = 0$; not negative. A negative $\lambda$ appears when the $k$-th pick loses value, e.g. `1 9 1` with $k = 2$ ($f = 0, 9, 2$, $\lambda = d_2 = -7$).
+</Hint>
+
+<Hint title="Check 5">
+14 ($\lambda = d_3 = 3$, $g(3) = 5$, $5 + 9 = 14$).
+</Hint>
+
+## Why It Works
+
+### The Theorem
+
+Let $f(0..M)$ be the best value with exactly $k$ picks, $M$ the largest feasible $k$, and $d_k = f(k) - f(k-1)$. Assume:
+
+1. **concavity:** $d_1 \ge d_2 \ge \dots \ge d_M$;
+2. **integer slopes**, and the search starts with $lo \le d_M$ and $hi \gt d_1$;
+3. **the solver** returns $g(\lambda) = \max_k (f(k) - \lambda k)$ and the **largest** $k$ reaching it, $c(\lambda)$.
+
+**Claim.** The largest integer $\lambda$ with $c(\lambda) \ge K$ is $\lambda^* = d_K$ (or $hi - 1$ when $K = 0$), $K$ is one of the optima at $\lambda^*$, and $f(K) = g(\lambda^*) + \lambda^* K$.
+
+*Proof.* $f(k) - \lambda k$ changes by $d_k - \lambda$ from $k - 1$ to $k$. Under concavity these steps fall, so the function increases while $d_k \gt \lambda$, is flat while $d_k = \lambda$, and then decreases. Hence the optima form an interval, and its largest element is $c(\lambda) = \max\{k : d_k \ge \lambda\}$ (0 if none).
+
+- $c(\lambda) \ge K$ holds exactly when $d_K \ge \lambda$ (concavity: $d_k \ge \lambda$ for one $k \ge K$ implies it for $K$). So the predicate "count $\ge K$" is monotone: true up to $d_K$, false above. The binary search with the invariant $c(lo) \ge K \gt c(hi)$ ends at $lo = d_K$; the bounds make the invariant hold at the start.
+- At $\lambda = d_K$: the step into $K$ is $d_K - \lambda = 0 \ge 0$ and the step out of $K$ is $d_{K+1} - \lambda \le 0$, so $K$ is a maximum: $f(K) - \lambda K = g(\lambda)$. $\square$
+
+**Ties, several $k$ for one $\lambda$.** Whenever $d_K = d_{K+1}$ (a straight piece of the chain), the line of slope $d_K$ touches several points, so the solver may return a count larger than $K$. That is fine: $K$ is one of the touching points, so $g(\lambda) + \lambda K$ is still exact. Two consequences:
+
+- add back $\lambda \cdot K$, never $\lambda \cdot \text{count}$;
+- the rule must match the search: "larger count on ties" goes with "largest $\lambda$ with count $\ge K$". The mirror rule "smaller count on ties" goes with "smallest $\lambda$ with count $\le K$" (then $\lambda = d_{K+1}$). Mixing them fails exactly on plateaus: with smaller counts and "largest $\lambda$ with count $\ge K$", the search stops at $d_K - 1$, where $K$ is not optimal if $d_{K+1} = d_K$.
+
+**Why the DP returns the largest count.** It compares pairs (value, count) lexicographically. Adding the same item to two partial solutions adds the same $(B_i - \lambda, 1)$ to both pairs, which keeps their order, so the usual DP argument works on pairs, and the DP finds the lexicographically largest pair over all selections: the best value, then the largest count among the best.
+
+**Bounds.** For non-negative weights with sum $S$: $d_1 = \max B \le S$, and $d_k \ge -f(k-1) \ge -S$. The template allows any signs, with $S = \sum |w|$: $f$ lies in $[-S, S]$, so every slope lies in $[-2S, S]$. Hence $lo = -2S - 1$, $hi = S + 1$.
+
+### Concavity Of The Motivating Problem
+
+*Claim.* $f(k-1) + f(k+1) \le 2 f(k)$ for exactly-$k$ non-adjacent picks on a path.
+
+*Proof.* Take optimal sets $P$ ($k - 1$ items) and $Q$ ($k + 1$ items). Look at the items in exactly one of them and join two such items when they are adjacent positions. An item in both sets has no neighbor in either set, so it joins nothing. Two items of $P$ are never adjacent, nor are two of $Q$, so every component is a run of consecutive positions alternating $P, Q, P, \dots$: it has as many $Q$ items as $P$ items, or one more of either. $|Q| - |P| = 2$, so some component $C$ has one more $Q$ item than $P$ items. Swap it: $P' = P \triangle C$ and $Q' = Q \triangle C$. Both have exactly $k$ items. They are still non-adjacent: a $Q$ item of $C$ moved into $P'$ only has neighbors in $C$ (the component is maximal), and those left $P$. The total weight is unchanged, $w(P') + w(Q') = w(P) + w(Q)$, so $2 f(k) \ge f(k-1) + f(k+1)$. $\square$
+
+The template test also checks concavity of the DP values on 4000 random arrays. The same exchange idea is the "regret" greedy of [Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/), which pops the slopes $d_1, d_2, \dots$ one by one.
+
+### Counterexample: A Count That Is Not Concave
+
+Choose exactly $k$ items of total size at most 6 from one item of size 6 and value 10 and three items of size 2 and value 3: $f = 0, 10, 6, 9$.
+
+<GeometryFrame demo={counterDemo} lang="en" />
+
+What to notice: $(2, 6)$ lies below the segment from $(1, 10)$ to $(3, 9)$. Every line touches $k = 1$ or $k = 3$ first, never $k = 2$, so no $\lambda$ makes $k = 2$ optimal. The search runs normally and returns $g(-1) - 2 = 10$, the hull, a wrong answer with no warning. Before using the trick, prove concavity (or find it in a known family) and test against the $O(nk)$ DP.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/dp/aliens-trick-nonadjacent-max.cpp" mark="34-37,41-48,51-60,64-67" />
+
+- **Lines 34–37 (`better`):** the tie-break: larger value, then larger count.
+- **Lines 41–48 (`aliens_max`):** the binary search with the invariant `count(lo) >= k > count(hi)`; line 47 adds $\lambda \cdot k$, not the count. It takes any solver, so only `relaxed_nonadjacent` changes between problems.
+- **Lines 51–60 (`relaxed_nonadjacent`):** the count-free DP. `take` starts at a large negative value so it never wins before the first item; the new `take` is built from the **old** `skip`.
+- **Lines 64–67:** the proven bounds $[-2S - 1, S + 1)$ with $S = \sum |w|$.
+
+The values are `__int128` because $\lambda \cdot k$ during the search can exceed $2^{63}$ (see [How Far It Scales](#how-far-it-scales)); the answer itself fits in `long long` for the motivating problem.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/dp/lagrangian-relaxation/redandbluelamps.cpp" mark="46,52,55-61" />
+
+Notes: line 46 swaps the colors ($R \le N / 2$); line 52 builds $B_i = A_{i-1} + A_i$ with $A_0 = A_N = 0$; lines 55–61 are `aliens_max` written inline, with $S = \sum B$.
+
+## Common Mistakes
+
+1. **Ties toward the smaller count** with the "largest $\lambda$ with count $\ge K$" search.
+
+   ```cpp
+   return a.count < b.count;   // should be a.count > b.count
+   ```
+
+   Tiny test: $B = 5, 5, 5, 5$, $R = 1$ ($f = 0, 5, 10$): at $\lambda = 5$ the smaller count is 0, the search ends at $\lambda = 4$ and returns $g(4) + 4 = 6$ instead of 5. In the kit, edge case 10 ($A$ alternating $10^9$ / 1) fails. The sample still passes, which is why this bug survives in contests.
+
+2. **Adding back $\lambda$ times the count.**
+
+   ```cpp
+   ans = best.value + lo * best.count;   // should be lo * R
+   ```
+
+   Tiny test: $B = 5, 5, 5, 5$, $R = 1$: at $\lambda = 5$ the count is 2 and the result is 10 instead of 5 (kit edge case 10 fails as well).
+
+3. **Upper bound equal to the largest slope.** With `hi = s` (or `hi = max B`) the search never probes $\lambda = d_1$ when $d_1$ reaches that bound: $K = 0$ comes out wrong, and $K = 1$ too when $d_1 = d_2$.
+
+   ```cpp
+   aliens_max(k, -2 * s - 1, s, solve);   // should be s + 1
+   ```
+
+   Tiny test: one weight 4, $k = 0$: the search ends at $\lambda = 3$, where taking the item is better, and returns $1$ instead of 0 (the template test fails at $n = 1$).
+
+4. **Forgetting the color swap.** With $R \gt N / 2$ the non-adjacent reduction is false (and with $R \gt \lceil N / 2 \rceil$ no non-adjacent choice exists, so the count never reaches $R$). Kit edge case 9 ($N = 3000$, $R = 2999$) fails.
+
+5. **Using the trick on a non-concave count.** No test of the trick itself shows it; compare with the $O(nk)$ DP on small random inputs ([counterexample](#counterexample-a-count-that-is-not-concave)).
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking a failing test, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps only what is specific to the Aliens trick.
+
+| problem | brute force | edge cases |
+| --- | --- | --- |
+| Red and Blue Lamps (motivating) | DP over the original colorings, `dp[reds][last color]`, $O(NR)$: no reduction, no penalty | 13 |
+
+<CodeFromFile path="solutions/dp/lagrangian-relaxation/redandbluelamps.gen.cpp" mark="8-21" />
+
+The marked lines are the edge-case list (all with $N \le 3000$, so the brute force runs on every one). Small tests have $N \le 10$ with $A_i \le 3$ (many ties) or $A_i \le 10^9$; max tests have $N = 2 \cdot 10^5$: random, all $10^9$ with $R = N / 2$, and alternating $10^9$ / 1.
+
+<CodeFromFile path="solutions/dp/lagrangian-relaxation/redandbluelamps.brute.cpp" />
+
+Run: `bash ../../../scripts/stress.sh redandbluelamps 500` in `solutions/dp/lagrangian-relaxation` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/dp/aliens-trick-nonadjacent-max.cpp templates/dp/aliens-trick-nonadjacent-max.test.cpp solutions/dp/lagrangian-relaxation --max 3` from the repository root.
+The template test runs `aliens_max` on 3000 random concave tables with many equal slopes for every $k$, and the instance on 4000 random arrays (negative weights, ties, every $k$) against the $O(nk)$ DP, checking concavity on the way.
+
+**What the kit caught.** With bugs injected on purpose: in the solution, ties toward the smaller count (mistake 1) and $\lambda \cdot \text{count}$ (mistake 2) fail on edge case 10, and the missing color swap (mistake 4) on edge case 9; in the template, the same two bugs and `hi = s` (mistake 3) fail the stress test. Starting $\lambda$ at 0 in the solution is **not** caught: on every test the slope $d_R$ was non-negative for $R \le N / 2$, but this page does not prove that it always is. The proven range costs one or two extra probes and is safe for any weights.
+
+**When a test fails,** print $f(k)$ from the brute force next to `(value, count)` for every $\lambda$ the search probes. A count that jumps over $K$ is normal (a tie); a final $\lambda \ne d_K$ points to the tie-break or the bounds; $f$ not concave points to the model.
+
+**Edge-case checklist for the Aliens trick:**
+
+- $K = 0$, $K = 1$, $K$ = the largest feasible count (forced picks);
+- plateaus: equal slopes around $K$ (all weights equal, alternating weights);
+- negative slopes: a $K$-th pick that loses value;
+- values large enough that $\lambda \cdot K$ leaves 64 bits during the search;
+- the problem's own reduction (color swap, "at most" versus "exactly").
+
+The generator covers each item for Red and Blue Lamps; the template test covers the rest.
+
+## Going Deeper
+
+This part covers minimization and convex $f$, "at most $K$", real-valued penalties, getting the picks and not only the value, partition DPs with Monge costs (IOI 2016 *Aliens*), Shojin's twist, the link with min-cost flow and LP duality, and where the trick comes from.
+
+## Variants
+
+### Minimization And Convex f
+
+For "minimum cost with exactly $K$": $f$ must be **convex** ($d_k$ never fall), the relaxed problem is $g(\lambda) = \min_k (f(k) + \lambda k)$ (each pick gets more expensive as $\lambda$ grows), and the same rule holds after negating: ties toward the larger count, the largest $\lambda$ with count $\ge K$, and $f(K) = g(\lambda) - \lambda K$. Here $\lambda = -d_K$. Codeforces 958E2 *Guard Duty (medium)* is the minimization twin of the motivating problem: sort the times, the gaps are the items, choose exactly $K$ non-adjacent gaps with the least sum ($N \le 5 \cdot 10^5$, $K \le 5000$); [Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/) solves it with the regret greedy, this page with $\lambda$.
+
+### At Most K
+
+If $f$ is concave and "at most $K$" is allowed, the answer is $\max_{k \le K} f(k)$. Start the search at $lo = 0$ instead of below every slope: the predicate fails only when some optimum at $\lambda = 0$ already uses fewer than $K$, and then $lo$ stays 0 and $g(0) + 0 \cdot K = g(0)$ is the unconstrained optimum, which is right. Codeforces 1279F *New Year and Handle Change* ($n, k, l \le 10^6$, at most $k$ segment flips of length $l$; try both target cases) is this form.
+
+### Real-Valued Penalties
+
+When values are reals (probabilities in Codeforces 739E *Gosha is hunting*), binary search $\lambda$ over reals for a fixed number of rounds (50–60). Ties of real numbers are fragile, but the formula $g(\lambda) + \lambda K$ is continuous in $\lambda$ and exact at $\lambda = d_K$, so the error goes to 0 with the interval; always add $\lambda K$, never $\lambda \cdot \text{count}$. In 739E the trick removes one ball type (a penalty per Ultra Ball, an $O(na)$ DP over the Poke Balls), or both with two nested searches. If the inputs have 3 decimals, scaling by 1000 makes every slope an integer and the exact integer search applies.
+
+### Getting The Picks, Not Just The Value
+
+At $\lambda = d_K$ the solver may return a solution with more than $K$ picks (a tie). The value is right, the set is not. Options: (1) also run the smaller-count tie-break at the same $\lambda$, which gives $c_{\min} \le K \le c_{\max}$, and splice the two solutions on a path by the exchange of [the concavity proof](#concavity-of-the-motivating-problem); (2) for partition DPs, the known reconstruction walks back through the optimal predecessors with both tie-breaks recorded. Contest problems usually ask only for the value; check before writing this.
+
+### Partition DPs: IOI 2016 Aliens
+
+Luogu P5896 [IOI 2016] *aliens*: $n \le 10^5$ points of interest on an $m \times m$ grid ($m \le 10^6$), at most $k$ square photos whose diagonals lie on the main diagonal; minimize the number of covered cells. After reflecting every point below the diagonal and removing dominated ones, the points become sorted intervals, and a photo covers a contiguous group. Splitting into groups has a cost with the quadrangle inequality, so the minimum is convex in the number of groups ([Monge / SMAWK](../monge-smawk/#monge-shortest-paths-and-the-aliens-trick)). Penalty $\lambda$ per photo, the one-layer DP with the [convex hull trick](../cht-li-chao/), and the search on $\lambda$: $O(n \log n + n \log m)$. This problem gave the trick its contest name. Codeforces 321E *Ciel and Gondolas* (solved on [Divide and Conquer DP](../divide-and-conquer-dp/)) has the same shape.
+
+### Searching For The Count: ABC305 Ex Shojin
+
+AtCoder ABC305 Ex *Shojin* asks for the **smallest** number of days $D$ such that the cost fits in $X$, and then the cost with exactly $D$ days. The official editorial: the day costs are Monge, so the cost with exactly $K$ days is convex in $K$, and instead of a binary search over $K$ around an Aliens search ($O(N \log^2 X \log N)$, too slow) it searches the penalty directly with a ternary search on a concave function of $\lambda$, $O(N \log^2 X)$. Lesson: once $g(\lambda)$ is cheap, ask whether the outer question can be phrased in $\lambda$ too.
+
+### Min-Cost Flow And LP Duality
+
+When the "picks" are units of flow, $f(k)$ = cost of the best $k$ units is convex, because successive shortest augmenting paths get longer; the Aliens trick is then a price on the source edge. In LP language $\lambda$ is the multiplier of the constraint "count $= K$", $g(\lambda)$ is the dual function, and concavity of $f$ is exactly "no duality gap" for this one constraint ([Optimization And Duality](../../advanced/optimization-and-duality/)).
+
+### Variant Chooser
+
+| situation | relaxed objective | search | answer |
+| --- | --- | --- | --- |
+| max, exactly $K$, $f$ concave | $\max f(k) - \lambda k$, ties larger count | largest $\lambda$ with count $\ge K$ | $g + \lambda K$ |
+| min, exactly $K$, $f$ convex | $\min f(k) + \lambda k$, ties larger count | largest $\lambda$ with count $\ge K$ | $g - \lambda K$ |
+| max, at most $K$ | as above | start at $lo = 0$ | $g + \lambda K$ |
+| real values | as above | fixed number of real rounds | $g + \lambda K$ |
+| $nK$ small enough | none | none | plain DP |
+| $f$ not concave | none | none | the trick is wrong: other ideas |
+
+## Special Cases And Optimizations
+
+- **$K = 0$.** The search goes to $hi - 1$, where nothing is worth picking; the template handles it, but some solutions return 0 directly.
+- **Forced picks.** At $K = M$ (the largest feasible count) the slope $d_M$ may be very negative; the lower bound must be below it.
+- **Fewer probes.** If the slopes are known to lie in $[0, \max B]$, searching only there saves one or two probes; prove it first.
+- **Floating point.** Prefer integers: scale decimals; if impossible, iterate a fixed number of times instead of comparing with an epsilon.
+- **Overflow.** $\lambda \cdot K$ is up to (slope range) × $K$; use `__int128` for the relaxed value, or bound $\lambda$ more tightly.
+
+## Connections And History
+
+- **[DP Foundations](../foundations/):** the relaxed DP is the ordinary DP without the count dimension, on pairs (value, count).
+- **[Slope Trick](../slope-trick/)** uses convexity in a *coordinate*; this page uses concavity in a *count*. Some problems need both.
+- **[Monge / SMAWK](../monge-smawk/):** Monge partition costs give convexity in the number of groups (Aggarwal, Schieber and Tokuyama 1994), the main source of Aliens problems.
+- **[Divide and Conquer DP](../divide-and-conquer-dp/)** and **[Knuth](../knuth-optimization/)** keep the layers and speed up each one; the Aliens trick removes the layers.
+- **[Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/):** the regret greedy produces every $f(k)$ at once for picks on a path; the Aliens trick gets one $f(K)$ from any relaxed solver.
+- **[Optimization And Duality](../../advanced/optimization-and-duality/):** $\lambda$ is a Lagrange multiplier and $g$ the dual function.
+- **History.** Lagrangian relaxation of hard constraints is classical in operations research (Held and Karp used it for the traveling salesman bound in 1970–71; Everett 1963 proved the "generalized Lagrange multiplier" method that the binary search here instantiates). In competitive programming it became known through IOI 2016 *Aliens* (hence the name) and, in China, through Wang Qinshi's 2012 notes ("WQS binary search", wqs 二分).
+
+## Check Yourself
+
+1. $f = 0, 7, 12, 15, 16$. Which $\lambda$ does the search end on for $K = 2$, and what is $g(\lambda)$?
+
+<Hint title="Answer">
+$\lambda = d_2 = 5$; $f(k) - 5k = 0, 2, 2, 0, -4$, so $g = 2$, and $2 + 5 \cdot 2 = 12$.
+</Hint>
+
+2. **Find the bug.** A solution passes the samples and fails on a test where every $A_i$ is equal. It writes `if (a.value != b.value) return a.value > b.value; return a.count < b.count;` and searches the largest $\lambda$ with count $\ge R$. What is wrong?
+
+<Hint title="Answer">
+The tie-break goes toward the smaller count ([mistake 1](#common-mistakes)); equal weights create plateaus where the count jumps over $R$.
+</Hint>
+
+3. **Does the claim still hold?** A problem asks for exactly $K$ items of a knapsack with capacity $C$. Can you use the Aliens trick?
+
+<Hint title="Answer">
+Not in general: $f$ is not concave ([counterexample](#counterexample-a-count-that-is-not-concave)); the search returns the concave hull.
+</Hint>
+
+4. A relaxed solver returns count 5 at the final $\lambda$ for $K = 3$. Is the answer wrong?
+
+<Hint title="Answer">
+No, as long as $f$ is concave and you add $\lambda \cdot 3$: $K = 3$ lies in the tied interval ([ties](#the-theorem)). Only the picked set (count 5) is not a valid answer.
+</Hint>
+
+5. You must **minimize** with exactly $K$ groups and the cost is Monge. Write the relaxed objective, the tie-break and the recovery.
+
+<Hint title="Answer">
+$g(\lambda) = \min_k f(k) + \lambda k$, ties toward the larger count, the largest $\lambda$ with count $\ge K$, $f(K) = g(\lambda) - \lambda K$ ([Minimization](#minimization-and-convex-f)).
+</Hint>
+
+6. **Which statement fits this technique?** (a) "Split an array of non-negative numbers into exactly $K$ parts, cost of a part = (sum)², minimize, $n \le 10^5$, $K \le n$." (b) "Exactly $K$ items of a knapsack." (c) "Make the array non-decreasing with the fewest ±1 changes." (d) "At most $K$ transactions of buying and selling a stock, $n \le 10^6$." (e) "Exactly $K = 3$ groups, $n \le 2000$."
+
+<Hint title="Answer">
+(a) this page (Monge cost, convex in $K$, one-layer DP with CHT). (b) not this page: not concave. (c) not this page: [Slope Trick](../slope-trick/). (d) this page (profit concave in the number of transactions; it is also a min-cost flow). (e) the plain $O(nK)$ or $O(n^2 K)$ DP is enough.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section it trains. AtCoder and Luogu problems are tiered by feel; Codeforces problems carry their rating (all above 1900, so Hard).
+The AtCoder notes were checked on atcoder.jp, the Codeforces and Luogu notes against the teacher's saved statements (2026-12-03).
+No Easy tier: every problem here needs a concavity argument first. No VNOJ problem was found.
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'AtCoder', name: 'ABC218 H - Red and Blue Lamps', url: 'https://atcoder.jp/contests/abc218/tasks/abc218_h', note: 'the motivating problem, solved in full above' },
+		{ judge: 'AtCoder', name: 'ABC400 G - Patisserie ABC 3', url: 'https://atcoder.jp/contests/abc400/tasks/abc400_g', note: 'exactly K pairs of cakes, ΣN ≤ 10^5: a pair scores max of three sums = both cakes use the same score; penalty per pair and a DP over the parities of the three score counts (8 states) (The Theorem)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '958E2 - Guard Duty (medium)', url: 'https://codeforces.com/problemset/problem/958/E2', rating: 2200, note: 'exactly K non-adjacent gaps, minimum sum: the minimization twin of the motivating problem (Minimization And Convex f)' },
+		{ judge: 'Codeforces', name: '321E - Ciel and Gondolas', url: 'https://codeforces.com/problemset/problem/321/E', rating: 2600, note: 'exactly k groups with a Monge cost: Aliens plus a one-layer DP instead of k layers (Partition DPs)' },
+		{ judge: 'Codeforces', name: '1279F - New Year and Handle Change', url: 'https://codeforces.com/problemset/problem/1279/F', rating: 2800, note: 'n, k, l ≤ 10^6, at most k flips: λ from 0, try both target cases (At Most K)' },
+		{ judge: 'Codeforces', name: '739E - Gosha is hunting', url: 'https://codeforces.com/problemset/problem/739/E', rating: 3000, note: 'n ≤ 2000, two ball types, real probabilities: a real penalty on one type (Real-Valued Penalties)' },
+		{ judge: 'AtCoder', name: 'ABC305 Ex - Shojin', url: 'https://atcoder.jp/contests/abc305/tasks/abc305_h', note: 'N ≤ 2·10^5: smallest number of days, then the exact-K cost; Monge days, search in λ (Searching For The Count)' },
+		{ judge: 'Luogu', name: 'P5896 [IOI 2016] aliens', url: 'https://www.luogu.com.cn/problem/P5896', note: 'n ≤ 10^5, m ≤ 10^6: Aliens plus the convex hull trick, the namesake (Partition DPs)' },
+	]}
+/>
+
+For *Guard Duty (medium)*:
+
+<Hint n={1}>
+Sort the times. Shrinking a meeting to two consecutive times never hurts, so a meeting is a gap $t_{i+1} - t_i$, and meetings may not share a time: two chosen gaps are never adjacent.
+</Hint>
+
+<Hint n={2}>
+Exactly $K$ non-adjacent gaps with the least sum: negate the gaps and run the template (maximize $-\sum$), or use the regret heap. Samples: 4, 3, 6.
+</Hint>
+
+For *New Year and Handle Change*:
+
+<Hint n={1}>
+Solve twice: make as many letters uppercase as possible, and lowercase. For one target, $f(k)$ = most target letters after $k$ flips of length $l$; it is non-decreasing, and the known penalty solution relies on it being concave (not proved on this page).
+</Hint>
+
+<Hint n={2}>
+For a penalty $\lambda$: `dp[i] = max(dp[i-1] + good[i], dp[max(0, i-l)] + (i - max(0, i-l)) − λ)` with counts and the larger-count tie-break; search $\lambda$ from 0 (at most $k$). Samples: 0, 2, 0, 1.
+</Hint>
+
+For *Gosha is hunting*:
+
+<Hint n={1}>
+For a fixed price $\lambda$ per Ultra Ball, `dp[i][j]` = best with $j$ Poke Balls among the first $i$ Pokemons (four choices per Pokemon, catching both gives $p + u - pu$), each state with the number of Ultra Balls used.
+</Hint>
+
+<Hint n={2}>
+Binary search $\lambda$ over reals (about 50 rounds), answer `dp[n][a] + λ·b`. Samples: 2.75, 2.16, 1.011.
+</Hint>
+
+For *IOI 2016 aliens*:
+
+<Hint n={1}>
+Reflect each point $(r, c)$ to $(\min, \max)$: it becomes an interval on the diagonal. Drop intervals contained in others; sort the rest; a photo covers a contiguous run $i..j$ with cost $(r_j - l_i + 1)^2$ minus the overlap with the previous photo.
+</Hint>
+
+<Hint n={2}>
+Penalty $\lambda$ per photo, `dp[j] = min_i dp[i] + cost(i+1, j) + λ` with the convex hull trick (lines in sorted slope order), count photos, larger count on ties; "at most $k$" with $k$ larger than the number of intervals is the same as the number of intervals. Samples: 25, 16.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Aliens trick: contest checklist">
+
+**Core facts:**
+
+- $g(\lambda) = \max_k f(k) - \lambda k$ with count = the largest optimal $k$.
+- $f$ concave + integer slopes: the largest $\lambda$ with count $\ge K$ is $d_K$, and $f(K) = g(\lambda) + \lambda K$.
+- Ties: larger count with "largest $\lambda$, count $\ge K$"; smaller count with "smallest $\lambda$, count $\le K$". Never mix.
+- Add back $\lambda K$, never $\lambda \cdot \text{count}$.
+- Bounds: $lo \le$ every slope, $hi \gt$ every slope.
+
+**Recognition cues:** "exactly / at most $K$" with $nK$ too big, a fast DP without $K$, Monge partition costs, editorials saying WQS / Alien.
+
+**Code to memorize:**
+
+```cpp
+while (lo + 1 < hi) {
+    long long mid = lo + (hi - lo) / 2;
+    if (solve(mid).count >= k) lo = mid; else hi = mid;
+}
+answer = solve(lo).value + (__int128)lo * k;
+```
+
+**Before submitting:**
+
+- concavity proved or known ([counterexample](#counterexample-a-count-that-is-not-concave));
+- tie-break matches the search ([mistake 1](#common-mistakes));
+- $\lambda K$, not $\lambda \cdot$ count ([mistake 2](#common-mistakes));
+- bounds cover every slope ([mistake 3](#common-mistakes)); `__int128` if $\lambda K$ is large.
+
+**Limits ↔ complexity:** $nK \le 10^8$ → plain DP; $n \le 10^6$ and $K$ up to $n$ with concave $f$ → $O(n \log C)$ here.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Red and Blue Lamps by hand; the $O(NR)$ DP and why it is too slow.
+2. (5 min) The reduction to non-adjacent picks (state it, refer to the editorial and the kit).
+3. (10 min) Draw $(k, f(k))$ for the sample, then lines of slope $\lambda$ touching it: the relaxed DP.
+4. (15 min) The player on the sample: the probes, the ties at 5 and 6.
+5. (10 min) The theorem and the two tie rules; the counterexample.
+
+**Homework:** AtCoder ABC218 H and CF 958E2.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) The concavity proof by chain exchange.
+7. (15 min) Minimization, at most $K$, real values (739E).
+8. (15 min) IOI 2016 Aliens: the partition DP with CHT.
+
+**Homework:** CF 1279F; strong students: Luogu P5896.
+
+**Board example:** $f = 0, 6, 11, 14$, lines of slopes 7, 5, 4.
+
+**Guiding questions:** "Why does the count only go down when $\lambda$ grows?" "What does the solver return when two counts tie?" "What happens when a point lies below the hull?"
+
+**Common student errors:** Common Mistakes 1 and 2; applying the trick to a knapsack (Check Yourself 3).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (checked):**
+
+- AtCoder ABC218 H *Red and Blue Lamps*, statement and official editorial (Practice), read on atcoder.jp on 2026-12-03: the reduction to non-adjacent picks and the Aliens trick.
+- AtCoder ABC305 Ex *Shojin*, [official editorial](https://atcoder.jp/contests/abc305/editorial/6558) (Practice), read on 2026-12-03: Monge days, convexity in $K$, search in the penalty.
+- H. Everett III, *Generalized Lagrange multiplier method for solving problems of optimum allocation of resources*, Operations Research 11 (1963) (Primary): the multiplier method this page instantiates.
+- A. Aggarwal, B. Schieber, T. Tokuyama, *Finding a minimum-weight k-link path in graphs with the concave Monge property and applications*, Discrete & Computational Geometry 12 (1994) (Primary): convexity in the number of links and the penalty search.
+- IOI 2016 *Aliens*, task and solution (Practice), via Luogu P5896 (statement checked 2026-12-03).
+- [OI Wiki: WQS binary search](https://oi-wiki.org/dp/opt/wqs-binary-search/) (Chinese): the same method with the tie discussion (checked 2026-12-03).
+
+**In this repo:**
+
+- Template: [aliens-trick-nonadjacent-max.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/dp/aliens-trick-nonadjacent-max.cpp) (with `.test.cpp`)
+- Note: [Red and Blue Lamps](../../../practice/ladders/dp/lagrangian-relaxation/redandbluelamps/), [Lagrangian Relaxation ladder](../../../practice/ladders/dp/lagrangian-relaxation/)
+- [Aliens Trick hot sheet](../../../notebook/aliens-trick-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Monge / SMAWK](../monge-smawk/) for where convexity in $K$ comes from, and [Optimization And Duality](../../advanced/optimization-and-duality/) for the LP view of the multiplier.

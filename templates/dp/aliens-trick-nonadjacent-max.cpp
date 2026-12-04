@@ -1,107 +1,84 @@
-// Template: Lagrangian relaxation / Aliens trick for exact-K non-adjacent picks
-// Signal: choose exactly K positions on a path, no adjacent picks allowed, and
-// the direct O(nK) DP is too slow while the penalized path DP is linear.
-// Assumes: maximizing score, one integer penalty lambda per pick, and tie-break
-// equal penalized values by larger pick count. Also assumes
-// 0 <= K <= ceil(n / 2); infeasible K is rejected by an assertion.
-// Exposes: solve_penalized_nonadjacent(weights, lambda) and
-// maximize_exact_k_nonadjacent(weights, k).
-// Complexity: O(n log V), where V is the searched integer penalty range.
-// Main trap: tie-breaking count in the wrong direction or forgetting to add
-// lambda * k back after the binary search.
+// Template: Aliens trick (Lagrangian relaxation, WQS binary search) for "best value with exactly k picks"
+// Signal: the answer f(k) with exactly k picks / segments / operations is concave in k and too slow to compute
+//         for one k directly (O(nk) DP), while "every pick costs lambda, any number of picks" is a fast DP.
+// Assumes: maximization; f is concave on the feasible k (f(k-1) + f(k+1) <= 2 f(k)); every slope
+//          d_k = f(k) - f(k-1) is an integer with lo <= d_k < hi; k is feasible. solve(lambda) returns
+//          g(lambda) = max over k of f(k) - lambda * k AND the LARGEST k reaching it (ties: larger count).
+// Exposes: Relaxed, better, aliens_max(k, lo, hi, solve);
+//          the instance "exactly k pairwise non-adjacent items of an array, maximum sum" (0-based vector):
+//          relaxed_nonadjacent(w, lambda), max_exact_k_nonadjacent(w, k) (0 <= k <= ceil(n / 2)).
+// Complexity: O(T(solve) * log(hi - lo)); the instance is O(n log(sum |w|)).
+// Main trap: breaking ties toward the smaller count while searching the largest lambda with count >= k, and
+//            adding back lambda * count instead of lambda * k.
+// Demo input: none (w = 3 4 5 5 6 5, k = 2; Red and Blue Lamps sample 1 after its reduction).
+// Demo output: "11".
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/lagrangian-relaxation/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/lagrangian-relaxation/redandbluelamps/
 
 #include <algorithm>
 #include <cassert>
+#include <cstdlib>
 #include <iostream>
-#include <limits>
 #include <string>
 #include <vector>
 
 using namespace std;
 
-struct PenalizedState {
-    __int128 value = 0;
-    int count = 0;
+struct Relaxed {
+    __int128 value;   // g(lambda) = max over k of f(k) - lambda * k
+    long long count;  // the largest k with f(k) - lambda * k = g(lambda)
 };
 
-bool better(const PenalizedState& a, const PenalizedState& b) {
-    if (a.value != b.value) {
-        return a.value > b.value;
-    }
+// larger value first, then larger count: (value, count) pairs compared lexicographically
+bool better(const Relaxed& a, const Relaxed& b) {
+    if (a.value != b.value) return a.value > b.value;
     return a.count > b.count;
 }
 
-PenalizedState solve_penalized_nonadjacent(const vector<long long>& weights, long long lambda) {
-    static constexpr __int128 NEG_INF = -(static_cast<__int128>(1) << 120);
-
-    PenalizedState skip{0, 0};
-    PenalizedState take{NEG_INF, numeric_limits<int>::min() / 4};
-
-    for (long long weight : weights) {
-        PenalizedState new_skip = better(skip, take) ? skip : take;
-
-        PenalizedState new_take = take;
-        if (skip.value > NEG_INF / 2) {
-            new_take.value = skip.value + static_cast<__int128>(weight) - lambda;
-            new_take.count = skip.count + 1;
-        }
-
-        skip = new_skip;
-        take = new_take;
+// Largest lambda in [lo, hi) with count(lambda) >= k; that lambda is d_k, where k is one of the optima.
+template <class Solve>
+__int128 aliens_max(long long k, long long lo, long long hi, Solve solve) {
+    while (lo + 1 < hi) {  // invariant: count(lo) >= k > count(hi)
+        long long mid = lo + (hi - lo) / 2;
+        if (solve(mid).count >= k) lo = mid;
+        else hi = mid;
     }
+    return solve(lo).value + (__int128)lo * k;  // f(k) = g(lambda) + lambda * k, with k, not the count
+}
 
+// Every item taken costs lambda; no two taken items are adjacent.
+Relaxed relaxed_nonadjacent(const vector<long long>& w, long long lambda) {
+    const __int128 NEG = -((__int128)1 << 120);
+    Relaxed skip{0, 0}, take{NEG, 0};  // best of the prefix with the last item skipped / taken
+    for (long long x : w) {
+        Relaxed t{skip.value + x - lambda, skip.count + 1};
+        skip = better(skip, take) ? skip : take;
+        take = t;
+    }
     return better(skip, take) ? skip : take;
 }
 
-__int128 maximize_exact_k_nonadjacent(const vector<long long>& weights, int k) {
-    if (k == 0) {
-        return 0;
-    }
-    assert(0 <= k && k <= static_cast<int>((weights.size() + 1) / 2));
-
-    const long long PENALTY_BOUND = 1LL << 60;
-    long long low = -PENALTY_BOUND;
-    long long high = PENALTY_BOUND;
-    while (low + 1 < high) {
-        long long mid = low + (high - low) / 2;
-        PenalizedState state = solve_penalized_nonadjacent(weights, mid);
-        if (state.count >= k) {
-            low = mid;
-        } else {
-            high = mid;
-        }
-    }
-
-    PenalizedState state = solve_penalized_nonadjacent(weights, low);
-    return state.value + static_cast<__int128>(low) * k;
+__int128 max_exact_k_nonadjacent(const vector<long long>& w, long long k) {
+    assert(0 <= k && k <= ((long long)w.size() + 1) / 2);
+    long long s = 0;
+    for (long long x : w) s += llabs(x);
+    // every slope lies in [-2s, s]: d_1 = max w <= s and d_k >= -(f(k-1) - f(k)) >= -2s
+    return aliens_max(k, -2 * s - 1, s + 1, [&](long long lambda) { return relaxed_nonadjacent(w, lambda); });
 }
 
 string to_string_i128(__int128 x) {
-    if (x == 0) {
-        return "0";
-    }
+    if (x == 0) return "0";
     bool neg = x < 0;
-    if (neg) {
-        x = -x;
-    }
     string s;
-    while (x > 0) {
-        int digit = static_cast<int>(x % 10);
-        s.push_back(static_cast<char>('0' + digit));
-        x /= 10;
-    }
-    if (neg) {
-        s.push_back('-');
-    }
+    for (; x != 0; x /= 10) s.push_back(char('0' + (neg ? -(x % 10) : x % 10)));
+    if (neg) s.push_back('-');
     reverse(s.begin(), s.end());
     return s;
 }
 
 int main() {
-    vector<long long> weights = {3, 4, 5, 5, 6, 5};
-    cout << to_string_i128(maximize_exact_k_nonadjacent(weights, 2)) << '\n';  // 11
+    vector<long long> w = {3, 4, 5, 5, 6, 5};
+    cout << to_string_i128(max_exact_k_nonadjacent(w, 2)) << '\n';  // 11
     return 0;
 }

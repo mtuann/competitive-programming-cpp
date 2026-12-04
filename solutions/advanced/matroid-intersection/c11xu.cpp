@@ -1,73 +1,30 @@
+// Problem: C11XU - Bộ sưu tập đồng xu (coin collection)
+// Judge: VNOJ
+// Source URL: https://oj.vnoi.info/problem/c11xu
+// Topic: matroid intersection (graphic matroid x partition matroid), exchange graph, BFS augmenting paths
+// Idea: an envelope with coin types u, v is the edge u - v of a graph on the types. A nonempty set of envelopes has
+//       every type an even number of times exactly when its edges have all degrees even, which a nonempty edge set
+//       has exactly when it contains a cycle (a loop u = u is a cycle by itself). So the taken envelopes must form a
+//       forest (graphic matroid M1), and each pair of envelopes 2k-1, 2k gives at most one (partition matroid M2).
+//       Answer = 2 * (largest common independent set). Augment by shortest paths in the exchange graph, built from
+//       the structure instead of oracle calls:
+//         - M1 (forest): x outside Y is a start if its ends lie in different trees of Y; otherwise Y - y + x is a
+//           forest exactly for the edges y on the tree path between the ends of x: arc y -> x;
+//         - M2 (one per group): x is an end if its group is free; otherwise arc x -> (the edge chosen in its group).
+// Complexity: at most N / 4 + 1 rounds; each roots the forest (O(M + N)) and walks one tree path per outside
+//             envelope (O(N) each): O(N * (M + N^2)) in the worst case, far less in practice (at most 0.2 s).
+
 #include <algorithm>
 #include <iostream>
-#include <numeric>
 #include <queue>
 #include <utility>
 #include <vector>
 
 using namespace std;
 
-/*
-Problem: C11XU - Bộ sưu tập đồng xu
-Judge: VNOJ
-URL: https://oj.vnoi.info/problem/c11xu
-Mirror: https://oj.vnoi.info/problem/c11xu
-Topic: DSU, forest independence, augmenting path
-
-Key idea:
-- each envelope contributes the parity vector of its two coin types
-- a nonempty chosen subset is "bad" exactly when those parity vectors xor to 0
-- for a pair of distinct types (u, v), the parity vector is the incidence vector of
-  an undirected edge; bad subsets are exactly cycles / even subgraphs
-- so valid chosen envelopes are exactly a forest, with the extra rule that from each
-  pair of neighboring envelopes we may choose at most one
-- maximize the size of a set independent in:
-    1) a partition matroid (one envelope per pair-group)
-    2) a graphic matroid (chosen edges form a forest)
-- solve the small instance with augmenting paths on the exchange graph
-*/
-
-namespace {
-
-struct Dsu {
-    vector<int> parent;
-    vector<int> sz;
-
-    explicit Dsu(int n) : parent(n), sz(n, 1) {
-        iota(parent.begin(), parent.end(), 0);
-    }
-
-    int find(int x) {
-        while (parent[x] != x) {
-            parent[x] = parent[parent[x]];
-            x = parent[x];
-        }
-        return x;
-    }
-
-    bool unite(int a, int b) {
-        a = find(a);
-        b = find(b);
-        if (a == b) {
-            return false;
-        }
-        if (sz[a] < sz[b]) {
-            swap(a, b);
-        }
-        parent[b] = a;
-        sz[a] += sz[b];
-        return true;
-    }
-};
-
 struct Edge {
-    int u;
-    int v;
-    int group;
-    bool loop;
+    int u, v, group;
 };
-
-}  // namespace
 
 int main() {
     ios::sync_with_stdio(false);
@@ -75,149 +32,82 @@ int main() {
 
     int n, m;
     cin >> n >> m;
-
     vector<int> coin(n);
-    for (int i = 0; i < n; ++i) {
-        cin >> coin[i];
-        --coin[i];
-    }
+    for (int& c : coin) cin >> c, --c;
 
-    const int envelope_count = n / 2;
-    const int group_count = envelope_count / 2;
+    const int E = n / 2;  // envelopes = edges; envelope i holds coins 2i, 2i + 1 (0-based); group i / 2
+    vector<Edge> edges(E);
+    for (int i = 0; i < E; ++i) edges[i] = Edge{coin[2 * i], coin[2 * i + 1], i / 2};
 
-    vector<Edge> edges(envelope_count);
-    for (int i = 0; i < envelope_count; ++i) {
-        int u = coin[2 * i];
-        int v = coin[2 * i + 1];
-        edges[i] = Edge{u, v, i / 2, u == v};
-    }
-
-    vector<char> in_set(envelope_count, 0);
-    vector<int> selected_in_group(group_count, -1);
-
-    vector<vector<pair<int, int>>> forest(m);
-    vector<vector<int>> exchange(envelope_count);
-    vector<int> starts;
-    vector<char> terminal(envelope_count, 0);
-    vector<int> parent_vertex(m, -1);
-    vector<int> parent_edge(m, -1);
+    vector<char> in_set(E, 0);
+    vector<int> chosen_in_group(E / 2);
+    vector<vector<pair<int, int>>> forest(m);  // (neighbor type, edge id) for the edges of Y
+    vector<int> comp(m), depth(m), up_vertex(m), up_edge(m);
+    vector<vector<int>> exchange(E);
+    vector<char> is_end(E);
+    vector<int> starts, stack;
 
     while (true) {
-        for (int i = 0; i < m; ++i) {
-            forest[i].clear();
-        }
-        fill(selected_in_group.begin(), selected_in_group.end(), -1);
-
-        Dsu dsu(m);
-        for (int i = 0; i < envelope_count; ++i) {
-            if (!in_set[i]) {
-                continue;
+        // the current forest Y, rooted: component, depth, parent vertex and parent edge of every type
+        for (auto& adj : forest) adj.clear();
+        fill(chosen_in_group.begin(), chosen_in_group.end(), -1);
+        for (int i = 0; i < E; ++i)
+            if (in_set[i]) {
+                chosen_in_group[edges[i].group] = i;
+                forest[edges[i].u].push_back({edges[i].v, i});
+                forest[edges[i].v].push_back({edges[i].u, i});
             }
-            selected_in_group[edges[i].group] = i;
-            forest[edges[i].u].push_back({edges[i].v, i});
-            forest[edges[i].v].push_back({edges[i].u, i});
-            dsu.unite(edges[i].u, edges[i].v);
+        fill(comp.begin(), comp.end(), -1);
+        for (int root = 0; root < m; ++root) {
+            if (comp[root] != -1) continue;
+            comp[root] = root, depth[root] = 0, up_vertex[root] = up_edge[root] = -1;
+            stack.assign(1, root);
+            while (!stack.empty()) {
+                int a = stack.back();
+                stack.pop_back();
+                for (auto [b, id] : forest[a])
+                    if (comp[b] == -1) comp[b] = root, depth[b] = depth[a] + 1, up_vertex[b] = a, up_edge[b] = id, stack.push_back(b);
+            }
         }
 
-        for (int i = 0; i < envelope_count; ++i) {
-            exchange[i].clear();
-            terminal[i] = 0;
-        }
+        // the exchange graph
         starts.clear();
-
-        for (int i = 0; i < envelope_count; ++i) {
-            if (in_set[i] || edges[i].loop) {
+        for (int i = 0; i < E; ++i) exchange[i].clear(), is_end[i] = 0;
+        for (int x = 0; x < E; ++x) {
+            if (in_set[x] || edges[x].u == edges[x].v) continue;  // a loop is never independent in M1
+            int chosen = chosen_in_group[edges[x].group];
+            if (chosen == -1) is_end[x] = 1;                      // Y + x keeps one envelope per group
+            else exchange[x].push_back(chosen);                   // M2 arc x -> y
+            int a = edges[x].u, b = edges[x].v;
+            if (comp[a] != comp[b]) {                             // Y + x is still a forest
+                starts.push_back(x);
                 continue;
             }
-
-            int chosen = selected_in_group[edges[i].group];
-            if (chosen == -1) {
-                terminal[i] = 1;
-            } else {
-                exchange[i].push_back(chosen);
-            }
-
-            if (dsu.find(edges[i].u) != dsu.find(edges[i].v)) {
-                starts.push_back(i);
-                continue;
-            }
-
-            fill(parent_vertex.begin(), parent_vertex.end(), -1);
-            fill(parent_edge.begin(), parent_edge.end(), -1);
-
-            queue<int> q;
-            q.push(edges[i].u);
-            parent_vertex[edges[i].u] = edges[i].u;
-
-            while (!q.empty() && parent_vertex[edges[i].v] == -1) {
-                int u = q.front();
-                q.pop();
-                for (const auto &next : forest[u]) {
-                    int v = next.first;
-                    int edge_id = next.second;
-                    if (parent_vertex[v] != -1) {
-                        continue;
-                    }
-                    parent_vertex[v] = u;
-                    parent_edge[v] = edge_id;
-                    q.push(v);
-                }
-            }
-
-            int cur = edges[i].v;
-            while (cur != edges[i].u) {
-                exchange[parent_edge[cur]].push_back(i);
-                cur = parent_vertex[cur];
+            while (a != b) {                                      // the tree path a .. b: M1 arcs y -> x
+                if (depth[a] < depth[b]) swap(a, b);
+                exchange[up_edge[a]].push_back(x);
+                a = up_vertex[a];
             }
         }
 
-        vector<int> parent(envelope_count, -1);
-        vector<char> visited(envelope_count, 0);
+        // BFS from the starts; the first end popped closes a shortest path
+        vector<int> parent(E, -2);
         queue<int> q;
-
+        for (int s : starts) parent[s] = -1, q.push(s);
         int finish = -1;
-        for (int start : starts) {
-            visited[start] = 1;
-            q.push(start);
-            if (terminal[start]) {
-                finish = start;
-                break;
-            }
-        }
-
-        while (finish == -1 && !q.empty()) {
-            int u = q.front();
+        while (!q.empty()) {
+            int a = q.front();
             q.pop();
-            for (int v : exchange[u]) {
-                if (visited[v]) {
-                    continue;
-                }
-                visited[v] = 1;
-                parent[v] = u;
-                q.push(v);
-                if (terminal[v]) {
-                    finish = v;
-                    break;
-                }
-            }
+            if (is_end[a]) { finish = a; break; }
+            for (int b : exchange[a])
+                if (parent[b] == -2) parent[b] = a, q.push(b);
         }
-
-        if (finish == -1) {
-            break;
-        }
-
-        int cur = finish;
-        while (cur != -1) {
-            in_set[cur] ^= 1;
-            cur = parent[cur];
-        }
+        if (finish == -1) break;
+        for (int v = finish; v != -1; v = parent[v]) in_set[v] ^= 1;
     }
 
-    int chosen = 0;
-    for (char picked : in_set) {
-        chosen += picked;
-    }
-
-    cout << (2 * chosen) << '\n';
+    int taken = 0;
+    for (char c : in_set) taken += c;
+    cout << 2 * taken << '\n';
     return 0;
 }

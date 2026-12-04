@@ -86,14 +86,14 @@ int main() {
     cin >> n;
 
     SlopeTrick st;
-    st.seed_argmin_point(0, n + 10);
+    st.seed_argmin_point(0, n + 10);  // start at 0: walls of slope n + 10, steeper than n hinges can tip
     long long previous_time = 0;
     for (int i = 0; i < n; ++i) {
         long long t, x;
         int d;
         cin >> t >> d >> x;
 
-        st.expand_argmin_by(t - previous_time);
+        st.expand_argmin_by(t - previous_time);  // move by at most dt: f(x) <- min over |y - x| <= dt of f(y)
         if (d == 0) {
             st.add_a_minus_x(x);
         } else {

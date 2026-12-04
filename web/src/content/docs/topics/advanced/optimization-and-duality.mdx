@@ -1,547 +1,581 @@
 ---
 title: "Optimization And Duality"
-description: "Optimization and duality matter when the algorithm itself is only half of the story."
+description: "Every linear program has a dual: a second LP whose feasible solutions are upper bounds (certificates) for the first. Weak and strong duality, complementary slackness, the dualization rules, max-flow min-cut and König's theorem derived as LP duals, total unimodularity, and zero-sum games solved by one LP whose dual is the other player's strategy (the minimax theorem)."
 level: 4
+difficulty: advanced
+pageType: theory
+estimatedMinutes: 50
+fullMinutes: 110
 prerequisites:
+  - topics/advanced/simplex
   - topics/graphs/flow
+related:
+  - topics/graphs/min-cut-modeling
+  - topics/graphs/matching
+  - topics/graphs/min-cost-flow
+  - topics/graphs/hungarian-assignment
+  - topics/graphs/path-cover-dilworth
+  - topics/math/game-theory
+  - topics/dp/lagrangian-relaxation
+  - topics/advanced/approximation-and-relaxation
+  - topics/advanced/online-algorithms
+templates:
+  - templates/advanced/zero-sum-game.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Level 4 wave 4f rewrite to the two-layer standard, pageType theory (roadmap W4 'Optimization And Duality page: derive max-flow / min-cut and König as LP duals'; Cross-Source Audit 'Linear programming: duality, complementary slackness'; Beyond The Course 'zero-sum games and the minimax theorem via LP duality'). The old page stated weak and strong duality without hypotheses or proofs ('under standard LP conditions'), never wrote the dual of max flow, and its Example 4 called potentials 'dual-flavored' without the LP. Now proved on the page: weak duality, strong duality from the final simplex dictionary (Chvatal ch. 5, hypotheses: the primal has an optimum; both-infeasible example given), complementary slackness, max-flow = min-cut from the LP (dual of the flow LP, threshold rounding of any dual optimum to a cut), TU matrices have integral vertices (Cramer), the bipartite incidence matrix is TU, König from it, the minimax theorem from LP duality and the correctness of the shift-and-scale LP the template solves. Cited without proof: Farkas (as a corollary), Hoffman-Kruskal converse, PPAD-hardness of 2-player Nash (Chen-Deng 2006, Daskalakis-Goldberg-Papadimitriou 2009). New template zero-sum-game.cpp (phase-2 simplex with Bland's rule on max 1^T x, Bx <= 1 after the shift K = 1 - min a; q from the primal, p from the dual prices in the objective row); its pivot has no EPS skip, because with entries up to ~2000 the tableau holds real values near 1e-9 and skipping them broke p + q sums by ~7e-9 (found by the template test). Motivating problem: repo benchmark Matrix Game (statement on the page; the checker accepts any optimal strategies by verifying the minimax certificate). Figure plan: overview yes (the flow network with flow and the dual cut, last step of DualityViz), step figures 5 (the LP, the max flow, the dual from the cut, dual feasibility, complementary slackness; graph-algo engine), game figures 2 (the certificate table and complementary slackness; dp-table engine), counterexample figure yes (the triangle: LP optima 3/2, integer optima 1 and 2), visualizers 2 (DualityViz: Dinic as in templates/graphs/dinic.cpp then the dual from min_cut_side, any network; GameViz: solve_game and its certificate, any game up to 4 x 4). viz/optimization-and-duality/figures.test.ts: flow = brute-force min cut on 400 random networks with dual feasibility and complementary slackness asserted, 2000 random games certified, every printed number. Kit: matrixgame (brute: exact rational vertex enumeration of the row player's LP, m + n <= 14; checker: probability vectors and min_j p^T a >= v - 1e-6 >= max_i a q - 2e-6, plus |v - exact| <= 1e-6 when the brute runs; 14 edge cases; 4 max shapes 100 x 100, at most 1584 pivots, under 0.01 s each). Template test: 4000 random games vs the brute force, certificates on every result, identity games (value 1/n), 200 skew-symmetric games (value 0), 100 x 100 games. Injected bugs caught: solution: row strategy taken from the primal (edge 1, sums), value without undoing the shift (edge 1), shift K = -min (edge 3, an all-zero column makes the LP unbounded); template: EPS skip back in pivot (skew-symmetric test, sums off by 7e-9), dual price with the wrong sign (negative p), ratio test without the EPS guard (random test). NOT caught by the kit: the EPS skip in the solution (its error, about 1e-8, is inside the problem's 1e-6 tolerance; the template test at 1e-9 catches it). VNOJ: none (no VNOI Wiki article on LP duality or matrix games). Hard tier: CF 1430G, 1307G, 1696G with API ratings; statements checked against the saved Codeforces pages (ratings, limits; nothing else is quoted). Old content kept: the benchmark / certificate / relaxation lenses, weighted vertex cover LP and its dual on the triangle, potentials, Police Chase as the printable cut, the course links. Open questions: Matrix Game is a repo benchmark (no judge problem for matrix games was found); tiers of CSES and Kattis by feel; glossary entries for the new VI terms."
 ---
 
-Optimization and duality matter when the algorithm itself is only half of the story.
+import GraphAlgoFrame from '~/components/viz/engines/graph-algo/GraphAlgoFrame.svelte';
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import DualityViz from '~/components/viz/optimization-and-duality/DualityViz.svelte';
+import GameViz from '~/components/viz/optimization-and-duality/GameViz.svelte';
+import { flowDualDef } from '~/components/viz/optimization-and-duality/flow-dual';
+import { gameMessages } from '~/components/viz/optimization-and-duality/game';
+import { flowFrames, gameExampleSteps, gameFrames, gameStepLegend, triangleState, triangleLegend } from '~/components/viz/optimization-and-duality/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-The other half is the benchmark, lower bound, or certificate that explains:
+export const F = flowFrames();
+export const GS = gameExampleSteps();
+export const G = gameFrames(GS);
 
-- why no solution can be better than some number
-- why your computed object is already optimal
-- or why a greedy/approximation step is paying for the right quantity
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (110 min):* the whole page, including Farkas' lemma, Lagrangian duality, potentials as duals and the history.
 
-This page is theory-led. The main payoff is not “learn one more template.” The main payoff is learning to see the hidden witness on the other side of an optimization problem.
+An optimization answer has two halves: a solution, and a reason why nothing is better. For a linear program the reason is itself a solution of another linear program, the **dual**. A flow is certified by a cut, a matching by a vertex cover, a game strategy by the opponent's strategy. This page proves the duality theorems, derives max-flow min-cut and König's theorem from them, and solves zero-sum games with one LP whose dual hands you the second player's strategy.
+
+<GraphAlgoFrame def={flowDualDef} step={F.equal} lang="en" />
 
 ## At A Glance
 
-- Use this page when:
-  - the proof compares your solution against a benchmark rather than against another explicit construction
-  - the right explanation involves a lower bound, a fractional relaxation, or a cut / packing / price interpretation
-  - the statement asks for a certificate, not only an optimum value
-  - you want to understand why a greedy or flow-based method is optimal or approximately optimal
-- Prerequisites:
-  - [Reasoning](../../foundations/reasoning/)
-  - [Maximum Flow](../../graphs/flow/)
-- Boundary with nearby pages:
-  - use [Maximum Flow](../../graphs/flow/) when the hard part is modeling the residual network and running the algorithm
-  - use this page when the algorithm is already known and the missing piece is the benchmark, certificate, or proof lens
-  - use [Simplex](../simplex/) when the statement is already one small continuous LP and you truly need a numeric solver
-- Strongest cues:
-  - the proof language says `lower bound`, `certificate`, `fractional optimum`, `dual`, `tight`, or `complementary slackness`
-  - a max-flow computation is followed by a cut extraction
-  - the algorithm chooses objects while some constraints become “tight”
-  - the integral problem is hard, but a fractional shadow problem is easy to analyze
-- Strongest anti-cues:
-  - the real difficulty is still modeling the graph / DP / number theory object
-  - you only need to code a routine and no proof lens is changing
-  - the page you really need is [Algorithm Engineering](../algorithm-engineering/), not an optimization benchmark
-  - you are trying to learn full LP machinery before you can state one concrete lower bound
-- Success after studying this page:
-  - you can say what the benchmark is and why it is valid
-  - you can distinguish primal solution, dual certificate, and relaxation cleanly
-  - you can explain why `max flow = min cut` is an exact duality statement, not just a theorem to memorize
-  - you can recognize when a proof is really using complementary-slackness or charging intuition
+- **Use when:**
+  - a proof needs "nothing can be better than this": find a dual solution with the same value;
+  - the statement asks for a certificate (a cut, a cover, a set of prices, a strategy) next to the optimum;
+  - two players choose at the same time with opposite interests and may randomize ("optimal expected payoff");
+  - you know an LP for the problem and want a smaller, nicer or integral LP: write its dual (many min-cost flow and shortest-path problems on Codeforces are the dual of the statement's LP).
+- **Do not use when:**
+  - the variables must be integers and the LP is not integral: the dual only bounds the integer optimum ([Approximation And Relaxation](../approximation-and-relaxation/));
+  - you only need to run max flow or matching: the algorithms are on [Maximum Flow](../../graphs/flow/) and [Matching](../../graphs/matching/);
+  - the game is sequential with perfect information (Nim, positions, moves): that is [Game Theory](../../math/game-theory/) (Sprague-Grundy, minimax search), not mixed strategies.
+- **Key idea:** multiply each constraint of a maximization LP by a non-negative price and add them up; if the sum dominates the objective, its right-hand side is an upper bound. The best such bound is the dual LP, and it is exactly tight (strong duality).
+- **Complexity:** the theory costs nothing at run time; a matrix game of size $m \times n$ is one simplex run on an $m \times n$ tableau (at most 1584 pivots on our $100 \times 100$ tests, under 0.01 s) and $(m + 1)(n + 1)$ numbers of memory.
+- **Template:** [zero-sum-game.cpp](#implementation): `solve_game(a)` for a 0-based $m \times n$ payoff matrix returns `value`, `p` (row player) and `q` (column player).
+- **Main trap:** the direction of the bound (a dual of a maximum is an upper bound, of a minimum a lower bound); assuming that the LP optimum equals the integer optimum ([Wrong Reasoning](#wrong-reasoning)).
+- **After this page you can:**
+  1. write the dual of any LP with the dualization table;
+  2. prove weak duality in one line and strong duality from the simplex method, and use complementary slackness to recover one optimal solution from the other;
+  3. derive max-flow min-cut and König's theorem as LP duality plus integrality;
+  4. compute optimal mixed strategies of a zero-sum game and check them with the minimax certificate;
+  5. (Going Deeper) use Farkas' lemma, Lagrangian duality and potentials as dual variables.
 
-## Problem Model And Notation
+## Before You Start
 
-A large part of optimization-and-duality thinking can be taught through one canonical minimization form:
+- **Linear programs and the simplex method** ([Simplex](../simplex/)): standard form $\max c^\top x$, $Ax \le b$, $x \ge 0$; dictionaries, pivots, Bland's rule; the template `solve_lp`.
+- **Maximum flow and minimum cut** ([Maximum Flow](../../graphs/flow/)): capacities, conservation, augmenting paths, the residual graph, reading the cut side $S$ after the flow is maximum.
+- **Matching and vertex cover** ([Matching](../../graphs/matching/)): the statement of König's theorem (in a bipartite graph, maximum matching = minimum vertex cover).
+- **Expected value** ([Probability](../../math/probability/)): if row $i$ is played with probability $p_i$, the expected payoff against column $j$ is $\sum_i p_i a_{ij}$.
 
-$$
-\text{minimize } c^T x
-\quad
-\text{subject to } Ax \ge b,\ x \ge 0.
-$$
+**Can you start?**
 
-Think of this as:
+1. Write $\min 2x + 3y$ subject to $x + y \ge 4$, $x, y \ge 0$ in the form $\max c^\top x$, $Ax \le b$, $x \ge 0$.
+2. In a network, why is every flow value at most the capacity of every $s$-$t$ cut?
+3. Row 1 is played with probability $0.3$, row 2 with $0.7$; column $j$ pays $a_{1j} = 2$, $a_{2j} = -1$. What is the expected payoff?
 
-- `primal variables` $x$: the solution you build or pay for
-- `constraints` $Ax \ge b$: what feasibility demands
-- `objective` $c^T x$: what you want to minimize
+<Hint title="Answers">
+1. $\max -2x - 3y$ subject to $-x - y \le -4$, $x, y \ge 0$; the minimum is minus the maximum ([Simplex](../simplex/), conversion table).
+2. All flow from $s$ to $t$ must cross the cut forward; what crosses back only subtracts, so the value is at most the sum of the forward capacities ([Maximum Flow](../../graphs/flow/)).
+3. $0.3 \cdot 2 + 0.7 \cdot (-1) = -0.1$.
+</Hint>
 
-Its standard dual is:
+**Key terms**
 
-$$
-\text{maximize } b^T y
-\quad
-\text{subject to } A^T y \le c,\ y \ge 0.
-$$
+- **primal / dual:** the LP you start from, and the LP whose variables are prices on the primal's constraints. The dual of the dual is the primal.
+- **feasible / optimal:** satisfies all constraints / feasible and best. **Weak duality:** every primal value is at most every dual value (for a maximization primal). **Strong duality:** the optimal values are equal.
+- **complementary slackness:** at optimal solutions, a positive variable on one side forces its constraint on the other side to be tight (no slack).
+- **certificate:** a dual feasible solution whose value equals the value of your primal solution; it proves optimality.
+- **relaxation / integrality gap:** dropping "integer" from a model; the ratio between the integer optimum and the LP optimum.
+- **totally unimodular (TU):** every square submatrix has determinant $-1$, $0$ or $1$; then LP optima can be taken integral.
+- **zero-sum matrix game:** the row player picks row $i$, the column player picks column $j$ at the same time, the column player pays $a_{ij}$. A **mixed strategy** is a probability vector; the **value** is what both can guarantee.
 
-Think of this dual as:
+## Motivating Problem: Matrix Game
 
-- `dual variables` $y$: prices, packed witness, or lower-bound weights on constraints
-- `dual feasibility` $A^T y \le c$: no primal object is overpaid
-- `dual objective` $b^T y$: the lower bound you can certify
+> Two players play once. The row player chooses a row $i$ ($1 \le i \le m$), the column player chooses a column $j$ ($1 \le j \le n$), at the same time and without seeing each other; then the column player pays $a_{ij}$ to the row player (a negative $a_{ij}$ means the row player pays). Both may randomize. Print the **value** of the game (the largest expected payoff the row player can guarantee) and an optimal mixed strategy for each player.
+> Limits: $1 \le m, n \le 100$; integers $\lvert a_{ij} \rvert \le 1000$. Output: the value, then $p_1, \dots, p_m$, then $q_1, \dots, q_n$, each with at least 9 digits after the point. Accepted when the value is within $10^{-6}$ of the true value and the printed strategies guarantee it within $10^{-6}$.
 
-This is already enough to explain most contest-relevant duality language.
+This is a repository benchmark (no judge problem on matrix games was found): the kit is in [Generate Tests And Compare](#generate-tests-and-compare) and the note is [Matrix Game](../../../practice/ladders/advanced/optimization-and-duality/matrixgame/).
 
-Tiny contest dictionary:
+| Sample input | Output |
+| --- | --- |
+| `2 3`<br />`2 -1 3`<br />`-1 1 -2` | `0.142857142857`<br />`0.428571428571 0.571428571429`<br />`0.000000000000 0.714285714286 0.285714285714` |
 
-- in weighted vertex cover, primal variables choose vertices and dual variables price edges
-- in max flow / min cut, the primal object is the flow and the dual object is the cut
-- in min-cost flow with potentials, reduced-cost feasibility behaves like a dual-flavored certificate
+**Sample by hand.** With pure strategies the row player can only guarantee $\max_i \min_j a_{ij} = \max(-1, -2) = -1$, and the column player can hold the row player to $\min_j \max_i a_{ij} = \min(2, 1, 3) = 1$. The truth is in between.
+Claim: the value is $1/7$, with $p = (3/7, 4/7)$ and $q = (0, 5/7, 2/7)$. Check $p$ against each column: $\tfrac{3 \cdot 2 - 4}{7} = \tfrac{2}{7}$, $\tfrac{-3 + 4}{7} = \tfrac{1}{7}$, $\tfrac{9 - 8}{7} = \tfrac{1}{7}$; the row player gets at least $1/7$ whatever the column player does. Check $q$ against each row: $\tfrac{-5 + 6}{7} = \tfrac{1}{7}$ and $\tfrac{5 - 4}{7} = \tfrac{1}{7}$; the row player gets at most $1/7$. Two guarantees that meet prove both strategies optimal.
+Where do such pairs come from, and why do they always meet? From LP duality ([Theorem 6](#theorem-6-the-minimax-theorem)).
 
-### Weak Duality
+<DpTableFigure steps={GS} at={G.colcheck} messages={gameMessages} lang="en" legend={gameStepLegend(G.colcheck, 'en', GS)} />
 
-For every primal-feasible $x$ and dual-feasible $y$,
+The bottom row is $p^\top a$ (what each column pays against $p$), the right column is $a q$ (what each row earns against $q$). The first column pays $2/7 \gt 1/7$ against $p$, so an optimal column player never uses it:
 
-$$
-b^T y \le c^T x.
-$$
+<DpTableFigure steps={GS} at={G.slack} messages={gameMessages} lang="en" legend={gameStepLegend(G.slack, 'en', GS)} />
 
-This is the universal benchmark statement:
+## From Brute Force To The Idea
 
-- every dual-feasible solution gives a valid lower bound for a minimization problem
-- every primal-feasible solution gives a valid upper bound
+### Brute Force: Compare Against Everything
 
-### Strong Duality
+Optimality of a solution means "no feasible solution is better". Checking that directly means enumerating every solution: every flow, every matching, every mixed strategy (infinitely many). For integer problems it is exponential; for LPs, enumerating vertices ([Simplex](../simplex/)) is $\binom{n+m}{n}$ systems.
 
-Under standard LP conditions, the best primal value equals the best dual value.
+### The Idea: Bounds From Combinations Of Constraints
 
-That means:
-
-- if you find a primal-feasible solution and a dual-feasible certificate with the same value
-- then both are optimal
-
-This is exactly the logic behind many exact graph theorems:
-
-- `max flow = min cut`
-- bipartite matching / vertex cover correspondences
-- shortest paths with feasible potentials
-
-### Complementary Slackness Intuition
-
-At optimum, not every variable and constraint matters equally.
-
-Complementary slackness says, roughly:
-
-- if a primal variable is positive, the corresponding dual constraint should be tight
-- if a dual variable is positive, the corresponding primal constraint should be tight
-
-Contest translation:
-
-- if your algorithm “selects” an object, some price or bound often becomes exactly saturated there
-- if a dual variable grows, it is usually paying for a real obstruction
-
-You do not need full LP formalism to benefit from this intuition.
-
-## From Brute Force To The Right Idea
-
-The naive exact view is:
-
-- search over all integral feasible solutions
-- compare their objective values directly
-
-That often explodes.
-
-The duality move is to stop comparing candidate solutions only against each other and instead compare them against a benchmark that every feasible solution must respect.
-
-Typical benchmark moves:
-
-- **cut certificate**:
-  every flow is bounded by every cut, so a matching-value cut proves optimality
-- **fractional relaxation**:
-  the relaxed optimum is easier to analyze and lower-bounds the integral optimum
-- **price interpretation**:
-  assign nonnegative weights to constraints so that any feasible primal object must pay at least the total price
-- **tightness interpretation**:
-  understand why greedy choices are safe because they saturate the right inequalities
-
-The recurring contest move is:
-
-- do not ask only “what solution do I output?”
-- also ask “what witness explains that no better solution can exist?”
-
-## Core Invariant And Why It Works
-
-Every useful duality proof answers three questions.
-
-### Invariant 1: The Benchmark Is Valid
-
-Before using a bound, prove it is actually a bound.
-
-This is weak duality in practice:
-
-- every feasible flow is at most every cut capacity
-- every feasible dual price assignment lower-bounds every feasible primal minimization solution
-- a fractional relaxation lower-bounds the integral minimization optimum because it enlarges the feasible region
-
-If this first step is missing, everything after it is storytelling.
-
-### Invariant 2: The Algorithm Never Spends More Than It Can Justify
-
-When an algorithm is compared against a benchmark, each step should be payable by some piece of the bound.
-
-This appears in different forms:
-
-- primal-dual growth: raise dual variables until some primal object becomes tight
-- dual fitting: analyze a greedy solution by retrospectively turning its charges into a near-feasible dual
-- cut extraction: the residual reachability set exposes exactly the saturated bottleneck
-
-This is the place where optimization language explains algorithm design instead of only certifying the end.
-
-### Invariant 3: Matching Values Or Bounded Gap Finish The Proof
-
-There are two standard endings.
-
-#### Exact optimality
-
-Show:
+Take the LP of the cheese example from [Simplex](../simplex/): $\max 3.2 x_1 + 2.8 x_2$ subject to
+$0.5 x_1 \le 100$, $0.5 x_1 + 0.5 x_2 \le 150$, $0.5 x_2 \le 100$, $x \ge 0$.
+Multiply the rows by **non-negative** numbers $y_1, y_2, y_3$ and add. The left side is $(0.5 y_1 + 0.5 y_2) x_1 + (0.5 y_2 + 0.5 y_3) x_2$. If its coefficients are at least $3.2$ and $2.8$, then for every feasible $x$ (which is $\ge 0$) the objective is at most the left side, which is at most $100 y_1 + 150 y_2 + 100 y_3$.
+So every $y \ge 0$ with $0.5 y_1 + 0.5 y_2 \ge 3.2$ and $0.5 y_2 + 0.5 y_3 \ge 2.8$ gives an upper bound. The best bound is the solution of another LP:
 
 $$
-\text{primal value} = \text{dual value}.
+\min\ 100 y_1 + 150 y_2 + 100 y_3 \quad \text{s.t.}\quad 0.5 y_1 + 0.5 y_2 \ge 3.2,\ \ 0.5 y_2 + 0.5 y_3 \ge 2.8,\ \ y \ge 0 .
 $$
 
-Then the solution is optimal.
-
-#### Approximate optimality
-
-Show:
+$y = (0.8, 5.6, 0)$ is feasible with value $80 + 840 = 920$, which is the primal optimum: the bound is tight. In general:
 
 $$
-\text{algorithm value} \le \alpha \cdot \text{dual or relaxed benchmark}
+\textbf{(P)}\ \max c^\top x \ \text{ s.t. } Ax \le b,\ x \ge 0
+\qquad\qquad
+\textbf{(D)}\ \min b^\top y \ \text{ s.t. } A^\top y \ge c,\ y \ge 0 .
 $$
 
-for minimization, or the symmetric inequality for maximization.
+**Dualization table** (primal is a maximum; read right to left for a minimum):
 
-Then the algorithm is an $\alpha$-approximation.
+| Primal (max) | Dual (min) |
+| --- | --- |
+| row $i$: $a_i^\top x \le b_i$ | variable $y_i \ge 0$ |
+| row $i$: $a_i^\top x = b_i$ | variable $y_i$ free |
+| row $i$: $a_i^\top x \ge b_i$ | variable $y_i \le 0$ |
+| variable $x_j \ge 0$ | row $j$: $\sum_i a_{ij} y_i \ge c_j$ |
+| variable $x_j$ free | row $j$: $\sum_i a_{ij} y_i = c_j$ |
+| objective coefficients $c$ | right-hand sides $c$ |
+| right-hand sides $b$ | objective coefficients $b$ |
 
-This is why the same language bridges exact graph theorems and approximation proofs.
+Each line has the same reason: the price of a row must keep the inequality's direction when multiplied (an equation may be multiplied by anything), and the combination must dominate the objective on every allowed $x$ (a free $x_j$ needs equality, a non-negative one only $\ge$).
 
-## Complexity And Tradeoffs
+### How Far It Scales
 
-The main tradeoff here is conceptual:
+Duality is a proof tool, so it adds nothing to the running time: you still run max flow, matching or simplex. What it buys is a check: a certificate is verified in time linear in the input (sum a few products), which is how the kit's checker accepts any optimal answer. A matrix game costs one simplex run: $O(mn)$ per pivot, at most 1584 pivots on our $100 \times 100$ inputs (under 0.01 s each).
 
-- you gain a much stronger proof lens
-versus
-- you often write less code and more reasoning
+## Worked Example, Step By Step
 
-Typical patterns:
+The network has $s = 0$, $a = 1$, $b = 2$, $c = 3$, $t = 4$ and seven edges with capacities $s{\to}a\ 4$, $s{\to}b\ 2$, $a{\to}b\ 2$, $a{\to}t\ 1$, $b{\to}c\ 5$, $c{\to}t\ 5$, $c{\to}a\ 1$. We write the flow LP, write its dual with the table, and watch a minimum cut become an optimal dual solution.
 
-| Pattern | What you gain | Main risk |
-| --- | --- | --- |
-| exact dual certificate | a proof of optimality plus an object to print | treating theorem names as substitutes for the actual witness |
-| LP relaxation benchmark | a clean lower bound and design guide | forgetting whether the relaxed optimum is an upper or lower bound |
-| primal-dual / dual fitting | an explanation of why greedy steps are safe | using dual language without stating the actual dual object |
-| reduced-cost / potential view | cleaner correctness for shortest-path or flow subroutines | mixing implementation invariants with full LP theory too early |
+### Step 1: The Primal LP
 
-Important contest lesson:
+<GraphAlgoFrame def={flowDualDef} step={F.start} lang="en" />
 
-- the fastest way to mature on this topic is not to memorize more LP terminology
-- it is to learn to name one real benchmark and say why it is valid
+Add a return edge $t \to s$ with unlimited capacity, so that a flow is a circulation and its value is $f_{ts}$:
 
-## Variant Chooser
+$$
+\max f_{ts}\quad\text{s.t.}\quad f_e \le c_e\ \ (e \in E),\qquad \sum_{e \text{ into } v} f_e - \sum_{e \text{ out of } v} f_e = 0\ \ (v \in V),\qquad f \ge 0 .
+$$
 
-| Situation | Best first lens | Why it fits | Where it fails |
+### Step 2: A Maximum Flow
+
+<GraphAlgoFrame def={flowDualDef} step={F.maxflow} lang="en" />
+
+Dinic (the repository's [dinic.cpp](../../graphs/flow/)) finds three augmenting paths, $s{\to}a{\to}t$ (1), $s{\to}b{\to}c{\to}t$ (2) and $s{\to}a{\to}b{\to}c{\to}t$ (2): value 5. That is a feasible primal solution, so the optimum is at least 5.
+
+### Step 3: The Dual, And A Cut As A Dual Solution
+
+<GraphAlgoFrame def={flowDualDef} step={F.dual} lang="en" />
+
+With the table: a price $d_e \ge 0$ for each capacity row, a free price $z_v$ for each conservation row; each primal variable gives one dual row. For an edge $e = u \to v$, $f_e$ appears with $+1$ in the capacity row, $+1$ in row $v$ (into $v$) and $-1$ in row $u$; for $f_{ts}$, $+1$ in row $s$ and $-1$ in row $t$, with objective coefficient 1:
+
+$$
+\min \sum_{e \in E} c_e d_e \quad\text{s.t.}\quad d_e \ge z_u - z_v\ \ (e = u \to v),\qquad z_s - z_t \ge 1,\qquad d \ge 0 .
+$$
+
+Read it as: give every vertex a "height" $z_v$ with $s$ at least one unit above $t$; every edge pays its capacity times how far it descends. A cut $(S, T)$ is the special case $z = 1$ on $S$, $0$ on $T$, $d_e = 1$ on edges from $S$ to $T$; its dual value is the cut capacity. The residual BFS after the flow gives $S = \{s, a\}$ and the value $2 + 2 + 1 = 5$.
+
+### Step 4: Dual Feasibility
+
+<GraphAlgoFrame def={flowDualDef} step={F.feasible} lang="en" />
+
+Every edge has slack $d_e - z_u + z_v \ge 0$, and $z_s - z_t = 1$: the cut is a feasible dual solution, so the optimum is **at most** 5 (weak duality, [Theorem 1](#theorem-1-weak-duality)).
+
+### Step 5: Complementary Slackness
+
+<GraphAlgoFrame def={flowDualDef} step={F.slack} lang="en" />
+
+Primal value 5 = dual value 5, so both are optimal. The equality forces a pattern ([Theorem 3](#theorem-3-complementary-slackness)): edges with $d_e = 1$ are full, and the edge $c \to a$, whose dual row has slack 1, carries no flow. Edges inside $S$ or inside $T$ ($s \to a$ with $3/4$, $b \to c$ and $c \to t$ with $4/5$) are unconstrained. This is the familiar "cut edges are saturated, back edges are empty" of max-flow min-cut, now as a consequence of LP duality.
+
+## Guided Exercise
+
+Two visualizers: the first runs Dinic on your network and builds the dual from the cut; the second solves your matrix game and shows its certificate.
+
+<DualityViz client:visible lang="en" />
+
+<GameViz client:visible lang="en" />
+
+1. In the network visualizer, change the capacity of $a \to t$ from 1 to 3 (edge `1-4:3`). What is the new maximum flow, which cut certifies it, and which edges must now be full?
+2. Write the dual of the cheese LP with the table, and check that $y = (0.8, 5.6, 0)$ is optimal. Which primal constraint has slack, and why is its price 0?
+3. In the game visualizer, enter `0 -2 3; 3 0 -4; -2 4 0` (rock-paper-scissors where each win pays a different amount). What are the value and the strategies, and why does no strategy get probability 0?
+4. Enter `1 5; 3 4`. The optimal strategies are pure. Which entry is a **saddle point** (smallest in its row, largest in its column), and what does the certificate table look like?
+5. Write the dual of the bipartite matching LP $\max \sum_e x_e$, $\sum_{e \ni v} x_e \le 1$ for each vertex $v$, $x \ge 0$. What combinatorial object is an integral dual solution?
+
+<Hint title="Check 1">
+The flow becomes 6, certified by the cut $S = \{s\}$ (capacity $4 + 2$): both edges out of $s$ must be full. The cut $\{s, a\}$ now costs $2 + 2 + 3 = 7$.
+</Hint>
+
+<Hint title="Check 2">
+Dual: $\min 100 y_1 + 150 y_2 + 100 y_3$ with $0.5 y_1 + 0.5 y_2 \ge 3.2$, $0.5 y_2 + 0.5 y_3 \ge 2.8$, $y \ge 0$. $y = (0.8, 5.6, 0)$ satisfies both rows with equality and gives 920 = the primal optimum. Cheese 3 has slack at the optimum ($0.5 \cdot 100 = 50 \lt 100$), so its price is 0: one more pound of cheese 3 is worth nothing ([Theorem 3](#theorem-3-complementary-slackness)).
+</Hint>
+
+<Hint title="Check 3">
+Value $20/81 \approx 0.247$, $p = (4/9, 22/81, 23/81)$, $q = (4/9, 23/81, 22/81)$. Every column earns exactly $20/81$ against $p$ and every row exactly $20/81$ against $q$; with all constraints tight, complementary slackness forces nothing to 0.
+</Hint>
+
+<Hint title="Check 4">
+The entry $3$ at (row 2, column 1): the row player plays row 2 ($p = (0, 1)$), the column player column 1 ($q = (1, 0)$), value 3. Column 2 earns 4 against $p$ (more than 3), so $q_2 = 0$; row 1 earns 1 against $q$ (less than 3), so $p_1 = 0$.
+</Hint>
+
+<Hint title="Check 5">
+$\min \sum_v y_v$ with $y_u + y_v \ge 1$ for every edge $uv$, $y \ge 0$: a fractional vertex cover. An integral (0/1) solution is a vertex cover ([Theorem 5](#theorem-5-integral-lps-and-königs-theorem)).
+</Hint>
+
+## Why It Works
+
+Throughout, (P) is $\max c^\top x$, $Ax \le b$, $x \ge 0$ and (D) is $\min b^\top y$, $A^\top y \ge c$, $y \ge 0$, with $A$ an $m \times n$ real matrix. Every other pair reduces to this one by the conversions of the dualization table.
+
+### Theorem 1: Weak Duality
+
+If $x$ is feasible for (P) and $y$ for (D), then $c^\top x \le b^\top y$.
+
+*Proof.* $c^\top x \le (A^\top y)^\top x = y^\top A x \le y^\top b$. The first step uses $x \ge 0$ and $A^\top y \ge c$; the second uses $y \ge 0$ and $Ax \le b$. $\square$
+
+Consequences: if (P) is unbounded, (D) is infeasible (and vice versa); if $c^\top x = b^\top y$ for feasible $x, y$, both are optimal.
+
+### Theorem 2: Strong Duality
+
+If (P) has an optimal solution, then (D) has an optimal solution with the same value.
+
+*Proof.* Run the simplex method with Bland's rule on (P) ([Simplex](../simplex/), phase 1 if needed). It stops, and since (P) has an optimum it stops with OPTIMAL. The final dictionary expresses $z = c^\top x$, for every $x$ and the slacks $s = b - Ax$, as
+
+$$
+z = z^* + \sum_{j} \bar c_j x_j + \sum_i \bar d_i s_i, \qquad \bar c_j \le 0,\ \bar d_i \le 0,
+$$
+
+where the coefficients of the basic variables are 0 (optimality test). Put $y_i = -\bar d_i \ge 0$. Substituting $s_i = b_i - a_i^\top x$, the identity $\sum_j c_j x_j = z^* - \sum_i y_i b_i + \sum_j \big(\bar c_j + \sum_i a_{ij} y_i\big) x_j$ holds for **all** $x \in \mathbb R^n$, so the constant terms and the coefficients agree: $z^* = b^\top y$ and $c_j = \bar c_j + \sum_i a_{ij} y_i \le \sum_i a_{ij} y_i$. So $y$ is feasible for (D) with value $z^*$, and optimal by Theorem 1. $\square$
+
+The hypothesis matters: (P) and (D) can both be infeasible ([Wrong Reasoning 2](#wrong-reasoning)). The proof also shows where the template finds $y$: under the slack columns of the objective row (Chvátal, *Linear Programming*, ch. 5).
+
+### Theorem 3: Complementary Slackness
+
+Let $x$ be feasible for (P) and $y$ for (D). Both are optimal if and only if
+
+$$
+y_i \,(b_i - a_i^\top x) = 0 \ \text{ for every row } i \qquad\text{and}\qquad x_j\, \Big(\textstyle\sum_i a_{ij} y_i - c_j\Big) = 0 \ \text{ for every column } j .
+$$
+
+*Proof.* In the proof of Theorem 1, $b^\top y - c^\top x = \sum_i y_i (b_i - a_i^\top x) + \sum_j x_j (\sum_i a_{ij} y_i - c_j)$, a sum of non-negative terms. It is 0 exactly when every term is 0, and by Theorem 2 it is 0 exactly when both are optimal (the optimum of (P) equals that of (D)). $\square$
+
+In words: a constraint with slack has price 0, and a variable that is used has a tight dual row. The converse is false: a tight constraint may still have price 0 ([Wrong Reasoning 5](#wrong-reasoning)).
+
+### Theorem 4: Max-Flow Min-Cut From The LP
+
+In a network with capacities $c_e \ge 0$, the maximum flow value equals the minimum capacity of an $s$-$t$ cut.
+
+*Proof.* The flow LP of Step 1 is feasible ($f = 0$) and bounded (by any cut, Theorem 1 with the cut's dual solution), so it has an optimum $F^*$ and, by Theorem 2, its dual of Step 3 has an optimal solution $(d, z)$ of value $F^*$. We round it to a cut that costs no more.
+Replace $z_v$ by $z'_v = \min(1, \max(0, z_v - z_t))$. Clipping changes differences by at most as much, so $d_e \ge z_u - z_v \ge z'_u - z'_v$ still holds; and $z'_t = 0$, $z'_s = 1$ (because $z_s - z_t \ge 1$).
+Pick $\theta$ uniformly in $(0, 1]$ and let $S_\theta = \{v : z'_v \ge \theta\}$: it contains $s$, not $t$. An edge $u \to v$ leaves $S_\theta$ when $z'_v \lt \theta \le z'_u$, with probability $\max(0, z'_u - z'_v) \le d_e$. So the expected capacity of the cut $S_\theta$ is at most $\sum c_e d_e = F^*$, and some $\theta$ gives a cut of capacity at most $F^*$. With Theorem 1 (every cut is at least $F^*$), the minimum cut is exactly $F^*$. $\square$
+
+With integer capacities, the augmenting-path algorithms also give an integral maximum flow ([Maximum Flow](../../graphs/flow/)); the LP adds that the cut certificate always exists and how to read it.
+
+### Theorem 5: Integral LPs And König's Theorem
+
+A matrix is **totally unimodular** (TU) when every square submatrix has determinant in $\{-1, 0, 1\}$.
+
+*Lemma (Cramer).* If $A$ is TU and $b$ is integral, every vertex of $\{x : Ax \le b, x \ge 0\}$ is integral. *Proof:* a vertex is the unique solution of $n$ tight constraints taken from $\begin{pmatrix} A \\ -I \end{pmatrix} x \le \begin{pmatrix} b \\ 0 \end{pmatrix}$, a nonsingular system $M x = \beta$ ([Simplex](../simplex/), Theorem 5). $M$ is a square submatrix of the stacked matrix, which is TU as well (expand any square submatrix along the rows of $-I$), so $\det M = \pm 1$ and Cramer's rule $x_j = \det M_j / \det M$ gives integers. $\square$
+
+*Lemma.* The vertex-edge incidence matrix of a bipartite graph is TU. *Proof* by induction on the size $k$ of a square submatrix $M$. Each column (an edge) has at most two 1s, one in a left row and one in a right row. If some column of $M$ is zero, $\det M = 0$. If some column has one 1, expand along it: $\pm$ a $(k - 1)$-minor. Otherwise every column has a 1 in a left row and a 1 in a right row; the sum of the left rows minus the sum of the right rows is 0, so $\det M = 0$. $\square$
+
+*König's theorem.* In a bipartite graph, maximum matching = minimum vertex cover. *Proof:* the matching LP $\max \sum_e x_e$, $\sum_{e \ni v} x_e \le 1$, $x \ge 0$ and its dual, the cover LP $\min \sum_v y_v$, $y_u + y_v \ge 1$, $y \ge 0$ (Exercise 5), have equal optima (Theorem 2; both are feasible and bounded). Both constraint matrices (the incidence matrix and its transpose) are TU, so each LP has an integral optimal vertex ([Simplex](../simplex/): an optimum is attained at a vertex). An integral feasible $x$ is a matching ($x_e \le 1$ follows from the rows); an integral optimal $y$ is 0/1 (a value above 1 can be lowered) and is a vertex cover. $\square$
+
+**Counterexample: odd cycles.** In a triangle the incidence matrix is not TU (its $3 \times 3$ determinant is $\pm 2$). Both LPs have optimum $3/2$ (all values $1/2$), but the best matching has 1 edge and the best cover 2 vertices:
+
+<DpTableFigure state={triangleState('en')} lang="en" legend={triangleLegend('en')} caption="A triangle: the matching LP and the cover LP meet at 3/2 (strong duality), while the integer optima are 1 and 2. König's theorem needs a bipartite graph; general graphs need Edmonds' blossom algorithm." />
+
+### Theorem 6: The Minimax Theorem
+
+For every payoff matrix $a$ ($m \times n$),
+
+$$
+\max_{p} \min_{q} \ p^\top a\, q \;=\; \min_{q} \max_{p} \ p^\top a\, q ,
+$$
+
+over probability vectors $p \in \Delta_m$, $q \in \Delta_n$ (von Neumann, 1928). The common value is the **value** $v$ of the game.
+
+*Proof.* For a fixed $p$, $p^\top a q$ is linear in $q$, so its minimum over $\Delta_n$ is attained at a pure column: $\min_q p^\top a q = \min_j \sum_i p_i a_{ij}$. Hence the left side is the optimum of
+
+$$
+\textbf{(R)}\ \max v \ \text{ s.t. } \sum_i p_i a_{ij} \ge v \ (\text{every } j),\ \ \sum_i p_i = 1,\ \ p \ge 0,\ v \text{ free},
+$$
+
+and in the same way the right side is the optimum of $\textbf{(C)}\ \min w$ s.t. $\sum_j a_{ij} q_j \le w$ (every $i$), $\sum_j q_j = 1$, $q \ge 0$, $w$ free. With the dualization table, (C) is exactly the dual of (R): the price of column $j$'s row is $q_j \ge 0$, the price of $\sum p = 1$ is the free $w$, the free $v$ gives the row $\sum_j q_j = 1$, and each $p_i \ge 0$ gives $\sum_j a_{ij} q_j \le w$. (R) is feasible (any $p$, $v = \min_{ij} a_{ij}$) and bounded ($v \le \max_{ij} a_{ij}$), so Theorem 2 gives equal optima. $\square$
+
+*Why the template's LP solves it.* Let $K = 1 - \min a$ and $b_{ij} = a_{ij} + K \ge 1$; every expected payoff grows by exactly $K$, so the optimal strategies are the same and the value grows by $K$, to $w' \ge 1 \gt 0$. Divide (C) for $b$ by $w'$ and substitute $x = q / w'$: minimizing $w'$ with $\sum_j b_{ij} x_j \le 1$, $\sum_j x_j = 1 / w'$ is maximizing $S = \sum_j x_j$ subject to $b x \le 1$, $x \ge 0$. This is standard form with right-hand side $1 \ge 0$ (no phase 1) and bounded ($x_j \le 1$). So $v = 1/S - K$ and $q = x / S$. Its dual is $\min \sum_i y_i$, $b^\top y \ge 1$, $y \ge 0$, which is (R) for $b$ scaled the same way: $p = y / S$, and $\sum_i p_i = 1$ because the dual optimum is $S$ too (Theorem 2). The template reads $y$ from the final objective row as in the proof of Theorem 2.
+
+## Implementation
+
+<CodeFromFile path="templates/advanced/zero-sum-game.cpp" mark="40-47,62-77,80-97" />
+
+- **Lines 40–47 (constructor):** row $i$ is $b_i x \le 1$ with the slack $n + i$ basic; the objective row holds $-1$ for every $x_j$ (maximize $\sum x_j$). The start $x = 0$ is feasible, so there is no phase 1.
+- **Lines 62–77 (`run`):** Bland's rule as in [Simplex](../simplex/). There is no "unbounded" exit: every $b_{ij} \ge 1$, so each column has a positive entry in every row of the first tableau and the LP is bounded.
+- **Lines 80–97 (`solve_game`):** the shift $K = 1 - \min a$, one simplex run, then $q$ from the basic $x_j$ (primal) and $p$ from the objective-row entries under the nonbasic slacks (dual prices), both divided by $S$; the value is $1/S - K$.
+
+**Arithmetic.** `long double` with $\mathrm{EPS} = 10^{-9}$ in the entering and ratio tests. Unlike [simplex-max-ax-le-b.cpp](../simplex/#implementation), the pivot does **not** skip entries below EPS: after the shift the entries are up to about $2001$ and the tableau holds genuine values near $10^{-9}$; skipping them made $\sum p$ and $\sum q$ drift by $7 \cdot 10^{-9}$ on $30 \times 30$ skew-symmetric games (found by the template test).
+
+**Index convention.** 0-based vectors throughout (`a[i][j]`, `p[i]`, `q[j]`); the statement's rows and columns $1..m$, $1..n$ are the same order.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/advanced/optimization-and-duality/matrixgame.cpp" />
+
+Notes: read the matrix as integers, call `solve_game`, print with 12 decimals so that the rounding of $p$ and $q$ ($5 \cdot 10^{-13}$ each, times at most $100 \cdot 1000$) stays far below the $10^{-6}$ tolerance; tiny values are printed as 0 to avoid `-0.000000000000`.
+
+## Wrong Reasoning
+
+1. **"The dual gives a lower bound."** For a **maximization** primal every dual solution is an **upper** bound (Theorem 1); lower bounds come from primal solutions. In the cheese example, $y = (10, 0, 10)$ is dual feasible with value 2000, a valid but weak upper bound; no dual solution is below 920.
+2. **"Strong duality always holds."** It needs one side to have an optimum. $\max x_1$ subject to $x_1 - x_2 \le -1$, $-x_1 + x_2 \le -1$, $x \ge 0$ is infeasible (add the rows: $0 \le -2$), and so is its dual $\min -y_1 - y_2$ subject to $y_1 - y_2 \ge 1$, $-y_1 + y_2 \ge 0$, $y \ge 0$ (add: $0 \ge 1$).
+3. **"The LP optimum is the answer of the integer problem."** Only for integral LPs (TU matrices, Theorem 5). On a triangle the matching LP gives $3/2$ but the answer is 1 ([counterexample](#theorem-5-integral-lps-and-königs-theorem)).
+4. **"The value of a game is the best pure guarantee."** Matching pennies, $a = \begin{pmatrix} 1 & -1 \\ -1 & 1 \end{pmatrix}$: pure maximin $-1$, pure minimax $+1$, value 0 with $p = q = (1/2, 1/2)$. Pure strategies give the value only at a saddle point (Exercise 4).
+5. **"A tight constraint has a positive price."** Complementary slackness only says slack ⇒ price 0. $\max x$ subject to $x \le 1$, $2x \le 2$: both rows are tight at $x = 1$, and $y = (1, 0)$ is an optimal dual with the second price 0.
+6. **"Both strategies come out of the same LP solution."** The column player's $q$ is the primal $x / S$; the row player's $p$ is the **dual** $y / S$. Using $q$ as $p$ in `0 -2 3; 3 0 -4; -2 4 0` guarantees only $16/81$ instead of $20/81$ (the bottom row of the table would show $25/81$, $16/81$, $16/81$).
+7. **"Shift the matrix so that all entries are non-negative."** Entries must be **positive**: with $K = -\min a$ a column of zeros appears in the 1 × 1 game `-5`, the LP $\max x$, $0 \cdot x \le 1$ is unbounded and the value $1/S - K$ is meaningless. The template uses $K = 1 - \min a$.
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). Specific to duality: the **checker verifies a certificate**. Any optimal strategies are accepted, because the checker computes $\min_j \sum_i p_i a_{ij}$ and $\max_i \sum_j a_{ij} q_j$ itself; if the first is at least $v - 10^{-6}$ and the second at most $v + 10^{-6}$, weak duality pins $v$ within $2 \cdot 10^{-6}$ of the true value, with no reference answer needed. That is how the $100 \times 100$ tests are judged.
+
+| Problem | Brute force | Checker | Edge cases |
 | --- | --- | --- | --- |
-| exact flow-style optimization with a cut object on the other side | exact dual certificate | strong duality gives matching values and a printable witness | weak if you still cannot model the problem as a flow/cut pair |
-| integral minimization problem looks rigid but fractional version is natural | LP relaxation benchmark | the relaxed optimum lower-bounds the integral optimum | weak if the relaxation is too loose to be informative |
-| greedy or approximation proof keeps “paying for constraints” | primal-dual or dual-fitting lens | dual variables explain where the paid cost comes from | weak if you never define the priced constraints |
-| shortest augmenting path or reduced-cost arguments appear | feasible-potential lens | dual-like potentials certify nonnegative reduced costs | weak if you treat potentials as black magic rather than a benchmark device |
-| editorial keeps saying `tight`, `saturated`, or `equal by theorem` | complementary-slackness intuition | equality at tight constraints explains why the chosen objects are the right ones | weak if no actual primal/dual pair has been identified |
+| Matrix Game (motivating) | the row player's LP (R) by vertex enumeration: every choice of $m$ tight inequalities among $m + n$, solved in `__int128` fractions, $m + n \le 14$ | probability vectors, the two guarantees within $10^{-6}$, and the exact value when the brute force ran | 14 |
 
-## Worked Examples
+<CodeFromFile path="solutions/advanced/optimization-and-duality/matrixgame.check.cpp" />
 
-### Example 1: Max Flow / Min Cut As Exact Duality
+<CodeFromFile path="solutions/advanced/optimization-and-duality/matrixgame.gen.cpp" mark="3-19" />
 
-Use [Police Chase](../../../practice/ladders/graphs/flow/policechase/).
+Small inputs have at most 4 rows and 4 columns with entries in $[-3, 3]$ (ties and degenerate pivots are common) or, one seed in four, in $[-1000, 1000]$. Max inputs are $100 \times 100$ in four shapes: random, skew-symmetric (value 0), entries in $\{-1, 0, 1\}$ (very degenerate) and "1000 on the diagonal, $-1000$ elsewhere" (value $-980$).
 
-Primal view:
+Run it: `bash ../../../scripts/stress.sh matrixgame 500` in `solutions/advanced/optimization-and-duality` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/advanced/zero-sum-game.cpp templates/advanced/zero-sum-game.test.cpp solutions/advanced/optimization-and-duality --max 3` from the repo root.
+The template test compares `solve_game` with the exact value on 4000 random games, checks the certificate of every result with tolerance $10^{-9}$, and runs identity games (value $1/n$), 200 skew-symmetric games (value 0) and $100 \times 100$ games.
 
-- send as much flow as possible from `s` to `t`
+**What the kit caught.** With bugs injected on purpose: the row strategy taken from the primal (edge case 1, strategies do not sum to 1); the value printed without undoing the shift (edge case 1, the certificate fails); the shift $K = -\min a$ (edge case 3, unbounded LP). In the template: the EPS skip put back into the pivot (skew-symmetric games, sums off by $7 \cdot 10^{-9}$); the dual price read with the wrong sign (negative $p$); the ratio test without its EPS guard (random games). **Not caught by the kit:** the EPS skip in the solution, because its error (about $10^{-8}$) is inside the problem's $10^{-6}$ tolerance; the template test, at $10^{-9}$, catches it.
 
-Dual view:
+**When a test fails,** print the two guarantee vectors $p^\top a$ and $a q$ next to $v$: a column below $v$ means a wrong $p$ (look at the dual readout), a row above $v$ a wrong $q$ or value (look at the shift).
 
-- block every `s-t` route by cutting a minimum-capacity set of edges
+**Edge-case checklist** (all in the generator): $1 \times 1$; one row or one column (the value is the row minimum or the column maximum); all entries equal; all zeros; a saddle point; a fair symmetric game; identity; entries at $\pm 1000$; duplicated rows and columns; dominated rows and columns.
 
-Weak duality in this setting says:
+## Going Deeper
 
-$$
-\text{value of any feasible flow} \le \text{capacity of any } s\text{-}t \text{ cut}.
-$$
+The rest of the page is reference material: Farkas' lemma, Lagrangian duality, potentials as dual variables, primal-dual algorithms, more min-max theorems, games beyond matrix games, special cases and the history.
 
-So every cut is already a certificate that no flow can exceed it.
+## Variants
 
-Why the theorem becomes algorithmically useful:
+### Farkas' Lemma
 
-1. run a max-flow algorithm
-2. inspect the residual graph
-3. let $S$ be the set of vertices still reachable from `s`
-4. the edges from $S$ to $V \setminus S$ form a minimum cut
+Exactly one of these holds: (a) $Ax \le b$ has a solution $x \ge 0$; (b) there is $y \ge 0$ with $A^\top y \ge 0$ and $b^\top y \lt 0$. *From strong duality:* both cannot hold, since $0 \le y^\top A x \le y^\top b \lt 0$. If (a) fails, consider $\max 0$ subject to $Ax - t\mathbf 1 \le b$, $x, t \ge 0$, minimizing $t$ instead: its optimum $t^* \gt 0$, and the optimal dual of that LP gives the $y$ of (b). Farkas (1902) came first; it is the "certificate of infeasibility" that phase 1 of the simplex method implicitly finds.
 
-Now you have both:
+### Lagrangian Duality And The Aliens Trick
 
-- a primal witness: the max flow value
-- a dual witness: the minimum cut itself
+Move a hard constraint $g(x) \le 0$ into the objective with a price $\lambda \ge 0$: $L(\lambda) = \max_x \big(f(x) - \lambda g(x)\big)$ over the remaining (easy) constraints. For every $\lambda \ge 0$ and every feasible $x$, $f(x) \le L(\lambda)$: weak duality again, now for any problem, integer or not. $L$ is convex in $\lambda$, so the best bound is found by binary or ternary search. For LPs $\min_\lambda L(\lambda)$ equals the optimum (strong duality); for integer problems it may not, unless the problem has extra structure such as concavity of the answer in the constrained quantity. The DP version, with the exact conditions, is [Lagrangian Relaxation (Aliens Trick)](../../dp/lagrangian-relaxation/).
 
-That is the cleanest contest example of strong duality:
+### Potentials: Shortest Paths And Min-Cost Flow As Duals
 
-$$
-\text{max flow value} = \text{min cut value}.
-$$
+The shortest $s$-$t$ path is the LP $\min \sum_e w_e f_e$ sending one unit from $s$ to $t$ (flow conservation, $f \ge 0$; integral because the incidence matrix of a directed graph is TU). Its dual is $\max\ \pi_t - \pi_s$ subject to $\pi_v - \pi_u \le w_{uv}$ for every edge: **potentials**. Distances from $s$ are an optimal dual; complementary slackness says every edge on a shortest path is tight ($\pi_v = \pi_u + w_{uv}$). The same holds for min-cost flow: a flow is optimal if and only if there are potentials with reduced costs $w_{uv} + \pi_u - \pi_v \ge 0$ on every residual edge, which is why [Min-Cost Flow](../../graphs/min-cost-flow/) can run Dijkstra with Johnson's reweighting, and why the [Hungarian algorithm](../../graphs/hungarian-assignment/) keeps feasible potentials. Many hard Codeforces problems (see the Hard tier) are "write the LP, take the dual, recognize a min-cost flow".
 
-### Example 2: Fractional Relaxation For Weighted Vertex Cover
+### Primal-Dual Algorithms
 
-Assume nonnegative vertex weights $w_v \ge 0$.
+Instead of solving the primal, grow a dual solution and keep a primal solution that uses only tight dual rows. Exact examples: the Hungarian algorithm (assignment), Edmonds' blossom algorithm for weighted matching. Approximate examples: for weighted vertex cover, raise $y_e$ on an uncovered edge until an endpoint is tight, take the tight vertices; the cover costs at most $2 \sum_e y_e \le 2\,\mathrm{OPT}$ ([Approximation And Relaxation](../approximation-and-relaxation/)).
 
-Weighted vertex cover can be written as:
+### More Combinatorial Min-Max Theorems
 
-$$
-\text{minimize } \sum_{v \in V} w_v x_v
-$$
+Many classical min-max theorems are LP duality plus an integrality argument: König and Egerváry (matching / cover, Theorem 5), Hall's condition ([Matching](../../graphs/matching/)), Dilworth's theorem on chains and antichains ([Path Cover And Dilworth](../../graphs/path-cover-dilworth/)), Menger's theorem (disjoint paths / separators, from Theorem 4 with unit capacities), and the matroid intersection theorem ([Matroid Intersection](../matroid-intersection/)).
 
-subject to:
+### Games: Beyond Matrix Games
 
-$$
-x_u + x_v \ge 1 \quad \text{for every edge } (u, v),
-\qquad
-x_v \in \{0, 1\}.
-$$
+- **Learning the value instead of solving the LP:** repeated play where each player updates weights multiplicatively ("Hedge") converges to an $\varepsilon$-optimal pair in $O(\log(n) / \varepsilon^2)$ rounds; this is the [multiplicative-weights](../multiplicative-weights/) method, and it also proves the minimax theorem without LP duality (Freund and Schapire, 1999).
+- **Online algorithms** use the same certificate idea against an adversary: Yao's principle is the minimax theorem applied to deterministic algorithms versus input distributions ([Online Algorithms](../online-algorithms/)).
+- **Non-zero-sum games** (bimatrix games) still have a mixed Nash equilibrium (Nash, 1951), but computing one is PPAD-complete (Chen and Deng 2006; Daskalakis, Goldberg and Papadimitriou 2009): no LP does it.
+- **Sequential games of perfect information** (Nim, chess-like games) need no randomization; see [Game Theory](../../math/game-theory/).
 
-Relax the integrality to:
+## Special Cases And Optimizations
 
-$$
-x_v \ge 0.
-$$
+- **Saddle point first.** If $\max_i \min_j a_{ij} = \min_j \max_i a_{ij}$, pure strategies are optimal; check it in $O(mn)$ before the LP.
+- **Dominance.** A row that is at most another row everywhere (or a column that is at least another column everywhere) can be deleted without changing the value (edge case 14). Strict dominance removes strategies that get probability 0 in every optimal solution.
+- **Two rows.** With $m = 2$, the value is $\max_{t \in [0, 1]} \min_j \big(t a_{1j} + (1 - t) a_{2j}\big)$, the top of the lower envelope of $n$ lines: $O(n \log n)$ with a hull, or $O(n^2)$ by checking every crossing.
+- **Symmetric games.** If $a = -a^\top$ (skew-symmetric), the value is 0 (the max tests use this).
+- **Large games.** Beyond a few hundred rows, the dense tableau is too slow; multiplicative weights gives an approximate value fast.
 
-For nonnegative weights, the explicit bound $x_v \le 1$ is redundant in the optimum, because increasing a variable above `1` only raises the cost and never helps additional edge constraints.
+## Connections And History
 
-Now the LP is easier to reason about, and its optimum is a lower bound on every integral vertex cover.
+- **Games first.** Von Neumann proved the minimax theorem in 1928 (*Zur Theorie der Gesellschaftsspiele*, Mathematische Annalen 100) with a fixed-point style argument; the LP connection came when Dantzig showed him the simplex method in 1947 and von Neumann conjectured the duality theorem. Gale, Kuhn and Tucker published the first proof of LP duality and its equivalence with matrix games in 1951 (*Linear programming and the theory of games*, in *Activity Analysis of Production and Allocation*).
+- **Inequalities.** Farkas' lemma (1902) is the oldest ancestor; Fourier and Motzkin had elimination methods for inequalities.
+- **Graphs.** König (1931) and Egerváry (1931) proved the matching-cover theorems; Ford and Fulkerson proved max-flow min-cut in 1956 (*Maximal flow through a network*, Canadian Journal of Mathematics 8); Hoffman and Kruskal (1956) characterized integral polyhedra by total unimodularity.
+- **Inside the repo.** Duality is the proof of [Maximum Flow](../../graphs/flow/), [Min-Cut Modeling](../../graphs/min-cut-modeling/), [Matching](../../graphs/matching/), [Min-Cost Flow](../../graphs/min-cost-flow/) and the [Hungarian algorithm](../../graphs/hungarian-assignment/); relaxations of integer programs are the subject of [Approximation And Relaxation](../approximation-and-relaxation/).
 
-Why this matters even before approximation algorithms:
+## Check Yourself
 
-- the relaxation gives you a benchmark
-- any integral solution must cost at least the LP optimum
-- if the gap is small or your rounding is controlled, the LP has real design value
+1. Write the dual of $\min 2x_1 + 3x_2$ subject to $x_1 + x_2 \ge 4$, $x_1 \le 3$, $x \ge 0$, and verify the optimum 9 with a dual solution.
 
-This is the standard “optimization shadow problem” pattern:
+<Hint title="Answer">
+Write it as $\max -2x_1 - 3x_2$ with $-x_1 - x_2 \le -4$, $x_1 \le 3$. Dual: $\min -4y_1 + 3y_2$ with $-y_1 + y_2 \ge -2$, $-y_1 \ge -3$, $y \ge 0$. $y = (3, 1)$ is feasible (rows: $-2 \ge -2$, $-3 \ge -3$) with value $-12 + 3 = -9$, equal to the primal maximum $-9$ at $x = (3, 1)$: the minimum cost is 9 ([Theorem 1](#theorem-1-weak-duality)).
+</Hint>
 
-- exact combinatorial object on one side
-- easier fractional benchmark on the other
+2. A flow of value 7 and a cut of capacity 7 are given. What can you conclude, and which edges must be full?
 
-Tiny trace:
+<Hint title="Answer">
+Both are optimal (weak duality). Every edge from $S$ to $T$ is full and every edge from $T$ to $S$ is empty ([Theorem 3](#theorem-3-complementary-slackness), Step 5).
+</Hint>
 
-- take a triangle on vertices `a, b, c`
-- set every vertex weight to `1`
-- every integral vertex cover needs at least two vertices, so the best integral cost is `2`
-- the fractional assignment
+3. **Find the bug.** A contestant computes the value of a game with `solve_lp` on (C) after the shift $K = -\min a$. It passes the sample. Which input breaks it?
 
-$$
-x_a = x_b = x_c = \frac{1}{2}
-$$
+<Hint title="Answer">
+Any game where some column of $a + K$ is all zero, for example the $1 \times 1$ game `-5`: the LP $\max x$ with $0 \cdot x \le 1$ is unbounded ([Wrong Reasoning 7](#wrong-reasoning)).
+</Hint>
 
-is feasible because every edge sees two endpoints summing to `1`
+4. Why is the matching LP of a bipartite graph integral, and where does the proof fail for a triangle?
 
-Its cost is:
+<Hint title="Answer">
+The incidence matrix of a bipartite graph is TU (sum of left rows minus right rows is 0), so vertices are integral by Cramer's rule. A triangle's incidence matrix has determinant $\pm 2$, and the vertex $(1/2, 1/2, 1/2)$ appears ([Theorem 5](#theorem-5-integral-lps-and-königs-theorem)).
+</Hint>
 
-$$
-\frac{1}{2} + \frac{1}{2} + \frac{1}{2} = \frac{3}{2}.
-$$
+5. In an optimal pair $(p, q)$, column 3 earns $v + 0.2$ against $p$. What do you know about $q_3$?
 
-So the LP relaxation already certifies:
+<Hint title="Answer">
+$q_3 = 0$ in **every** optimal $q$: if $q_3 \gt 0$, then $p^\top a q \gt v$ is impossible while $\max_i (a q)_i \le v$ (complementary slackness, [Theorem 3](#theorem-3-complementary-slackness)).
+</Hint>
 
-$$
-\frac{3}{2} \le \text{OPT}_{\text{integral}} = 2.
-$$
+6. **Which statement fits this page?** (a) "Print the maximum number of disjoint paths and a smallest set of edges that separates s from t." (b) "Alice and Bob each secretly pick one of 50 cards; Bob pays the number in a table; print Alice's best guaranteed expected gain." (c) "Remove stones from piles, the player who cannot move loses." (d) "Prove that the greedy algorithm's answer is optimal by exhibiting prices that sum to it." (e) "Find the shortest path in a graph with negative edges."
 
-### Example 3: Dual Prices For Weighted Vertex Cover
-
-The dual of the relaxed weighted vertex cover LP is:
-
-$$
-\text{maximize } \sum_{e \in E} y_e
-$$
-
-subject to:
-
-$$
-\sum_{e \ni v} y_e \le w_v
-\quad \text{for every vertex } v,
-\qquad
-y_e \ge 0.
-$$
-
-Continue the same triangle with unit weights.
-
-Set:
-
-$$
-y_{ab} = y_{bc} = y_{ca} = \frac{1}{2}.
-$$
-
-This dual solution is feasible because each vertex is incident to exactly two edges, so its total incident dual price is:
-
-$$
-\frac{1}{2} + \frac{1}{2} = 1 = w_v.
-$$
-
-The dual value is therefore:
-
-$$
-\frac{1}{2} + \frac{1}{2} + \frac{1}{2} = \frac{3}{2}.
-$$
-
-So in one tiny graph you can literally see:
-
-- primal LP value: `3/2`
-- dual LP value: `3/2`
-- integral optimum: `2`
-
-Interpretation:
-
-- each edge wants one unit of coverage
-- each dual variable $y_e$ is a price placed on that demand
-- each vertex has a budget $w_v$ for the total incident price it can absorb
-
-Why this is a beautiful contest-proof lens:
-
-- dual feasibility means you never charge more to a vertex than its weight
-- when a vertex becomes tight, it is a natural candidate to include
-- a primal-dual algorithm can be read as “grow prices until a useful object tightens”
-
-This is where complementary slackness becomes intuition rather than theorem language:
-
-- chosen primal objects should often correspond to tight dual constraints
-
-### Example 4: Potentials As A Dual-Flavored Side Window
-
-In min-cost flow with successive shortest augmenting paths, vertex potentials maintain nonnegative reduced costs:
-
-$$
-c'(u, v) = c(u, v) + \pi(u) - \pi(v).
-$$
-
-Why this belongs here:
-
-- the potentials are not just an implementation trick for Dijkstra
-- they act like a feasible dual-style certificate for the current residual costs
-
-Tiny bridge:
-
-- if every reduced cost $c'(u, v)$ is nonnegative
-- then Dijkstra is safe on the reweighted residual graph
-- and the original path costs are preserved up to one telescoping potential difference
-
-This is a good reminder that optimization language sometimes hides inside ordinary code. If you want one internal side mention rather than a primary anchor, see [MINCOST](../../../practice/ladders/graphs/min-cost-flow/mincost/).
-
-## Algorithm And Pseudocode
-
-There is no universal code template here, but there is a universal proof checklist.
-
-```text
-OPTIMIZATION_LENS(instance I):
-    write the original objective clearly
-    choose one benchmark:
-        exact dual certificate
-        LP / fractional relaxation
-        dual prices or feasible potentials
-
-    prove the benchmark is valid:
-        weak duality
-        relaxation lower bound
-        feasible cut / certificate / price assignment
-
-    if the goal is exact optimality:
-        find matching primal and dual values
-        or output the dual witness directly
-
-    if the goal is approximation:
-        compare the algorithm cost to the benchmark
-        say exactly where the approximation factor is lost
-
-    if the proof uses “tight” language:
-        identify which constraints or variables become tight and why that matters
+<Hint title="Answer">
+(a) this page with [Maximum Flow](../../graphs/flow/): the cut is the dual certificate (Menger). (b) this page: a matrix game. (c) not this page: [Game Theory](../../math/game-theory/) (Sprague-Grundy). (d) this page: a dual solution with equal value. (e) not this page: [Shortest Paths](../../graphs/shortest-paths/) (though the potentials are its dual).
+</Hint>
+
+## Practice Ladder
+
+Duality is mostly a proof tool, so judge problems that need it explicitly are few and hard; the list is short on purpose. CSES and Kattis problems are placed by feel; Codeforces ratings are from the problem set. Statements read on 2026-12-03 (CSES Coin Grid from cses.fi); the three Codeforces statements were checked against saved copies of the problem pages (ratings and limits).
+No VNOJ problem was found: the VNOI Wiki articles in the index do not cover LP duality or matrix games.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Repo benchmark', name: 'Matrix Game', url: '../../../practice/ladders/advanced/optimization-and-duality/matrixgame/', note: 'the motivating problem, solved in full above: one LP for q, its dual for p, a certificate to check (Theorem 6)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'CSES', name: 'Coin Grid', url: 'https://cses.fi/problemset/task/1709', note: 'n ≤ 100: fewest row or column moves = minimum vertex cover of the bipartite rows-columns graph = maximum matching (König as LP duality, Theorem 5); print the cover from the cut' },
+		{ judge: 'Kattis', name: 'Cheese, If You Please', url: 'https://open.kattis.com/problems/cheeseifyouplease', note: 'solved on Simplex; here: print the dual prices from the last tableau and check that they certify the optimum (From Brute Force To The Idea)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1430G - Yet Another DAG Problem', url: 'https://codeforces.com/problemset/problem/1430/G', rating: 2600, note: 'the statement is already an LP (minimize the weighted sum of a_x - a_y subject to a_x - a_y at least 1); its dual is a min-cost flow, one known solution (the tags list flows; a bitmask DP over n up to 18 also works) (Potentials As Duals)' },
+		{ judge: 'Codeforces', name: '1307G - Cow and Exercise', url: 'https://codeforces.com/problemset/problem/1307/G', rating: 3100, note: 'the answer to each query comes from the LP dual of a min-cost flow: precompute the flow for every number of paths (Potentials As Duals)' },
+		{ judge: 'Codeforces', name: '1696G - Fishingprince Plays With Array Again', url: 'https://codeforces.com/problemset/problem/1696/G', rating: 3300, note: 'take the dual of a small LP per query; the dual optimum sits on few candidate values, then a segment tree (Variants)' },
+	]}
+/>
+
+For *Coin Grid*:
+
+<Hint n={1}>
+Rows on the left, columns on the right, an edge $(r, c)$ for each coin. A set of moves clears the grid exactly when it covers every edge.
+</Hint>
+
+<Hint n={2}>
+Run a maximum matching ([Matching](../../graphs/matching/)) or a unit-capacity flow; read the minimum cover from the alternating search or the cut ([Min-Cut Modeling](../../graphs/min-cut-modeling/)). Its size equals the matching by Theorem 5.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Optimization and duality: contest checklist">
+
+**Key takeaways:**
+
+- Dual of $\max c^\top x$, $Ax \le b$, $x \ge 0$ is $\min b^\top y$, $A^\top y \ge c$, $y \ge 0$; other forms by the dualization table.
+- Weak duality: every dual solution bounds every primal one. Strong duality: the optima are equal when one exists. Equal values certify optimality.
+- Complementary slackness: slack constraint ⇒ price 0; used variable ⇒ tight dual row.
+- Max-flow min-cut and König are LP duality plus integrality (TU matrices).
+- Matrix game: value $= \max_p \min_j (p^\top a)_j = \min_q \max_i (a q)_i$; one LP gives $q$, its dual gives $p$.
+
+**Recognition cues:** "prove optimal", "print a certificate", "both play optimally and may randomize", an LP whose dual looks like a flow or shortest path.
+
+**Core to know by heart:**
+
+```cpp
+// game: K = 1 - min a; LP max sum x, (a+K) x <= 1, x >= 0 (no phase 1)
+// value = 1/S - K; q = x/S (primal); p = dual prices of the rows / S
 ```
 
-The central question is always:
+**Before submitting:**
 
-- what benchmark is proving that my answer cannot be improved?
+- direction of every bound (max ⇒ dual is an upper bound);
+- the shift makes every entry at least 1, not 0;
+- $p$ from the dual, $q$ from the primal; both sum to 1;
+- the certificate check passes on the sample.
 
-If you cannot answer that, the duality story is still too vague.
+**Limits ↔ complexity:** games up to $100 \times 100$ → milliseconds; certificates are checked in $O(mn)$.
 
-## Implementation Notes
+</Aside>
 
-### Output The Certificate When The Statement Wants It
+<TeacherNote>
+**45-minute lesson.**
 
-Some problems do not want only the optimum value.
+1. (5 min) The matrix game sample: pure guarantees $-1$ and $1$; the claimed $1/7$ and its check.
+2. (10 min) Bounds from combinations of constraints on the cheese LP; the dual; the dualization table.
+3. (15 min) The worked example: the flow LP, its dual, the cut as a dual solution, complementary slackness.
+4. (10 min) Weak duality proof; strong duality stated; the minimax theorem from it.
+5. (5 min) The template: shift, one LP, $p$ from the dual.
 
-They want:
+**Homework:** Matrix Game with the template; Coin Grid.
 
-- a cut
-- a matching
-- a chosen set
-- a transportation plan
+**90-minute lesson.** The 45 minutes above, then:
 
-In those problems, the “dual object” is often exactly the required output.
+6. (15 min) Strong duality from the final dictionary.
+7. (15 min) TU and König; the triangle counterexample.
+8. (15 min) Potentials as duals of shortest paths and min-cost flow; a look at a Hard problem.
 
-[Police Chase](../../../practice/ladders/graphs/flow/policechase/) is the cleanest internal example.
+**Homework:** 1430G (hard); write the dual of the shortest-path LP and check it on a 4-vertex graph.
 
-### Do Not Oversell LP Machinery
+**Board example:** the network of the worked example: flow 5, cut $\{s, a\}$ with capacity 5.
 
-Most contest users do **not** need:
+**Questions to ask:** "Which constraint is this price attached to?" "If the bound is not tight, which side is wrong?" "Why must a back edge of the cut be empty?"
 
-- simplex
-- interior point methods
-- full formal derivations of every dual
+**Typical mistakes:** Wrong Reasoning 1, 3 and 6; students also forget that a free primal variable makes an equality in the dual.
+</TeacherNote>
 
-What they do need is:
+## References And Next Steps
 
-- a valid benchmark
-- a clear inequality direction
-- and an explanation of where equality or bounded gap comes from
+**References (cross-checked):**
 
-### Name The Direction Of The Bound
+- V. Chvátal, *Linear Programming*, W. H. Freeman 1983: Chapter 5 (the duality theorem, proved from the final dictionary as here; complementary slackness), Chapter 15 (matrix games).
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, 3rd ed., MIT Press 2009, Section 29.4 (duality).
+- A. Schrijver, *Combinatorial Optimization: Polyhedra and Efficiency*, Springer 2003: total unimodularity, the max-flow LP, König's and Egerváry's theorems.
+- J. von Neumann, *Zur Theorie der Gesellschaftsspiele*, Mathematische Annalen 100, 1928; D. Gale, H. W. Kuhn, A. W. Tucker, *Linear programming and the theory of games*, in *Activity Analysis of Production and Allocation*, Wiley 1951.
+- L. R. Ford, D. R. Fulkerson, *Maximal flow through a network*, Canadian Journal of Mathematics 8, 1956; A. J. Hoffman, J. B. Kruskal, *Integral boundary points of convex polyhedra*, in *Linear Inequalities and Related Systems*, Annals of Mathematics Studies 38, 1956.
+- Course notes: [MIT 6.854 duality notes](https://courses.csail.mit.edu/6.854/18/Notes/n12-duality.html), [MIT OCW 6.854J duality notes (PDF)](https://ocw.mit.edu/courses/6-854j-advanced-algorithms-fall-2005/99eac3e02c1e1c317f20ef3cad4f6a28_dualitynotes.pdf), [MIT 18.310 linear programming notes (PDF)](https://math.mit.edu/~shor/18.310/lpnotes310.pdf), [Stanford CS161 max flow lecture (PDF)](https://web.stanford.edu/class/archive/cs/cs161/cs161.1168/lecture16.pdf), [Cornell CS6820 approximation notes (PDF)](https://www.cs.cornell.edu/courses/cs6820/2021fa/handouts/approx_algs.pdf), [Cornell CS6820 matchings and primal-dual notes (PDF)](https://www.cs.cornell.edu/courses/cs6820/2024fa/handouts/matchings.pdf).
+- [Dual linear program (Wikipedia)](https://en.wikipedia.org/wiki/Dual_linear_program) (the dualization table); [OI Wiki: linear programming](https://oi-wiki.org/math/linear-programming/) (Chinese).
 
-This sounds basic, but it is the easiest place to drift:
+**Repo anchors:**
 
-- for minimization, a dual-feasible solution or relaxed optimum is usually a **lower bound**
-- for maximization, it is often an **upper bound** after the right transformation
+- Template: [zero-sum-game.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/zero-sum-game.cpp) (with `zero-sum-game.test.cpp`); [simplex-max-ax-le-b.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/simplex-max-ax-le-b.cpp); [dinic.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/dinic.cpp)
+- Notes: [Matrix Game](../../../practice/ladders/advanced/optimization-and-duality/matrixgame/), [Police Chase](../../../practice/ladders/graphs/flow/policechase/) (print the cut), [MINCOST](../../../practice/ladders/graphs/min-cost-flow/mincost/) (potentials), [Optimization And Duality ladder](../../../practice/ladders/advanced/optimization-and-duality/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
 
-Write the direction explicitly.
-
-### Potentials And Reduced Costs Are Not “Just An Optimization”
-
-When you use feasible potentials in shortest paths or min-cost flow, there is usually a deeper optimization story:
-
-- reduced costs stay nonnegative
-- shortest-path logic becomes safe again
-- the potential function is carrying certificate-like information
-
-You do not always need the full dual derivation, but it is worth recognizing the flavor.
-
-## Practice Archetypes
-
-- `warm-up`: exact dual certificate you can literally print
-  - [Police Chase](../../../practice/ladders/graphs/flow/policechase/)
-  - why it belongs here: the residual graph exposes a minimum cut certificate whose value matches the computed flow
-- `lightweight navigation page`: current internal route for this area
-  - [Optimization And Duality ladder](../../../practice/ladders/advanced/optimization-and-duality/)
-  - why it belongs here: it is the repo’s current bridge from approximation language to exact certificate language, not yet a full solved-note progression
-
-## References And Repo Anchors
-
-- `Course`
-  - [MIT 6.854: Duality notes](https://courses.csail.mit.edu/6.854/18/Notes/n12-duality.html)
-  - [MIT OCW 6.854J: Duality notes PDF](https://ocw.mit.edu/courses/6-854j-advanced-algorithms-fall-2005/99eac3e02c1e1c317f20ef3cad4f6a28_dualitynotes.pdf)
-  - [MIT 18.310: Linear Programming notes](https://math.mit.edu/~shor/18.310/lpnotes310.pdf)
-  - [Stanford CS161: Max Flow lecture](https://web.stanford.edu/class/archive/cs/cs161/cs161.1168/lecture16.pdf)
-  - [Cornell CS6820: Approximation algorithms notes](https://www.cs.cornell.edu/courses/cs6820/2021fa/handouts/approx_algs.pdf)
-  - [Cornell CS6820: Matchings / primal-dual notes](https://www.cs.cornell.edu/courses/cs6820/2024fa/handouts/matchings.pdf)
-- `Repo anchors`
-  - [Optimization And Duality ladder](../../../practice/ladders/advanced/optimization-and-duality/)
-  - [Simplex](../simplex/)
-  - [Police Chase](../../../practice/ladders/graphs/flow/policechase/)
-  - [Maximum Flow](../../graphs/flow/)
-  - [Approximation And Relaxation](../approximation-and-relaxation/)
-  - [Complexity And Hardness](../complexity-and-hardness/)
-
-## Related Topics
-
-- [Approximation And Relaxation](../approximation-and-relaxation/): use it when the main goal is an approximation ratio or rounding guarantee
-- [Maximum Flow](../../graphs/flow/): use it when the main entry point is the algorithm, not the dual certificate behind it
-- [Simplex](../simplex/): use it when the continuous LP itself is the exact small contest model you need to solve
-- [Complexity And Hardness](../complexity-and-hardness/): use it when the main question is what kind of guarantees are even realistic
-- [Algorithm Engineering](../algorithm-engineering/): use it when the proof is settled and the remaining bottleneck is implementation trust or performance
+**What to learn next:** [Approximation And Relaxation](../approximation-and-relaxation/) for LP relaxations of integer problems and primal-dual approximation, [Min-Cost Flow](../../graphs/min-cost-flow/) for potentials in practice, and [Lagrangian Relaxation](../../dp/lagrangian-relaxation/) for duality inside DP.

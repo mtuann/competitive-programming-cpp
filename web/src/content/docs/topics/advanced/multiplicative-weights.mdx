@@ -1,0 +1,538 @@
+---
+title: "Multiplicative Weights"
+description: "Learning from experts: Hedge keeps a weight e^(-eta L_i) per expert and plays them in proportion; its regret against the best expert is at most ln n / eta + eta T / 2 (full proof, losses in [0, 1], horizon T). The weighted-majority mistake bound, why no deterministic rule beats 2 b, the randomized rule for Codeforces 1510I Is It Rated? (1.3 b + 100), and the link to zero-sum games and approximate LPs."
+level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 90
+prerequisites:
+  - topics/advanced/online-algorithms
+  - topics/advanced/probabilistic-analysis-tail-bounds
+related:
+  - topics/advanced/optimization-and-duality
+  - topics/advanced/simplex
+  - topics/advanced/randomized-algorithms
+  - topics/advanced/interactive-problems
+  - topics/advanced/machine-learning-algorithms
+  - topics/advanced/gradient-descent
+  - topics/advanced/approximation-and-relaxation
+templates:
+  - templates/advanced/hedge.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "New page (Level 4 wave 4f), pageType technique. Content: the experts setting with losses in [0, 1] and a horizon T; Hedge (p_i proportional to e^(-eta L_i)) with the regret bound ln n / eta + eta T / 2 proved from e^(-x) <= 1 - x + x^2/2, the tuned eta = sqrt(2 ln n / T) giving sqrt(2 T ln n), Hoeffding's sharper eta T / 8 as a variant; the small-loss bound (eta L* + ln n) / (1 - e^(-eta)) proved from convexity, which is what Codeforces 1510I needs; the deterministic weighted-majority mistake bound (ln n + m* ln(1/beta)) / ln(2/(1 + beta)) and the factor-2 lower bound for every deterministic rule (two experts that always disagree); zero-sum games by Hedge plus best response with the certified gap ln r / (eta T) + eta / 2, and a proof of the minimax theorem from it; approximate LPs (Plotkin-Shmoys-Tardos, Arora-Hazan-Kale, Garg-Koenemann) as reading, linking to optimization-and-duality and simplex instead of re-teaching LP. Statement check 2026-12-03 against the teacher's saved Codeforces page: 1510I (n <= 1000, m <= 10000, 3 s, 512 MB, threshold 1.3 b + 100, 200 tests, inputs do not depend on the answers, sample copied into .tests in the interactor format); rating 2700 from the Codeforces API. The concentration argument for 1510I with eta = 0.3: the probabilities depend only on the input, so the mistakes are a sum of independent 0/1 variables with mean at most 1.158 b + 26.7, and Chernoff gives failure probability at most e^(-15.3) per test (minimum over b in 0..10000 computed in a scratch script). Figure plan: overview yes (the full Hedge table of the worked example), step figures 4 (rounds 1, 2, 3, 6), counterexample figure yes (the alternating adversary against the deterministic majority), visualizer yes (dp-table engine: HedgeViz runs struct Hedge of templates/advanced/hedge.cpp); every number asserted in viz/multiplicative-weights/figures.test.ts. Kit: isitrated with a local interactor (isitrated.interactor.cpp, the exact threshold in integers), generator with 13 edge cases and 4 max shapes at n = 1000, m = 10000, the official sample; template test hedge.test.cpp (definition, underflow, both regret bounds, small-loss bound, weighted-majority bound, the factor-2 adversary, game gap, matching pennies, a saddle point). Injected bugs caught: deterministic majority with ties to 0 (edge 11) and ties to 1 (edge 12), eta = 3 (edge 11), eta = 0.01 (edge 4), weights without the shift by the best count (edge 13, underflow). VNOJ: none (no VNOI Wiki article on multiplicative weights in data/vnoj-index.json). Open questions: judge problems on this technique are rare (said on the page); glossary terms listed in the report."
+---
+
+import DpTableFigure from '~/components/viz/engines/dp-table/DpTableFigure.svelte';
+import HedgeViz from '~/components/viz/multiplicative-weights/HedgeViz.svelte';
+import { exampleSteps, hedgeLegend, hedgeMessages, adversaryTable } from '~/components/viz/multiplicative-weights/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const HS = exampleSteps('en');
+export const HL = hedgeLegend('en');
+export const adv = adversaryTable('en');
+
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (90 min):* the whole page, including zero-sum games, approximate LPs and the sharper bounds.
+
+Every day $n$ experts give advice, you follow some of them, and only afterwards do you learn how good each piece of advice was.
+**Multiplicative weights** keeps one weight per expert and multiplies it down every time the expert does badly; you follow an expert with probability proportional to its weight.
+Without any assumption on where the losses come from, you end up almost as good as the **best single expert in hindsight**: the gap, called **regret**, grows only like $\sqrt{T \ln n}$ over $T$ days.
+
+## At A Glance
+
+- **Use when:**
+  - "$n$ advisors / predictors / strategies; each round each of them is right or wrong (or has a loss in $[0, 1]$); do almost as well as the best one", with no model of the future;
+  - the guarantee is relative: "at most $c \cdot b + d$ mistakes, $b$ = the best participant's count" (Codeforces 1510I);
+  - you need an approximate value of a **zero-sum game** or an approximately feasible point of an LP from a cheap "best response" oracle.
+- **Do not use when:**
+  - the benchmark is the offline optimum that may switch every round (a competitive ratio): see [Online Algorithms](../online-algorithms/);
+  - the LP or game must be solved exactly or is small: use [the simplex method](../simplex/) and the duality of [Optimization And Duality](../optimization-and-duality/);
+  - the losses come from a known distribution: estimate the best expert and follow it; no adversary to protect against.
+- **Key idea:** weight $w_i = e^{-\eta L_i}$, where $L_i$ is expert $i$'s total loss so far; play $p_i = w_i / \sum_j w_j$. The total weight shrinks whenever **you** lose, and it can never fall below the best expert's weight: compare the two.
+- **Complexity:** $O(n)$ time per round and $O(n)$ memory; Codeforces 1510I is $O(nm) = 10^7$ operations. The game solver is $O(T \cdot r \cdot c)$ time and $O(r + c)$ memory beyond the matrix.
+- **Template:** [hedge.cpp](#implementation): `Hedge(n, eta)` with `probs()` and `update(losses)` (losses in $[0, 1]$, experts $0..n-1$), `WeightedMajority(n, beta)`, `solve_zero_sum(A, T)` for a matrix with entries in $[0, 1]$ whose row player minimizes.
+- **Main trap:** a deterministic rule (follow the leader, or the weighted majority vote) can be wrong **every** round while the best expert is wrong half the time; computing $e^{-\eta L_i}$ directly underflows after a few thousand rounds.
+- **After this page you can:**
+  1. state the experts setting (losses in $[0, 1]$, horizon $T$, fixed $\eta$) and the definition of regret;
+  2. prove Hedge's regret bound $\ln n / \eta + \eta T / 2$ and choose $\eta$;
+  3. prove the weighted-majority mistake bound and the factor-2 lower bound for deterministic rules;
+  4. solve Codeforces 1510I with randomized weighted majority and argue why it passes with high probability;
+  5. (Going Deeper) approximate a zero-sum game with a certified gap, and know how the same idea solves LPs approximately.
+
+## Before You Start
+
+- **Online decisions** ([Online Algorithms](../online-algorithms/)): an algorithm that sees the input piece by piece, an adversary who chooses it, and an **oblivious** adversary who fixes the whole input in advance.
+- **Expectation and tail bounds** ([Probabilistic Analysis And Tail Bounds](../probabilistic-analysis-tail-bounds/)): linearity of expectation, and the Chernoff bound for a sum of independent 0/1 variables ([The Chernoff Bound](../probabilistic-analysis-tail-bounds/#the-chernoff-bound)).
+- **Inequalities with $e^x$:** $1 + y \le e^{y}$ for every real $y$; $\ln$ is increasing.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. What may an oblivious adversary know about a randomized algorithm, and what may it not know?
+2. $X$ is a sum of independent 0/1 variables with $\mathbb{E}[X] = 30$. Without computing, is $\Pr[X \ge 100]$ tiny or moderate?
+3. Why is $e^{-x} \le 1 - x + x^2/2$ for $x \ge 0$?
+
+<Hint title="Answers">
+1. It knows the code, but it must fix the whole input before the coins are flipped, so it cannot react to them ([Online Algorithms](../online-algorithms/#the-online-question)).
+2. Tiny: the Chernoff bound gives $\Pr[X \ge (1 + \delta)\mu] \le e^{-\delta^2 \mu / (2 + \delta)}$; here $\delta = 7/3$ and the bound is about $e^{-38}$ ([The Chernoff Bound](../probabilistic-analysis-tail-bounds/#the-chernoff-bound)).
+3. Let $g(x) = 1 - x + x^2/2 - e^{-x}$. Then $g(0) = 0$, $g'(x) = -1 + x + e^{-x} \ge 0$ because $e^{-x} \ge 1 - x$. So $g$ is increasing from 0.
+</Hint>
+
+**Key terms**
+
+- **expert:** one of $n$ fixed advisors; in round $t$ expert $i$ suffers a **loss** $\ell_{t,i} \in [0, 1]$ (for predictions: 1 if wrong, 0 if right).
+- **cumulative loss:** $L_i = \sum_t \ell_{t,i}$; the **best expert** has $L^* = \min_i L_i$ after $T$ rounds.
+- **Hedge:** plays the distribution $p_t$ with $p_{t,i} \propto e^{-\eta L_{t-1,i}}$; its loss in round $t$ is $\langle p_t, \ell_t \rangle = \sum_i p_{t,i} \ell_{t,i}$ (the expected loss of an expert drawn from $p_t$).
+- **learning rate $\eta \gt 0$:** how hard a loss pushes a weight down.
+- **regret:** $\sum_t \langle p_t, \ell_t \rangle - L^*$, the price of not knowing the best expert in advance.
+- **weighted majority:** for 0/1 predictions, vote with the weights; **deterministic** (follow the heavier side) or **randomized** (follow a random expert drawn by weight).
+
+## Motivating Problem: Is It Rated?
+
+> Izzy and $n$ other participants bet on $m$ contests. For each contest, Izzy first reads the $n$ predictions of the others (a string of 0s and 1s, 1 = "rated"), then prints her own guess, 0 or 1, and flushes; then she reads the actual outcome. Izzy must make at most $1.3 \cdot b + 100$ wrong guesses in total, where $b$ is the **smallest** number of wrong guesses of any other participant. $b$ is not known in advance, the others may be correlated or always right, but the predictions and outcomes never depend on Izzy's guesses.
+> Limits: $1 \le n \le 1000$, $1 \le m \le 10000$; 200 test cases. Time limit 3 s, memory 512 MB.
+
+This is Codeforces [1510I](https://codeforces.com/problemset/problem/1510/I) (2020–2021 ICPC, NERC, Northern Eurasia Onsite), an interactive problem.
+
+| Judge sends | Izzy prints |
+| --- | --- |
+| `3 4` | |
+| `000` | `0` |
+| `1` (outcome) | |
+| `100` | `0` |
+| `1` | |
+| `001` | `1` |
+| `0` | |
+| `111` | `1` |
+| `1` | |
+
+In the sample the three participants make 1, 2 and 3 mistakes, so $b = 1$; Izzy's 3 mistakes are within $1.3 \cdot 1 + 100 = 101.3$, and any output would pass. The real tests have $m$ up to $10^4$ and $b$ anywhere from 0 to thousands: the slack of 100 matters only when $b$ is small, the factor 1.3 when $b$ is large.
+
+## From Brute Force To The Idea
+
+### Brute Force: Follow Someone
+
+No brute force can look ahead: the outcomes arrive one at a time. The obvious rules use the past only.
+
+- **Follow the leader:** copy the participant with the fewest mistakes so far. Two participants, "always 0" and "always 1", with outcomes $1, 0, 1, 0, \dots$: the leader is wrong every time, so the follower makes $m$ mistakes while $b = m/2$. With $m = 10^4$: $10^4 \gt 1.3 \cdot 5000 + 100$.
+- **Majority vote:** a thousand copies of a bad participant outvote one perfect participant forever.
+- **Weighted majority:** give each participant weight $\beta^{\text{mistakes}}$ and follow the heavier side. Better (it learns that the perfect participant is perfect), but on the two-participant sequence above it is again wrong every round. In fact **no deterministic rule** can promise fewer than about $2b$ mistakes ([Theorem 4](#theorem-4-no-deterministic-rule-beats-2b)).
+
+### The Observation: Randomize In Proportion To The Weights
+
+The adversary beats a deterministic rule because it knows the guess in advance. If Izzy follows a participant **drawn at random** with probability proportional to the weight $e^{-\eta \cdot \text{mistakes}}$, the probability of being wrong in a round is exactly the weight fraction on the wrong side.
+Every expected mistake then shrinks the total weight by a factor tied to that fraction, while the total can never fall below the best participant's own weight $e^{-\eta b}$. Comparing the two gives an expected number of mistakes of at most $\frac{\eta b + \ln n}{1 - e^{-\eta}}$ ([Theorem 2](#theorem-2-the-small-loss-bound)): with $\eta = 0.3$ and $n = 1000$ that is $1.158\,b + 26.7$, inside $1.3\,b + 100$ with room for the randomness.
+
+The same rule with real-valued losses is **Hedge**. Here it is on four experts over six rounds with $\eta = \ln 2$ (every weight is a power of $1/2$, so you can check each number by hand); row $t$ is the distribution played **before** the losses of round $t$ are revealed:
+
+<DpTableFigure steps={HS} at={HS.length - 1} messages={hedgeMessages} legend={HL} lang="en" />
+
+What to notice: expert 1 loses in round 1 and is never wrong again; its probability climbs from $0.17$ to $0.57$. Hedge loses $2.90$ in expectation against the best expert's 1, a regret of $1.90$, below the bound $\ln 4 / \ln 2 + 6 \ln 2 / 2 = 4.08$ of [Theorem 1](#theorem-1-hedges-regret-bound).
+
+### How Far It Scales
+
+| $nm$ | recompute all weights each round, $O(nm)$ | 1510I |
+| --- | --- | --- |
+| $10^3$ | instant | — |
+| $10^7$ | about 0.1 s (with a table of $e^{-\eta k}$) | the limit |
+| $10^9$ | too slow in 3 s | not needed |
+
+- The kit's solution runs the four $n = 1000$, $m = 10^4$ max shapes in 0.2–0.3 s with g++ and 0.6–1.2 s with clang at `-O2` (most of it is the interactive I/O through pipes), inside 3 s.
+- Memory: $n$ counters plus a table of $m + 1$ doubles, under 100 KB.
+- Numerically, $e^{-0.3 \cdot 6000} = e^{-1800}$ is 0 in `double`: store the weights **relative to the best participant**, $e^{-\eta (L_i - L^*)}$ ([Common Mistakes 2](#common-mistakes)).
+
+## Worked Example, Step By Step
+
+Four experts, six rounds, $\eta = \ln 2$, losses (rows are rounds, one digit per expert): `1001`, `0101`, `0110`, `0011`, `0110`, `0011`. With $\eta = \ln 2$ the weight of expert $i$ is $2^{-L_i}$.
+
+### Step 1: The First Round Is Uniform
+
+<DpTableFigure steps={HS} at={1} messages={hedgeMessages} legend={HL} lang="en" />
+
+What to notice: with no history every $L_i = 0$, so $p_1 = (1/4, 1/4, 1/4, 1/4)$. Experts 1 and 4 lose, so the expected loss is $1/2$.
+
+### Step 2: Losers Lose Half Their Weight
+
+<DpTableFigure steps={HS} at={2} messages={hedgeMessages} legend={HL} lang="en" />
+
+What to notice: weights $(1/2, 1, 1, 1/2)$, total $3$, so $p_2 = (1/6, 1/3, 1/3, 1/6)$. Experts 2 and 4 lose this round: $\langle p_2, \ell_2 \rangle = 1/3 + 1/6 = 1/2$.
+
+### Step 3: The Favorite Can Lose
+
+<DpTableFigure steps={HS} at={3} messages={hedgeMessages} legend={HL} lang="en" />
+
+What to notice: $L = (1, 1, 0, 2)$ gives weights $(1/2, 1/2, 1, 1/4)$ and $p_3 = (2/9, 2/9, 4/9, 1/9)$; expert 3, the favorite, loses, and so does expert 2: expected loss $6/9 \approx 0.67$. Hedge never trusts anyone fully, which is exactly what protects it.
+
+### Step 4: The Last Round
+
+<DpTableFigure steps={HS} at={6} messages={hedgeMessages} legend={HL} lang="en" />
+
+What to notice: $L = (1, 3, 3, 3)$ before round 6, weights $(1, 1/4, 1/4, 1/4)$, $p_6 = (4/7, 1/7, 1/7, 1/7)$. Total: $\tfrac12 + \tfrac12 + \tfrac23 + \tfrac12 + \tfrac49 + \tfrac27 \approx 2.90$ against $L^* = 1$.
+
+## Guided Exercise
+
+The player runs `struct Hedge` of `hedge.cpp` on your losses. Edit `eta; rounds` (each round is one 0/1 digit per expert) or press Random.
+
+<HedgeViz client:visible lang="en" />
+
+1. Before playing: with `ln2; 10 10 10 10`, what is $p$ in round 4?
+2. Enter `ln2; 10 01 10 01 10 01`. What is the regret? Now try `5; 10 01 10 01 10 01` and `0.01; 10 01 10 01 10 01`.
+3. Enter `ln2; 0000 0000 0000` and `ln2; 1111 1111 1111`. What does Hedge do when all experts agree?
+4. With 2 experts, $T = 8$ and 0/1 losses, find losses that make the regret as large as you can with $\eta = \ln 2$. Compare with the bound shown in the last step.
+
+<Hint title="Check 1">
+After three rounds $L = (3, 0)$: weights $(1/8, 1)$, so $p_4 = (1/9, 8/9)$. Hedge moved almost all its probability to the expert that never loses.
+</Hint>
+
+<Hint title="Check 2">
+With $\eta = \ln 2$ the probabilities alternate between $(1/2, 1/2)$ and $(2/3, 1/3)$ with the leader always losing next: $3 \cdot \tfrac12 + 3 \cdot \tfrac23 = 3.5$ against $L^* = 3$, regret $0.5$. With $\eta = 5$ Hedge almost follows the leader, which loses every round after a tie: about $4.48$, regret $1.48$. Too large a rate overreacts. With $\eta = 0.01$ it stays near uniform: $3.01$, regret near 0 here, but on [Check 1](#guided-exercise)'s losses it would keep losing almost $1/2$ per round ($2.96$ in six rounds against 0): too small a rate learns too slowly. The bound $\ln n / \eta + \eta T / 2$ balances the two.
+</Hint>
+
+<Hint title="Check 3">
+Losses that are equal for every expert never change the probabilities (the common factor cancels); Hedge loses exactly what every expert loses, so the regret is 0.
+</Hint>
+
+<Hint title="Check 4">
+Alternating gives only $1/6$ per two rounds. Better: alternate to keep Hedge undecided, then make the same expert lose from a tie on, so that Hedge keeps paying for it while it still has weight: `01 10 01 10 10 10 10 10` gives regret $1.48$, the maximum over all $4^8$ sequences (an exhaustive search in the page's test). The bound $\ln 2 / \ln 2 + 8 \ln 2 / 2 \approx 3.77$ is a worst case for every $n$ and $T$, not tight for tiny ones.
+</Hint>
+
+## Why It Works
+
+**Setting for this section.** $n$ experts, $T$ rounds; in round $t$ the algorithm chooses a distribution $p_t$ over the experts, **then** the losses $\ell_{t,i} \in [0, 1]$ are revealed; they may be chosen by an adversary who knows the algorithm (and, for Hedge, even $p_t$, since $p_t$ is deterministic). $L_{t,i} = \sum_{s \le t} \ell_{s,i}$, $L^* = \min_i L_{T,i}$, and the algorithm's loss is $\mathrm{ALG} = \sum_t \langle p_t, \ell_t \rangle$. Hedge: fix $\eta \gt 0$ **before** round 1 and play $p_{t,i} = w_{t,i} / W_t$ with $w_{t,i} = e^{-\eta L_{t-1,i}}$, $W_t = \sum_i w_{t,i}$.
+
+### Theorem 1: Hedge's Regret Bound
+
+**Theorem 1.** For every loss sequence with $\ell_{t,i} \in [0, 1]$ and every $\eta \gt 0$,
+$$
+\mathrm{ALG} - L^* \le \frac{\ln n}{\eta} + \frac{\eta T}{2}.
+$$
+With the horizon $T$ known and $\eta = \sqrt{2 \ln n / T}$, the regret is at most $\sqrt{2 T \ln n}$, so the average regret per round tends to 0.
+
+**Proof.** Follow the total weight $W_t$; $W_1 = n$.
+
+- *Upper bound.* $W_{t+1} = \sum_i w_{t,i} e^{-\eta \ell_{t,i}} = W_t \sum_i p_{t,i} e^{-\eta \ell_{t,i}}$. For $x = \eta \ell_{t,i} \ge 0$, $e^{-x} \le 1 - x + x^2/2$ ([Before You Start](#before-you-start), question 3), and $\ell_{t,i}^2 \le 1$:
+  $$
+  \frac{W_{t+1}}{W_t} \le 1 - \eta \langle p_t, \ell_t \rangle + \frac{\eta^2}{2} \le \exp\!\left(-\eta \langle p_t, \ell_t \rangle + \frac{\eta^2}{2}\right),
+  $$
+  using $1 + y \le e^y$. Multiplying over $t = 1..T$: $W_{T+1} \le n \exp(-\eta\,\mathrm{ALG} + \eta^2 T / 2)$.
+- *Lower bound.* All weights are positive, so $W_{T+1} \ge w_{T+1,i^*} = e^{-\eta L^*}$ for the best expert $i^*$.
+
+Together, $e^{-\eta L^*} \le n e^{-\eta\,\mathrm{ALG} + \eta^2 T/2}$. Take logarithms and divide by $\eta$: $\mathrm{ALG} - L^* \le \ln n / \eta + \eta T / 2$. The right side is smallest at $\eta = \sqrt{2 \ln n / T}$, where both terms equal $\sqrt{T \ln n / 2}$. $\blacksquare$
+
+### Theorem 2: The Small-Loss Bound
+
+When the best expert is good ($L^*$ much smaller than $T$), a bound in terms of $L^*$ is stronger. This is the bound 1510I needs.
+
+**Theorem 2.** In the same setting, for every $\eta \gt 0$,
+$$
+\mathrm{ALG} \le \frac{\eta L^* + \ln n}{1 - e^{-\eta}}.
+$$
+
+**Proof.** $e^{-\eta x}$ is convex in $x$, so on $[0, 1]$ it lies below its chord: $e^{-\eta x} \le 1 - (1 - e^{-\eta}) x$. Hence $W_{t+1}/W_t \le 1 - (1 - e^{-\eta}) \langle p_t, \ell_t \rangle \le \exp(-(1 - e^{-\eta}) \langle p_t, \ell_t \rangle)$, and $e^{-\eta L^*} \le W_{T+1} \le n \exp(-(1 - e^{-\eta})\,\mathrm{ALG})$. Take logarithms. $\blacksquare$
+
+**Applied to 1510I.** The participants are the experts and $\ell_{t,i} = 1$ if participant $i$ is wrong in wager $t$. Izzy draws an expert from $p_t$ and copies its guess, which is the same as answering 1 with probability (weight saying 1) / (total weight). She is wrong exactly when the drawn expert is wrong, so $\Pr[\text{wrong in } t] = \langle p_t, \ell_t \rangle$ and $\mathbb{E}[\text{mistakes}] = \mathrm{ALG}$. With $\eta = 0.3$, $n \le 1000$: $\mathbb{E}[M] \le \mu_H := 1.158\,b + 26.7$.
+
+**Why it passes with high probability.** The inputs do not depend on Izzy's guesses, so every $p_t$ is a function of the input alone: the indicators "wrong in wager $t$" are **independent** 0/1 variables, and $M$ is their sum with $\mathbb{E}[M] \le \mu_H$. The Chernoff bound ([The Chernoff Bound](../probabilistic-analysis-tail-bounds/#the-chernoff-bound)) holds with any upper bound $\mu_H$ of the mean: with the target $s = 1.3\,b + 100$ and $s = (1 + \delta)\mu_H$,
+$$
+\Pr[M \gt s] \le \exp\!\left(-\frac{\delta^2 \mu_H}{2 + \delta}\right) = \exp\!\left(-\frac{(s - \mu_H)^2}{s + \mu_H}\right).
+$$
+Over all $b$ from 0 to $10^4$ the exponent is at least $15.3$ (smallest near $b = 400$), so one test fails with probability below $e^{-15.3} \approx 2.3 \cdot 10^{-7}$, and some test of 200 with probability below $10^{-4}$.
+
+### Theorem 3: The Weighted-Majority Mistake Bound
+
+**Setting.** Predictions are 0/1; expert $i$ has weight $\beta^{m_i}$ where $m_i$ counts its mistakes and $0 \lt \beta \lt 1$; the **deterministic** weighted majority predicts the side with more weight (ties: either side).
+
+**Theorem 3 (Littlestone and Warmuth 1994).** If $m^*$ is the best expert's number of mistakes, the weighted majority makes at most
+$$
+M \le \frac{\ln n + m^* \ln(1/\beta)}{\ln \frac{2}{1 + \beta}}
+$$
+mistakes; for $\beta = 1/2$ this is about $2.41\,(m^* + \log_2 n)$.
+
+**Proof.** When the algorithm is wrong, at least half of the total weight $W$ was on the wrong side and is multiplied by $\beta$, so the new total is at most $W/2 + \beta W/2 = W (1 + \beta)/2$. After $M$ mistakes $W \le n ((1 + \beta)/2)^M$, and always $W \ge \beta^{m^*}$. Take logarithms. $\blacksquare$
+
+### Theorem 4: No Deterministic Rule Beats 2b
+
+**Theorem 4.** For every deterministic prediction rule and every $T$, there is a sequence of $T$ rounds with two experts on which the rule makes $T$ mistakes while the better expert makes at most $T/2$. So no deterministic rule guarantees $M \le c \cdot b + d$ with $c \lt 2$ for all $T$ (and 1510I's $1.3\,b + 100$ is impossible deterministically).
+
+**Proof.** Expert 1 always says 0, expert 2 always says 1. The adversary simulates the rule and sets each outcome to the opposite of its guess: $T$ mistakes. Each round exactly one expert is wrong, so the two experts' mistakes add up to $T$ and the better one has at most $T/2$. For $T = 10^4$: $10^4 \gt 1.3 \cdot 5000 + 100$. $\blacksquare$
+
+### Counterexample: The Deterministic Majority
+
+The adversary of Theorem 4 needs no simulation against the weighted majority with ties going to 0: alternate the outcomes.
+
+<DpTableFigure state={adv.state} legend={adv.legend} caption={adv.caption} lang="en" />
+
+What to notice: 6 mistakes out of 6 against 3 for each expert. Randomizing does not make the adversary weaker; it hides the guess, so the adversary can no longer aim at it. The same idea is behind randomized ski rental and marking in [Online Algorithms](../online-algorithms/#randomized-ski-rental).
+
+## Implementation
+
+<CodeFromFile path="templates/advanced/hedge.cpp" mark="29-54,56-74" />
+
+- **Lines 29–54 (`Hedge`):** the cumulative losses `L` are the whole state. `probs()` subtracts the smallest loss before exponentiating, so the best expert has weight exactly 1 and nothing underflows; `update` returns $\langle p_t, \ell_t \rangle$ computed with the distribution **before** the update.
+- **Lines 56–74 (`WeightedMajority`):** the deterministic rule of Theorem 3, kept for comparison; the template test shows its factor-2 failure.
+- **Choosing `eta`:** with a known horizon, `sqrt(2 * log(n) / T)` (Theorem 1); with a known bound on $L^*$ or a target like $1.3\,b$, pick $\eta$ from Theorem 2: $\eta / (1 - e^{-\eta})$ must stay below the factor allowed.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/advanced/multiplicative-weights/isitrated.cpp" />
+
+Notes: `w[k]` is $e^{-0.3 k}$ for a participant $k$ mistakes behind the current best, so the weights are relative and the table replaces $10^7$ calls to `exp`. `endl` flushes after every guess, as the interaction requires. The seed is fixed: the judge cannot react to the coins, so a fixed seed is as good as a random one (Theorem 2's argument only needs independence from the input).
+
+## Common Mistakes
+
+**1. A deterministic rule.** Following the leader or the weighted majority vote fails 1510I: [Theorem 4](#theorem-4-no-deterministic-rule-beats-2b). In the kit, the deterministic majority made 10000 mistakes on edge cases 11 (ties to 0) and 12 (ties to 1), against a limit of 6600.
+
+**2. Weights that underflow.** `exp(-eta * L[i])` with $\eta = 0.3$ is exactly 0 in `double` once $L_i \gt 2500$ or so; when every participant passes that point the total weight is 0 and `w1 / total` is NaN. Edge case 13 (everyone wrong for 6000 wagers, then one participant always right) caught it: 8278 mistakes against a limit of 7900. Subtract the best count first.
+
+**3. A learning rate that is too large or too small.** $\eta = 3$ almost follows the leader: 7211 mistakes on edge case 11 (limit 6600). $\eta = 0.01$ learns too slowly: 688 mistakes on edge case 4 where one participant is perfect ($b = 0$, limit 100). Theorem 2 tells you the range: you need $\eta / (1 - e^{-\eta}) \lt 1.3$ (so $\eta \lt 0.55$) and $\ln n / (1 - e^{-\eta})$ well below 100 (so $\eta$ not much below 0.1).
+
+**4. Updating before playing.** $p_t$ must be computed from the losses of rounds $1..t-1$ only. Updating first and then reading $p$ uses the current outcome, which a real algorithm does not know; in 1510I you print the guess before you read the outcome, so the protocol enforces it.
+
+**5. Forgetting to flush.** Without `endl` or `fflush(stdout)` the judge waits for your guess and you wait for the outcome: Idleness Limit Exceeded ([Interactive Problems](../interactive-problems/)).
+
+**6. Losses outside $[0, 1]$.** Theorems 1 and 2 use $\ell \in [0, 1]$. With losses in $[a, a + R]$, rescale to $(\ell - a)/R$; the regret in the original units is $R$ times the bound.
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+What is specific here: 1510I is interactive and has many correct answers, so there is no brute force to compare with. Instead, a local **interactor** plays the judge.
+
+| Problem | Checker | Edge cases |
+| --- | --- | --- |
+| Is It Rated? (motivating) | `isitrated.interactor.cpp`: replays a test file, rejects any guess other than `0`/`1`, accepts iff $10 \cdot M \le 13\,b + 1000$ (the threshold in integers) | 13 |
+
+<CodeFromFile path="solutions/advanced/multiplicative-weights/isitrated.gen.cpp" mark="4-27" />
+
+The marked lines are the three modes and the edge list. Small inputs have $n \le 10$, $m \le 60$ (the slack of 100 covers them; they test the protocol). Edge cases 11 and 12 are built against **every** deterministic weighted majority with two experts: on a tie the outcome goes against the tie rule, otherwise against the leader.
+
+Run it: `python3 scripts/run_cpp_tests.py templates/advanced/hedge.cpp templates/advanced/hedge.test.cpp solutions/advanced/multiplicative-weights --max 3` from the repo root. The runner starts `./interactor <test-file>` and the solution connected by two pipes, for the sample, every edge case and 100 small seeds.
+The template test checks the definition of `probs()`, both regret bounds ($\eta T/2$ and $\eta T/8$) and the small-loss bound on 3000 random, alternating and adversarial sequences, Theorem 3 on 2000 runs, Theorem 4's adversary for $T \le 200$, and the game solver below.
+
+**What the kit caught.** With bugs injected on purpose: the deterministic majority with ties to 0 failed edge case 11, with ties to 1 edge case 12; $\eta = 3$ failed edge case 11; $\eta = 0.01$ failed edge case 4; weights without the shift failed edge case 13. Margins of the correct solution with three different seeds: at most 33 mistakes when $b = 0$ (limit 100), 5387 at most on edge case 11 (limit 6600).
+
+**When a test fails,** the interactor prints the mistakes, $b$ and the limit; print your probability of answering 1 every 1000 wagers and look at where the mistakes pile up (an underflow shows as a jump to always answering 0).
+
+**Edge-case checklist for experts problems:**
+
+- $n = 1$; $m = 1$;
+- a perfect expert hidden among coin flippers ($b = 0$: only the slack of 100 is available);
+- two experts that always disagree (the deterministic killer); all experts identical;
+- the best expert changes in the middle; everyone wrong for a long time (underflow);
+- the maximum $n$ and $m$ for time.
+
+## Going Deeper
+
+This layer has the sharper constants, horizons that are not known in advance, the link to zero-sum games (with a proof of the minimax theorem) and to approximate LP solving, and the relatives of Hedge: bandits, boosting and gradient descent.
+
+## Variants
+
+### Hoeffding's Sharper Constant
+
+Hoeffding's lemma, $\ln \mathbb{E}[e^{-\eta X}] \le -\eta\,\mathbb{E}[X] + \eta^2/8$ for $X \in [0, 1]$, replaces $\eta^2/2$ by $\eta^2/8$ in the proof of Theorem 1: regret $\le \ln n / \eta + \eta T / 8$, and $\sqrt{(T \ln n)/2}$ with $\eta = \sqrt{8 \ln n / T}$. Up to the constant this is optimal: with random 0/1 losses, every algorithm has expected regret about $\sqrt{(T \ln n)/2}$ for large $n$ and $T$ (Cesa-Bianchi and Lugosi 2006, Chapter 3). The template test checks the $\eta T/8$ form as well.
+
+### Unknown Horizon: The Doubling Trick
+
+If $T$ is unknown, run Hedge with $\eta$ tuned for $T = 1$, then restart with $T = 2, 4, 8, \dots$ when a block ends. Summing the block bounds $\sqrt{2 \cdot 2^j \ln n}$ gives at most $\frac{\sqrt 2}{\sqrt 2 - 1} \sqrt{2 T \ln n} \approx 3.41 \sqrt{2 T \ln n}$. A time-varying $\eta_t = \sqrt{8 \ln n / t}$ without restarts also works, with a similar constant.
+
+### Gains Instead Of Losses
+
+For gains $g \in [0, 1]$ use weights $e^{+\eta G_i}$, or set $\ell = 1 - g$ and run Hedge unchanged (the regret is the same number). For losses in $[-1, 1]$ rescale to $(\ell + 1)/2$.
+
+### Solving Zero-Sum Games
+
+A matrix $A$ with entries in $[0, 1]$; the row player picks a mixed strategy $x$, the column player $y$, and the row player pays $x^\top A y$. Let $v^- = \max_y \min_x x^\top A y$ and $v^+ = \min_x \max_y x^\top A y$; always $v^- \le v^+$.
+**Algorithm:** the row player runs Hedge over the $r$ rows; in round $t$ the column player answers with a best column $j_t$ against $p_t$, and the loss vector is column $j_t$. Let $\bar x = \frac1T \sum_t p_t$ and $\bar y$ the empirical distribution of the $j_t$.
+
+**Theorem 5.** With $\mathrm{lower} = \min_i (A \bar y)_i$ and $\mathrm{upper} = \max_j (\bar x^\top A)_j$: $\mathrm{lower} \le v^- \le v^+ \le \mathrm{upper}$ and $\mathrm{upper} - \mathrm{lower} \le \frac{\ln r}{\eta T} + \frac{\eta}{2}$, which is $\sqrt{2 \ln r / T}$ for $\eta = \sqrt{2 \ln r / T}$.
+
+**Proof.** The brackets: $\mathrm{lower} = \min_x x^\top A \bar y \le v^-$ and $\mathrm{upper} = \max_y \bar x^\top A y \ge v^+$. The gap: since $j_t$ is a best response, $\frac{\mathrm{ALG}}{T} = \frac1T \sum_t \max_j (p_t^\top A)_j \ge \max_j (\bar x^\top A)_j = \mathrm{upper}$; and $\frac{L^*}{T} = \min_i \frac1T \sum_t A_{i j_t} = \mathrm{lower}$. Theorem 1 divided by $T$ gives $\mathrm{upper} - \mathrm{lower} \le \frac{\mathrm{ALG} - L^*}{T} \le \frac{\ln r}{\eta T} + \frac{\eta}{2}$. $\blacksquare$
+
+Letting $T \to \infty$ gives $v^- = v^+$: **von Neumann's minimax theorem**, proved here without LP duality (compare [Optimization And Duality, Theorem 6](../optimization-and-duality/#theorem-6-the-minimax-theorem)).
+
+<CodeFromFile path="templates/advanced/hedge.cpp" mark="76-117" />
+
+**When to use it:** precision $\varepsilon$ costs $T \approx 2 \ln r / \varepsilon^2$ rounds of $O(rc)$, so $\varepsilon = 10^{-3}$ needs millions of rounds. For an exact value, or a judge that wants $10^{-6}$, solve the LP with [the simplex method](../simplex/); multiplicative weights wins only for huge games where a best response is cheap (for example, implicit columns).
+**Pitfall:** the row player here **minimizes**; for a payoff matrix the row player maximizes, use $A' = (\max a - a)/(\max a - \min a)$.
+
+### Approximate LPs And Flows (Reading)
+
+The same loop solves packing and covering LPs approximately: Hedge keeps weights on the **constraints**, an oracle returns a point that is good against the weighted average constraint, and constraints that are violated gain weight. With the **width** $\rho$ (how far one oracle answer can violate one constraint), $O(\rho^2 \ln m / \varepsilon^2)$ oracle calls give an $\varepsilon$-feasible point or a proof of infeasibility (Plotkin, Shmoys and Tardos 1995; the unified view in Arora, Hazan and Kale 2012). Garg and Könemann (2007) apply it to multicommodity flow, where the oracle is a shortest path. In contests exact LP ([Simplex](../simplex/)) or a combinatorial algorithm ([Optimization And Duality](../optimization-and-duality/)) is almost always the right tool; this is the method behind fast approximate solvers.
+
+### Bandits: EXP3 (Reading)
+
+If only the loss of the chosen expert is revealed (a **bandit**), use the estimate $\ell_{t,i} / p_{t,i}$ for the chosen $i$ and 0 for the others, and mix in a little uniform exploration: **EXP3** has expected regret $O(\sqrt{T n \ln n})$ (Auer, Cesa-Bianchi, Freund and Schapire 2002). The price of seeing only one loss is the factor $\sqrt n$.
+
+### Boosting (Reading)
+
+AdaBoost (Freund and Schapire 1997) is multiplicative weights with the roles swapped: the weights live on the **training examples**, each round a weak learner is trained on the weighted examples, and examples it gets wrong gain weight. See [Machine Learning Algorithms](../machine-learning-algorithms/).
+
+### Variant Chooser
+
+| Situation | Tool | Guarantee |
+| --- | --- | --- |
+| losses in $[0, 1]$, all revealed, $T$ known | Hedge, $\eta = \sqrt{8 \ln n / T}$ | regret $\le \sqrt{(T \ln n)/2}$ |
+| target $c \cdot L^* + d$ with $c$ near 1 | Hedge, $\eta$ from Theorem 2 | $\frac{\eta L^* + \ln n}{1 - e^{-\eta}}$ in expectation |
+| 0/1 predictions, must be deterministic | weighted majority | $\approx 2.41 (m^* + \log_2 n)$; factor 2 unavoidable |
+| $T$ unknown | doubling trick | constant factor $\approx 3.41$ |
+| zero-sum game, large and implicit | Hedge + best response | gap $\sqrt{2 \ln r / T}$ |
+| small game or LP, exact | simplex | exact |
+| only the chosen loss is seen | EXP3 | $O(\sqrt{T n \ln n})$ |
+
+## Special Cases And Optimizations
+
+- **$n = 1$:** Hedge follows the only expert; regret 0 (and $\ln n = 0$ in the bound).
+- **A perfect expert ($L^* = 0$):** Theorem 2 gives $\mathrm{ALG} \le \ln n / (1 - e^{-\eta})$, bounded independently of $T$; with $\eta \to \infty$ (halving: drop every expert that errs, follow a random survivor) the bound is $\ln n$ expected mistakes, and the deterministic halving algorithm (majority of the survivors) makes at most $\log_2 n$.
+- **Identical experts:** $k$ copies of one expert act like one expert with $k$ times the prior weight; this only changes the $\ln n$ term.
+- **Weights in the log domain:** keep $L_i$ (or the mistake counts) and exponentiate $L_i - L^*$; with integer losses, a table of $e^{-\eta k}$ avoids `exp` calls.
+- **Sampling once vs following the average:** with a convex loss of the **mixed** prediction (for example the squared error of $\langle p, \text{predictions} \rangle$) you may play the average itself, deterministically, and the bound still holds by Jensen's inequality; with 0/1 mistakes you must sample.
+
+## Connections And History
+
+- **Online algorithms.** [Online Algorithms](../online-algorithms/) compares with the offline optimum, which may change its mind every round; here the benchmark is the best **fixed** expert. The weaker benchmark buys a much stronger guarantee (ratio near 1).
+- **Gradient descent.** Hedge is online mirror descent with the entropy regularizer on the probability simplex; [Gradient Descent](../gradient-descent/) is the Euclidean version, with the same $\sqrt{T}$ regret for online convex optimization (Zinkevich 2003).
+- **Duality.** The game solver gives the minimax theorem without LPs; conversely, LP duality ([Optimization And Duality](../optimization-and-duality/)) gives the exact value and both strategies, and [Simplex](../simplex/) computes them.
+- **Randomization against an oblivious adversary.** The same reason that makes randomized ski rental and marking beat their deterministic bounds makes randomized weighted majority beat the factor 2: [Randomized Algorithms](../randomized-algorithms/).
+- **History.** Littlestone and Warmuth (1989 conference, 1994 journal) introduced weighted majority; Vovk (1990) the aggregating algorithm; Freund and Schapire (1997) named Hedge and derived AdaBoost from it; Freund and Schapire (1999) the game-playing view. Plotkin, Shmoys and Tardos (1995) and Grigoriadis and Khachiyan used the same idea for LPs; Arora, Hazan and Kale (2012) surveyed it as one meta-algorithm. Cesa-Bianchi and Lugosi (2006) is the standard book.
+
+## Check Yourself
+
+1. Hedge with $n = 16$ experts, $T = 800$ rounds, losses in $[0, 1]$. Which $\eta$ does Theorem 1 suggest, and what regret does it guarantee?
+
+<Hint title="Answer">
+$\eta = \sqrt{2 \ln 16 / 800} \approx 0.083$, regret $\le \sqrt{2 \cdot 800 \cdot \ln 16} \approx 66.6$, about $0.083$ per round.
+</Hint>
+
+2. **Find the bug.** A 1510I solution keeps `double w[i]`, multiplies it by `0.75` on every mistake of participant $i$, and answers 1 when `w1 > w0`. Why does it fail, and which edge case shows it?
+
+<Hint title="Answer">
+Two bugs. It is deterministic, so edge case 11 or 12 makes it wrong every wager ([Theorem 4](#theorem-4-no-deterministic-rule-beats-2b)). And $0.75^{2600} \approx 10^{-325}$ underflows to 0, so after edge case 13's 6000 wrong wagers every weight is 0 ([Common Mistakes 2](#common-mistakes)).
+</Hint>
+
+3. **Is the condition still valid?** Theorem 1 assumes $\eta$ is fixed before round 1 and the losses lie in $[0, 1]$. If the losses lie in $[0, 10]$ and you do not rescale, what goes wrong in the proof?
+
+<Hint title="Answer">
+$\ell^2 \le 1$ fails: the term $\eta^2 \ell^2 / 2$ can be $50 \eta^2$, so the bound becomes $\ln n / \eta + 50 \eta T$. After rescaling by $1/10$ the regret is $10 (\ln n / \eta + \eta T/2)$ in the original units.
+</Hint>
+
+4. In 1510I, why may Izzy use a fixed random seed? Would that still be safe if the judge chose the outcome after seeing Izzy's guess?
+
+<Hint title="Answer">
+The statement promises that the inputs do not depend on her output: an oblivious adversary, which cannot exploit any fixed sequence of coins it has not seen. An adaptive judge could make every guess wrong (Theorem 4 applies to any rule whose guesses it can predict or see), and no rule could pass.
+</Hint>
+
+5. Matching pennies $A = \begin{pmatrix} 1 & 0 \\ 0 & 1 \end{pmatrix}$ (row minimizes). How many rounds does Theorem 5 need for a gap of 0.01?
+
+<Hint title="Answer">
+$\sqrt{2 \ln 2 / T} \le 0.01$ gives $T \ge 2 \ln 2 \cdot 10^4 \approx 13900$. The template test runs 20000 rounds and checks a gap below 0.02 around the value $1/2$.
+</Hint>
+
+6. **Which statement fits this page?** (a) "Each day $n$ forecasters predict rain; make at most $1.1\,b + 50$ mistakes." (b) "A cache of size $k$ and a known sequence; minimize the misses." (c) "Compute the exact value of a $50 \times 50$ zero-sum game to $10^{-9}$." (d) "Choose one of $n$ routes every day; you only learn the travel time of the route you took." (e) "Weights of $n$ forecasters given; output the weighted majority vote."
+
+<Hint title="Answer">
+(a) this page: Hedge with $\eta$ chosen from Theorem 2 ($\eta / (1 - e^{-\eta}) \lt 1.1$ needs $\eta \lt 0.19$, and then $\ln n / (1 - e^{-\eta})$ must fit in 50: fine for small $n$, tight for $n = 1000$). (b) not this page: Belady, [Online Algorithms](../online-algorithms/). (c) not this page: [Simplex](../simplex/) (the precision is too high for $\sqrt{1/T}$ convergence). (d) this page, [Bandits](#bandits-exp3-reading). (e) not a learning problem at all: one weighted sum.
+</Hint>
+
+## Practice Ladder
+
+Judge problems on multiplicative weights are rare: an experts algorithm can only be judged interactively (as in 1510I) or through an approximation guarantee, and contest LPs are usually small enough for exact methods. The one note below was checked against the teacher's saved statement (2026-12-03); the rating comes from the Codeforces API. No VNOJ problem was found (no VNOI Wiki article on the topic in the index).
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1510I - Is It Rated?', url: 'https://codeforces.com/problemset/problem/1510/I', rating: 2700, note: 'the motivating problem: randomized weighted majority with eta = 0.3 and the small-loss bound (Theorem 2)', verified: true },
+	]}
+/>
+
+For further practice without a judge, use the template's demo and the game solver: rerun the matching-pennies and saddle-point checks of `hedge.test.cpp` with your own matrices, and compare the certified interval with the exact value from [Optimization And Duality](../optimization-and-duality/).
+
+For *1510I*:
+
+<Hint n={1}>
+A deterministic rule can be beaten by two participants who always disagree. What changes if Izzy flips a coin?
+</Hint>
+
+<Hint n={2}>
+Follow a participant drawn with probability proportional to $e^{-\eta \cdot \text{mistakes}}$. Bound the expected mistakes by $\frac{\eta b + \ln n}{1 - e^{-\eta}}$ and choose $\eta$ so that the factor is below 1.3 and the constant well below 100.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Multiplicative weights: contest checklist">
+
+**Key takeaways:**
+
+- Hedge: $p_i \propto e^{-\eta L_i}$; regret $\le \ln n / \eta + \eta T / 2$ for losses in $[0, 1]$, $\sqrt{2 T \ln n}$ with the tuned $\eta$.
+- Small-loss form: $\mathrm{ALG} \le (\eta L^* + \ln n)/(1 - e^{-\eta})$.
+- Deterministic weighted majority: $\approx 2.41 (m^* + \log_2 n)$, and no deterministic rule beats $2 m^*$.
+- Zero-sum game: Hedge + best response gives a certified interval of width $\sqrt{2 \ln r / T}$.
+
+**Recognition cues:** "$n$ predictors, at most $c \cdot b + d$ mistakes"; "do as well as the best strategy in hindsight"; "approximate a game or LP with a cheap oracle".
+
+**Core to know by heart:**
+
+```cpp
+// mistakes[i]; best = min mistakes; w_i = exp(-eta * (mistakes[i] - best))
+// P(answer 1) = sum of w_i over experts saying 1 / sum of all w_i; flush
+```
+
+**Before submitting:**
+
+- randomize ([Theorem 4](#theorem-4-no-deterministic-rule-beats-2b));
+- weights relative to the best expert (no underflow);
+- $\eta$ checked against the required factor and constant (Theorem 2);
+- flush after every answer.
+
+**Limits ↔ complexity:** $O(n)$ per round; $n m \le 10^7$ is easy in 3 s; a game to precision $\varepsilon$ needs $\approx 2 \ln r / \varepsilon^2$ rounds.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Play 1510I live: the class are the experts, you predict. Let a student play adversary against "follow the leader".
+2. (10 min) Theorem 4 on the board (two experts that always disagree), and the counterexample table.
+3. (10 min) Hedge on the worked example (the player), computing $p$ by hand with $\eta = \ln 2$.
+4. (15 min) Theorem 1, the potential argument, then Theorem 2 as the same proof with the chord.
+5. (5 min) The 1510I solution and the choice $\eta = 0.3$.
+
+**Homework:** Codeforces 1510I; Guided Exercise 2 and 4.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) Theorem 3 (weighted majority) and why its 2.41 is close to the deterministic limit.
+7. (10 min) The Chernoff argument for 1510I: why independence holds against this judge.
+8. (15 min) Zero-sum games: Theorem 5 and the minimax theorem as a corollary; compare with LP duality.
+9. (10 min) Reading: approximate LPs, EXP3, AdaBoost.
+
+**Homework:** prove the doubling-trick constant; run the game solver on a $3 \times 3$ game and compare with the exact value from the duality page.
+
+**Board example:** four experts, losses `1001 0101 0110 0011 0110 0011`, $\eta = \ln 2$: $p_6 = (4/7, 1/7, 1/7, 1/7)$, total $2.90$ against $L^* = 1$.
+
+**Questions to ask:** "What does the adversary know?" "Why does the total weight shrink when we lose?" "What happens with $\eta$ huge, or tiny?"
+
+**Typical mistakes:** Common Mistakes 1, 2 and 3.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- S. Arora, E. Hazan, S. Kale, *The Multiplicative Weights Update Method: a Meta-Algorithm and Applications*, Theory of Computing 8, 2012: Sections 2–3 (weighted majority, Hedge, the regret bounds), Section 3.2 (zero-sum games), Section 3.3 (LPs and width).
+- N. Littlestone, M. K. Warmuth, *The Weighted Majority Algorithm*, Information and Computation 108(2), 1994.
+- Y. Freund, R. E. Schapire, *A Decision-Theoretic Generalization of On-Line Learning and an Application to Boosting*, Journal of Computer and System Sciences 55(1), 1997 (Hedge and AdaBoost); *Adaptive game playing using multiplicative weights*, Games and Economic Behavior 29, 1999.
+- N. Cesa-Bianchi, G. Lugosi, *Prediction, Learning, and Games*, Cambridge University Press, 2006: Chapters 2–3 (exponential weights, Hoeffding's bound, lower bounds), Chapter 7 (games).
+- S. A. Plotkin, D. B. Shmoys, É. Tardos, *Fast approximation algorithms for fractional packing and covering problems*, Mathematics of Operations Research 20(2), 1995; N. Garg, J. Könemann, *Faster and simpler algorithms for multicommodity flow and other fractional packing problems*, SIAM Journal on Computing 37(2), 2007.
+- P. Auer, N. Cesa-Bianchi, Y. Freund, R. E. Schapire, *The nonstochastic multiarmed bandit problem*, SIAM Journal on Computing 32(1), 2002 (EXP3).
+
+**Repo anchors:**
+
+- Template: [hedge.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/hedge.cpp) with `hedge.test.cpp`
+- Note: [Is It Rated?](../../../practice/ladders/advanced/multiplicative-weights/isitrated/), [Multiplicative Weights ladder](../../../practice/ladders/advanced/multiplicative-weights/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/), [Interactive Problems](../interactive-problems/)
+
+**What to learn next:** [Optimization And Duality](../optimization-and-duality/) for the exact side of games and LPs, [Gradient Descent](../gradient-descent/) for online convex optimization, and [Machine Learning Algorithms](../machine-learning-algorithms/) for boosting.

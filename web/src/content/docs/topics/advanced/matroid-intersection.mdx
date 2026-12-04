@@ -1,227 +1,607 @@
 ---
 title: "Matroid Intersection"
-description: "Matroid intersection: find a largest common independent set of two matroids on one ground set with augmenting paths over an exchange graph and independence oracles."
+description: "Pick the largest set that is independent in two matroids at once (a forest that uses each color once, one heap per box that stays linearly independent): grow it by shortest augmenting paths in the exchange graph, prove optimality with Edmonds' rank certificate, and extend it to the weighted version; the reduction from a coin problem, the proof, a path that fails, and the contest problems."
 level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 50
+fullMinutes: 110
 prerequisites:
   - topics/graphs/matching
   - topics/graphs/mst
+related:
+  - topics/advanced/optimization-and-duality
+  - topics/math/xor-basis
+  - topics/data-structures/dsu
+  - topics/graphs/general-matching
+  - topics/greedy/scheduling-exchange-arguments
+  - topics/advanced/np-hardness-reductions
+templates:
+  - templates/advanced/matroid-intersection-oracle.cpp
+review:
+  status: reviewed
+  date: "2026-12-03"
+  notes: "Rewritten to the two-layer standard (wave 4f), pageType technique. Correctness fixes: (1) the old page said a shortest path is needed without saying why; the page now proves the exchange lemma and shows that what matters is a path without shortcuts (BFS gives one, a recursive DFS does not), with a 5-edge counterexample where a path with a shortcut makes a cycle; (2) the old page and template never stated the optimality certificate; the page proves Edmonds' min-max theorem with U = the elements that can reach Z2, and the template test checks r1(U) + r2(S - U) = |Y| on 6000 random pairs of matroids; (3) the old template called the M1 arcs 'y -> z' and the M2 arcs 'z -> y' without fixing which matroid gives the starts; template and page now use one convention (Schrijver: starts Z1 from M1, arcs y -> x from M1, x -> y from M2), and the C11XU solution follows it; (4) the old page said the weighted version is out of scope; the template now has weighted_matroid_intersection (best[k] for every k, Bellman-Ford on (length, nodes)), tested against brute force. Motivating problem C11XU (VNOJ) replaces Pick Your Own Nim (now a variant); its solution was rewritten (one rooted forest per round instead of a BFS per envelope, at most 0.2 s at the limits). Added: figures (the exchange graph of round 4, the 5-node path, the certificate), visualizer MatroidViz (graph-algo engine, the template's loop on a rainbow forest, 10 steps on the example), Going Deeper (weighted, linear x partition, capacities in CF 1284G, bipartite matching, three matroids NP-hard, faster algorithms). Every number in viz/matroid-intersection/matroid.test.ts. Kits: c11xu (brute 3^(N/4) with a direct subset-parity test, 6 edge cases, 4 max shapes), pickyourownnim (unchanged, 9 edge cases); template test: 6000 random pairs of partition / graphic / GF(2) / uniform matroids, size, certificate, weighted best[k]. Injected bugs caught: template: no stop at the first Z2 node, M1 arcs reversed, weighted lengths ignored or with the wrong sign, a recursive DFS instead of BFS; solution: every envelope an end, forest arcs reversed, no starts. Not caught (harmless): no loop check (a loop gets no arc), a LIFO search that marks nodes when pushed (its paths have no shortcuts either). Statements: C11XU read on the teacher's saved VNOJ copy, CF 1284G and 1556H on the saved Codeforces copies (2026-12-03). Open questions: C11XU and Gym 102156D tiers by feel; no Easy tier."
 ---
 
-This lane is for the rare contest situation where the hidden combinatorial object really is:
+import GraphAlgoFrame from '~/components/viz/engines/graph-algo/GraphAlgoFrame.svelte';
+import MatroidViz from '~/components/viz/matroid-intersection/MatroidViz.svelte';
+import { matroidDef, workedSteps } from '~/components/viz/matroid-intersection/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
 
-- one explicit ground set
-- two matroids on that same ground set
-- and the thing you want is a largest common independent set
+export const W = workedSteps();
 
-The repo's exact first route is intentionally narrow:
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Medium tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (110 min):* the whole page.
 
-- **unweighted**
-- **maximum-cardinality**
-- **explicit ground set**
-- **independence-oracle based**
-
-This is not a general matroid textbook, and it is not the weighted version.
-
-It sits next to:
-
-- [Optimization And Duality](../optimization-and-duality/) for the theorem / certificate lens
-- [Matching](../../graphs/matching/) when the hidden model is already a specialized matching problem
-- [XOR Basis / Linear Basis](../../math/xor-basis/) when only one linear-independence family matters
-- [Simplex](../simplex/) when the real model is continuous LP rather than combinatorial exchange
+Some problems ask for the largest set that obeys **two** rules at once, where each rule alone is easy: "the chosen edges form a forest" and "at most one edge of each color"; "one heap from each box" and "no subset has xor 0". Each rule alone is solved by a greedy algorithm. Together, greedy gets stuck.
+When both rules are **matroids**, **matroid intersection** solves it exactly: keep a set that obeys both, and grow it one element at a time along a shortest path in an **exchange graph**, the way [bipartite matching](../../graphs/matching/) grows along augmenting paths. When no path exists, a rank formula proves that no larger set exists.
 
 ## At A Glance
 
 - **Use when:**
-  - the ground set is explicit and not huge
-  - you can write two independence tests cleanly
-  - the objective is cardinality, not weight
-  - one choice must satisfy two different "independence" stories at once
-- **Prerequisites:**
-  - [Optimization And Duality](../optimization-and-duality/)
-  - [Reasoning](../../foundations/reasoning/)
-- **Boundary with nearby pages:**
-  - use [Matching](../../graphs/matching/) when the whole story is already a graph matching and the specialized solver is cleaner
-  - use [XOR Basis / Linear Basis](../../math/xor-basis/) when the only real constraint is xor-span independence
-  - use this page when the cleanest model is "two matroids on one ground set"
-- **Strongest cues:**
-  - "pick one object from each group while preserving another independence rule"
-  - the editorial talks about `partition matroid`, `linear matroid`, or `exchange graph`
-  - bipartite matching appears as a comparison point, not as the exact final model
-  - the hidden obstruction is not one graph cut or one DP state, but one failed exchange argument
-- **Strongest anti-cues:**
-  - weights matter -> this exact starter does not do weighted matroid intersection
-  - the ground set is huge or only implicit
-  - the real route is already ordinary matching / max flow / xor basis
-  - you only need one theorem statement, not one contest-time implementation
-- **Success after studying this page:**
-  - you can state `Z1`, `Z2`, and the exchange graph correctly
-  - you can augment one common independent set by a shortest exchange path
-  - you know when to keep the generic oracle route and when to exploit structure
+  - one explicit ground set (edges, envelopes, heaps, cells) and two rules for which subsets are allowed;
+  - each rule is a matroid: "stays a forest" (graphic), "at most $c_i$ from group $i$" (partition), "linearly independent" (linear, e.g. xor), "at most $k$ elements" (uniform);
+  - the answer is the largest allowed set (or the heaviest: [weighted](#weighted-matroid-intersection));
+  - $n$ is at most a few thousand and the rank $r$ (answer size) at most a few hundred;
+  - editorials say "matroid intersection", "exchange graph", "rainbow spanning tree", "partition matroid".
+- **Do not use when:**
+  - both rules are "one per group" on two sides: that is [bipartite matching](../../graphs/matching/), faster and shorter;
+  - only one rule: a greedy suffices (a [DSU](../../data-structures/dsu/) for forests, an [xor basis](../../math/xor-basis/) for xor);
+  - three or more matroids: NP-hard in general ([Three Matroids](#three-matroids-are-np-hard));
+  - matching in a general graph: without two sides, "one edge per vertex" is not two partition matroids; use [General Matching](../../graphs/general-matching/).
+- **Key idea:** for the current common set $Y$ build the exchange graph: arc $y \to x$ when swapping $y$ for $x$ keeps rule 1, arc $x \to y$ when it keeps rule 2. A shortest path from an element that rule 1 accepts directly to one that rule 2 accepts directly, toggled, gives a common set one larger. No path means $Y$ is largest.
+- **Complexity:** at most $r + 1$ rounds of $O(n r)$ independence tests on sets of size at most $r + 1$, plus a BFS: $O(n r^2 \cdot T)$ time with $T$ the cost of one test, $O(n r)$ memory for the arcs. Structure beats generic tests: the motivating problem runs in at most 0.2 s with forest paths, against about $10^{11}$ steps with generic tests ([numbers](#how-far-it-scales)).
+- **Template:** [matroid-intersection-oracle.cpp](#the-template): `matroid_intersection_maximum(n, independent1, independent2)` for any two independence tests on `vector<int>` ids (0-based), `build_exchange(in_set, ...)`, and `weighted_matroid_intersection(n, w, ...)`.
+- **Main trap:** toggling a path that has a shortcut (an arc that skips ahead, as a recursive DFS may produce): the new set can break a rule ([counterexample](#counterexample-a-path-with-a-shortcut)). Use BFS.
+- **After this page you can:**
+  1. recognize two matroids in a statement, including hidden ones (parity → cycles → forests);
+  2. build the exchange graph from independence tests or from the structure of the two matroids, and augment by BFS;
+  3. prove that a shortest augmenting path keeps both rules and that "no path" is optimal (Edmonds' certificate);
+  4. (Going Deeper) solve the weighted version, linear ∩ partition, capacities, and know where the method stops.
 
-## Problem Model And Notation
+## Before You Start
 
-The exact starter in this repo solves:
+- **Augmenting paths** ([Matching](../../graphs/matching/)): grow a matching by flipping an alternating path; no path means maximum.
+- **Forests and cycles** ([Minimum Spanning Tree](../../graphs/mst/)): adding edge $u$–$v$ to a forest makes a cycle exactly when $u$ and $v$ are already connected, and then the cycle is the edge plus the tree path from $u$ to $v$.
+- **Xor and independence** ([XOR Basis](../../math/xor-basis/)): a set of numbers has a nonempty subset with xor 0 exactly when it is not linearly independent over GF(2). Needed only for one variant.
 
-- ground set `X = {0, 1, ..., n-1}`
-- two matroids `M1 = (X, I1)` and `M2 = (X, I2)`
-- task: find one largest set `Y` such that `Y in I1` and `Y in I2`
+**Are you ready?** If one item is hard, read the linked page first.
 
-The exact contract is:
+1. In bipartite matching, what does flipping an augmenting path do to the matching size, and why does it stay a matching?
+2. A forest has edges 1–2, 2–3, 3–4. Which edges can you remove so that adding 1–4 keeps a forest?
+3. Do the numbers 3, 5, 6 have a nonempty subset with xor 0?
 
-- `n` is explicit
-- you can test `S in I1` and `S in I2` for subsets `S`
-- the objective is cardinality only
+<Hint title="Answers">
+1. One more edge: the path has one more non-matching edge than matching edges, and every inner vertex keeps exactly one matched edge ([Matching](../../graphs/matching/)).
+2. Any of the three: 1–4 closes the cycle 1–2–3–4–1, and removing any edge of that cycle breaks it ([MST](../../graphs/mst/)).
+3. Yes, $3 \oplus 5 \oplus 6 = 0$ ([XOR Basis](../../math/xor-basis/)).
+</Hint>
 
-The exact non-promises matter just as much:
+**Key terms**
 
-- no weighted matroid intersection
-- no claim that the starter is the right solver for huge oracle-heavy instances
-- no promise that every contest problem exposing one matroid should be forced through this lane
+| Term | Meaning |
+| --- | --- |
+| ground set $S$ | the $n$ things you may choose (edges, envelopes, heaps) |
+| independent set | a subset the rule allows; a **matroid** is a rule with the three properties of [Matroids](#matroids) |
+| common independent set | a subset allowed by both matroids $M_1$ and $M_2$ |
+| rank $r(A)$ | the size of a largest independent subset of $A$ |
+| $Z_1$, $Z_2$ | elements outside $Y$ that $M_1$ (resp. $M_2$) accepts directly: $Y + x$ is independent |
+| exchange graph | arcs $y \to x$ if $Y - y + x$ is independent in $M_1$, $x \to y$ if it is in $M_2$ ($y \in Y$, $x \notin Y$) |
 
-## Why This Exists Next To Optimization And Duality
+## Motivating Problem: Coin Collection
 
-[Optimization And Duality](../optimization-and-duality/) gives the theorem-level lens:
+> $N$ coins (a multiple of 4) of types $a_1, \dots, a_N$ (types $1..M$) are put two by two into $N/2$ envelopes: coins $2i - 1$ and $2i$ go into envelope $i$. From each pair of envelopes $2k - 1, 2k$ you may take **at most one**. Your set of envelopes is lost if some **nonempty subset** of it holds every coin type an even number of times. Keep as many coins as possible.
+> Limits: $4 \le N \le 2000$, $1 \le M \le 10^4$, $1 \le a_i \le M$. Time limit 1 s.
 
-- weak duality from ranks on a partition `A sqcup B`
-- Edmonds' min-max theorem
-- why augmenting paths are certifying optimality
+This is VNOJ [C11XU](https://oj.vnoi.info/problem/c11xu) (*Bộ sưu tập đồng xu*). Input: `N M`, then $a_1 \dots a_N$; output the largest number of coins.
 
-This page teaches the narrower contest move:
+| Sample input | Sample output |
+| --- | --- |
+| `4 3`<br />`1 2 3 3` | `2` |
+| `16 10`<br />`1 2 1 6 6 2 1 6 2 3 1 2 2 6 3 1` | `6` |
 
-- keep one common independent set `Y`
-- build the exchange digraph `H(M1, M2, Y)`
-- augment along a shortest path from `Z1` to `Z2`
+Sample 1: envelope 2 holds types 3, 3, already even, so only envelope 1 can be taken: 2 coins. Sample 2: envelopes 1, 3, 5 (types 1–2, 1–6, 2–3) work.
 
-So the division of labor is:
+## From Brute Force To The Idea
 
-- **duality page:** why the theorem is true and what the certificate means
-- **this page:** how to run the augmentation algorithm as contest code
+### The Reduction
 
-## Core Route In This Repo
+Make each coin type a vertex and each envelope the **edge** between its two types. A set of envelopes holds every type an even number of times exactly when every vertex has even degree in those edges. A nonempty edge set with all degrees even always contains a cycle (walk along unused edges; you can always leave a vertex you entered, so you return to a visited vertex), and every cycle has all degrees even. So:
 
-The exact starter route is:
+- "no nonempty subset is even" means **the taken edges contain no cycle: they form a forest**. An envelope with two coins of one type is a loop, a cycle by itself, and can never be taken.
+- "at most one from each pair" means **at most one edge of each group** (group $k$ = envelopes $2k - 1, 2k$).
 
-- unweighted matroid intersection
-- explicit ground set
-- independence oracles
-- exchange digraph augmentation
+The task becomes: the largest set of edges that is a forest **and** uses each group at most once, a "rainbow forest" where the group is the color. The answer is twice its size.
 
-For a current common independent set `Y`:
+### Brute Force
 
-- `Z1` = outside elements directly addable in `M1`
-- `Z2` = outside elements directly addable in `M2`
-- arcs `y -> z` for `y in Y`, `z notin Y` if swapping `y` out for `z` preserves `M1`
-- arcs `z -> y` for `z notin Y`, `y in Y` if swapping `y` out for `z` preserves `M2`
+Each group gives 3 choices (none, first, second): $3^{N/4}$ sets, each checked with a [DSU](../../data-structures/dsu/). Fine for $N \le 40$; the limits have $3^{500}$.
 
-Then:
+### Greedy Gets Stuck
 
-- a shortest directed path from `Z1` to `Z2` gives one augmentation
-- no such path means the current set is maximum
+Each rule alone is easy: Kruskal's greedy finds a largest forest, and "one per group" is trivial. Take edges in input order while both rules allow it. On the graph of the worked example (5 vertices, 6 colored edges), greedy takes $e_0, e_1, e_2$ and then every other edge breaks a rule: 3 edges. The answer is 4: $e_1, e_3, e_4, e_5$. Greedy cannot undo $e_0$ and $e_2$, which block the colors that $e_3$'s neighbors need.
 
-## Core Invariants
+### The Idea: Augmenting Paths In The Exchange Graph
 
-### 1. The Current Set Must Stay Common Independent
+As in bipartite matching, keep a set $Y$ that obeys both rules and repair it with a chain of swaps. Call the forest rule $M_1$ and the color rule $M_2$. For $x \notin Y$, $y \in Y$:
 
-Every augmentation starts from one set `Y` that is already independent in both matroids.
+- $x \in Z_1$ if $Y + x$ is still a forest; $x \in Z_2$ if $x$'s color is still free in $Y$;
+- **arc $y \to x$** if $Y - y + x$ is a forest ($M_1$ allows the swap: $y$ lies on the cycle that $x$ closes);
+- **arc $x \to y$** if $Y - y + x$ uses each color once ($M_2$ allows it: $y$ has $x$'s color).
 
-If that invariant is not true, the exchange graph means nothing.
+Find a **shortest** path from $Z_1$ to $Z_2$ with BFS and toggle every node on it: the outside nodes enter $Y$, the inside nodes leave. The path alternates outside, inside, outside, ..., outside, so $|Y|$ grows by one. The swaps are each checked alone, yet [Why It Works](#why-it-works) proves the whole toggle keeps both rules, and that no path means $Y$ is largest.
 
-### 2. Arcs Are One-Sided Promises
+### How Far It Scales
 
-An arc does **not** mean "the whole swap is valid in both matroids."
+C11XU at its limits: $N/2 = 1000$ envelopes, 500 groups, so the answer has $r \le 500$ envelopes; 1 s ≈ $3 \cdot 10^8$ simple steps.
 
-It only means:
+| method | work | 1 s? |
+| --- | --- | --- |
+| brute force over the groups | $3^{500}$ | no |
+| template with a DSU test: $r$ rounds × $n r$ tests × $O(r)$ per test | $500 \cdot 5 \cdot 10^5 \cdot 500 \approx 10^{11}$ | no |
+| structured exchange graph: root the forest once per round, one tree path per envelope | $\le 501 \cdot (10^4 + 1000 \cdot 500) \approx 2.6 \cdot 10^8$, far less in practice | yes |
 
-- `y -> z`: the swap is valid for `M1`
-- `z -> y`: the swap is valid for `M2`
+- **Measured:** the kit's max tests and random tests with 300–600 types run in at most 0.2 s (the kit timer, wall clock; about 0.05 s of CPU).
+- **Lesson:** the algorithm is generic, the exchange graph is not: for structured matroids compute arcs from the structure (the cycle of an edge, the chosen element of a group, the basis representation of a vector).
 
-The alternating path is what stitches those one-sided promises into one global augmentation.
+## Worked Example, Step By Step
 
-### 3. The Shortest `Z1 -> Z2` Path Is The Safe Augmentation
+The rainbow forest from [Greedy Gets Stuck](#greedy-gets-stuck), vertices 0–4; the label `c` is the color:
 
-The algorithm is not:
+| edge | $e_0$ | $e_1$ | $e_2$ | $e_3$ | $e_4$ | $e_5$ |
+| --- | --- | --- | --- | --- | --- | --- |
+| ends | 0–1 | 1–4 | 1–2 | 0–4 | 2–4 | 2–3 |
+| color | 2 | 3 | 4 | 1 | 2 | 4 |
 
-- pick any swappable element greedily
+It is a C11XU instance: input `16 5` / `1 5 1 1 1 2 3 5 2 5 2 2 2 3 3 4` (types = vertex + 1; the groups with one real edge get a loop envelope as partner), answer 8.
 
-It is:
+### Step 1: Rounds 1 To 3 Are Greedy
 
-- use the exchange graph
-- find a shortest path from `Z1` to `Z2`
-- toggle along that alternating path
+<GraphAlgoFrame def={matroidDef} step={W.first} lang="en" />
 
-That is the contest-time form of the theorem.
+What to notice: with $Y = \varnothing$ every edge is in $Z_1$ and $Z_2$, so the shortest path is one node, $e_0$. The same happens in rounds 2 and 3 ($e_1$, then $e_2$): while some edge is in both $Z_1$ and $Z_2$, the algorithm is plain greedy.
 
-## Worked Example: Pick Your Own Nim
+### Step 2: Round 4, The Exchange Graph
 
-Use [Pick Your Own Nim](../../../practice/ladders/advanced/matroid-intersection/pickyourownnim/).
+<GraphAlgoFrame def={matroidDef} step={W.stuck} lang="en" />
 
-Bob must choose exactly one heap from each box so that, after combining his picks with Alice's fixed heaps, **every nonempty subset** has nonzero xor.
+What to notice: $Y = \{e_0, e_1, e_2\}$. Only $e_5$ keeps the forest ($Z_1 = \{e_5\}$, vertex 3 is still alone) and only $e_3$ has a free color ($Z_2 = \{e_3\}$, color 1). No edge is in both: greedy stops here. The 12 arcs:
 
-That is equivalent to saying:
+| kind | arcs | why |
+| --- | --- | --- |
+| $M_1$, $y \to x$ | $e_0 \to e_3$, $e_1 \to e_3$ | $e_3$ = 0–4 closes the cycle 0–1–4 through $e_0, e_1$ |
+| | $e_1 \to e_4$, $e_2 \to e_4$ | $e_4$ = 2–4 closes the cycle 2–1–4 through $e_2, e_1$ |
+| | $e_0, e_1, e_2 \to e_5$ | $e_5$ closes no cycle, so any swap works |
+| $M_2$, $x \to y$ | $e_3 \to e_0, e_1, e_2$ | color 1 is free, so any swap works |
+| | $e_4 \to e_0$, $e_5 \to e_2$ | same color: 2 and 4 |
 
-- all chosen heap sizes must be linearly independent over `GF(2)`
+### Step 3: The Augmenting Path
 
-So the two matroids are:
+<GraphAlgoFrame def={matroidDef} step={W.path} lang="en" />
 
-- **partition matroid**: at most one chosen heap from each box
-- **linear matroid**: Bob's chosen heaps stay linearly independent together with Alice's fixed heaps
+What to notice: BFS from $Z_1$ finds $e_5 \to e_2 \to e_4 \to e_0 \to e_3$. Read it as a chain of repairs: add $e_5$ (forest fine, color 4 taken by $e_2$) → remove $e_2$ (color 4 free; the forest now has room for $e_4$) → add $e_4$ (color 2 taken by $e_0$) → remove $e_0$ (the forest now has room for $e_3$) → add $e_3$ (color 1 free). $Y = \{e_1, e_3, e_4, e_5\}$: a spanning tree with four colors.
 
-This is exactly why the flagship sits here:
+### Step 4: No Path, And The Proof
 
-- one side is "one per box"
-- the other side is "stay independent in one vector space"
-- the clean algorithm is an augmenting-path matroid-intersection route
+<GraphAlgoFrame def={matroidDef} step={W.done} lang="en" />
 
-## Variant Chooser
+What to notice: a spanning tree accepts no edge, so $Z_1 = \varnothing$ and there is no path. The certificate of [Edmonds' theorem](#no-path-means-largest-edmonds-theorem): $U$ = the elements that can reach $Z_2$ = $\varnothing$; $r_1(U) + r_2(S \setminus U) = 0 + 4 = 4 = |Y|$. Here it says the obvious (only 4 colors exist); in general $U$ splits the ground set so that one part is limited by the forest and the other by the colors.
 
-| Situation | Best first move | Why it fits | Where it fails |
-| --- | --- | --- | --- |
-| explicit ground set, two clean independence oracles, cardinality objective | use matroid intersection | the exchange-graph algorithm matches the model exactly | weak if the ground set is too large for generic oracle calls |
-| hidden model is already bipartite or general matching | use [Matching](../../graphs/matching/) | the specialized graph algorithm is simpler and faster | weak if the real second constraint is not graph matching |
-| only linear independence in `GF(2)` matters | use [XOR Basis / Linear Basis](../../math/xor-basis/) | one matroid is enough; no need for a second independence system | weak if one-per-group or one-per-color constraints also matter |
-| continuous optimization with real-valued variables | use [Simplex](../simplex/) | the object is LP, not combinatorial exchange | weak if the variables are discrete chosen elements |
+## Guided Exercise
 
-## Complexity And Tradeoffs
+The player runs `matroid_intersection_maximum` of the template with $M_1$ = forest and $M_2$ = one edge per color, on your graph: edges `u-v:c` with vertices from 0 and colors 1–6, at most 10 vertices and 20 edges. It opens on the worked example.
 
-The relevant contest tradeoff is:
+<MatroidViz client:visible lang="en" />
 
-- beautiful generality
-versus
-- expensive oracle traffic
+1. Step through the worked example and stop at round 4. Before the next step, find the path yourself from the arc list.
+2. Enter `0-1:1 0-1:2 1-2:1`. Predict what round 1 takes, the arcs of round 2, and the answer.
+3. Enter `0-1:1 1-2:2 0-2:3` (a triangle, three colors). Predict the answer and which rule stops it.
+4. Change $e_3$ of the example to color 2 (`0-4:2`). Predict the answer before running.
+5. Press Random three times; each time predict the answer before stepping, then check $r_1(U) + r_2(S \setminus U)$ on the last step.
 
-Practical notes:
+<Hint title="Check 1">
+$Z_1 = \{e_5\}$ and $Z_2 = \{e_3\}$; from $e_5$ the only arc goes to $e_2$, from $e_2$ to $e_4$ (or back to $e_5$), from $e_4$ to $e_0$, from $e_0$ to $e_3$: 5 nodes.
+</Hint>
 
-- the generic starter is for small / medium explicit ground sets
-- the right flagship move is often to exploit structure in one or both matroids
-- linear + partition is much friendlier than arbitrary black-box oracles
+<Hint title="Check 2">
+Round 1 takes $e_0$ (0–1, color 1). Round 2: $Z_1 = \{e_2\}$ ($e_1$ is parallel to $e_0$), $Z_2 = \{e_1\}$ (color 2 free); arcs $e_2 \to e_0$ (same color) and $e_0 \to e_1$ (same cycle). Path $e_2 \to e_0 \to e_1$: answer 2, $\{e_1, e_2\}$. Greedy in input order would stop at 1.
+</Hint>
 
-That is why this lane belongs in `advanced`:
+<Hint title="Check 3">
+2: three vertices hold at most 2 forest edges. The forest rule stops it: at the end $U$ contains all three edges and $r_1(U) = 2$.
+</Hint>
 
-- the theorem is elegant
-- the generic route is powerful
-- but the reusable contest implementation is still niche
+<Hint title="Check 4">
+3: only colors 2, 3, 4 remain, so no rainbow set has 4 edges; the certificate adds up to 3.
+</Hint>
 
-## Main Traps
+<Hint title="Check 5">
+The last step prints both ranks; they always add up to $|Y|$. If you predicted more, find the split $U$ that blocks your guess.
+</Hint>
 
-- forcing ordinary matching through generic matroid intersection when matching is already the cleaner route
-- forgetting that the starter is **unweighted**
-- writing oracles that are already too slow before the augmenting loop even starts
-- treating "swap valid in one matroid" as if it meant "swap valid globally"
-- overclaiming that every linear-matroid problem belongs here instead of in [XOR Basis / Linear Basis](../../math/xor-basis/)
+## Why It Works
 
-## Reopen Path
+### Matroids
 
-- Topic page: [Matroid Intersection](./)
-- Practice ladder: [Matroid Intersection ladder](../../../practice/ladders/advanced/matroid-intersection/)
-- Starter template: [matroid-intersection-oracle.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/matroid-intersection-oracle.cpp)
-- Notebook refresher: [Matroid Intersection hot sheet](../../../notebook/matroid-intersection-hot-sheet/)
-- Compare points:
-  - [Optimization And Duality](../optimization-and-duality/)
-  - [Matching](../../graphs/matching/)
-  - [XOR Basis / Linear Basis](../../math/xor-basis/)
-  - [Pick Your Own Nim](../../../practice/ladders/advanced/matroid-intersection/pickyourownnim/)
+A **matroid** on a ground set $S$ is a family $\mathcal I$ of "independent" subsets with:
 
-## References And Practice
+1. $\varnothing \in \mathcal I$;
+2. every subset of an independent set is independent;
+3. **exchange:** if $A, B \in \mathcal I$ and $|A| \lt |B|$, some $b \in B \setminus A$ has $A + b \in \mathcal I$.
 
-- [Extremal Combinatorics notes: Matroid Intersection](https://extremalcombinatorics.com/optimization/notes/sec_matroidIntersection.html)
-- [Codeforces Gym 102156 D - Pick Your Own Nim](https://codeforces.com/gym/102156/problem/D)
+Examples: forests of a graph (**graphic**); at most $c_i$ elements from group $i$ (**partition**); linearly independent vectors, e.g. over GF(2) (**linear**); at most $k$ elements (**uniform**). Matchings of a bipartite graph are **not** a matroid (a maximal matching need not be maximum), but they are the common independent sets of two partition matroids, one per side.
+
+Two standard facts are used below (Schrijver, ch. 39):
+
+- **Circuits.** If $Y$ is independent and $Y + x$ is not, then $Y + x$ contains exactly one minimal dependent set $C(Y, x)$, the **circuit** of $x$; it contains $x$, and $Y - y + x$ is independent exactly when $y \in C(Y, x)$. For forests, $C$ is the cycle that $x$ closes; for colors, $x$ and the element of its color.
+- **Span.** Let $\operatorname{span}(Y)$ be $Y$ plus every $x$ with $Y + x$ dependent. If every element of $A$ lies in $\operatorname{span}(Y)$, then so does every element that makes $A$ dependent: $\operatorname{span}(A) \subseteq \operatorname{span}(Y)$ for $A \subseteq \operatorname{span}(Y)$.
+
+So the arcs are: $y \to x$ when $y \in C_1(Y, x)$, $x \to y$ when $y \in C_2(Y, x)$, plus all arcs into $Z_1$ (resp. out of $Z_2$), which no shortest path uses.
+
+### The Exchange Lemma
+
+*Lemma.* Let $Y$ be independent, $x_1, \dots, x_t \notin Y$ with every $Y + x_j$ dependent, and $y_1, \dots, y_t \in Y$ distinct with
+
+- (a) $y_i \in C(Y, x_i)$ for every $i$,
+- (b) $y_i \notin C(Y, x_j)$ for every $i \lt j$.
+
+Then $Y' = Y - \{y_1, \dots, y_t\} + \{x_1, \dots, x_t\}$ is independent.
+
+*Proof.* Induction on $t$; $t = 0$ is trivial. Let $Z = Y - y_1 + x_1$, independent by (a). For $j \ge 2$, (b) with $i = 1$ says $y_1 \notin C(Y, x_j)$, so $C(Y, x_j) \subseteq Z + x_j$: it is still the unique circuit of $x_j$ over $Z$, $C(Z, x_j) = C(Y, x_j)$. Hence (a) and (b) hold for $Z$ with the pairs $2..t$, and induction gives that $Z - \{y_2..y_t\} + \{x_2..x_t\} = Y'$ is independent. $\square$
+
+### A Shortest Path Gives A Larger Common Independent Set
+
+Let the path be $x_0 \to y_1 \to x_1 \to y_2 \to \dots \to y_t \to x_t$ with $x_0 \in Z_1$, $x_t \in Z_2$. A shortest path has **no shortcut**: no arc from a node to a node two or more steps later, no inner node in $Z_1$, none before $x_t$ in $Z_2$ (each would give a shorter path).
+
+- **$M_1$:** the pairs $(y_i, x_i)$, $i = 1..t$, are arcs $y_i \to x_i$, so (a) holds. A pair $i \lt j$ with $y_i \in C_1(Y, x_j)$ would be the shortcut $y_i \to x_j$, so (b) holds. Every $x_j$ ($j \ge 1$) is outside $Z_1$, so $Y + x_j$ is dependent. The lemma makes $Y_1 = Y - \{y_i\} + \{x_1..x_t\}$ independent in $M_1$. All of $Y_1$ lies in $\operatorname{span}_1(Y)$, while $x_0$ does not ($x_0 \in Z_1$), so $x_0 \notin \operatorname{span}_1(Y_1)$ and $Y_1 + x_0 = Y'$ is independent.
+- **$M_2$:** the pairs $(y_i, x_{i-1})$ are arcs $x_{i-1} \to y_i$. Number them backward ($i = t, t-1, \dots, 1$); then (b) forbids the arcs $x_{j-1} \to y_i$ with $i \gt j$, which are again shortcuts. The same argument, with $x_t \in Z_2$ in the role of $x_0$, makes $Y'$ independent in $M_2$.
+
+$Y'$ has $t + 1$ new elements and $t$ fewer old ones: $|Y'| = |Y| + 1$. $\square$
+
+The proof never used "shortest", only "no shortcut". BFS that stops at the first $Z_2$ node popped gives a shortest path; a search that marks nodes when it first discovers them, then expands each one once, also gives paths without forward shortcuts. A recursive DFS does not.
+
+### No Path Means Largest: Edmonds' Theorem
+
+**Weak duality.** For any $U \subseteq S$ and common independent $I$: $|I| = |I \cap U| + |I \setminus U| \le r_1(U) + r_2(S \setminus U)$.
+
+**Theorem (Edmonds 1970).** $\max |I| = \min_U \big(r_1(U) + r_2(S \setminus U)\big)$.
+
+*Proof that the algorithm reaches it.* When there is no $Z_1 \to Z_2$ path, let $U$ = the elements from which some $Z_2$ node can be reached ($Z_2 \subseteq U$, $Z_1 \cap U = \varnothing$).
+
+- $r_2(S \setminus U) = |Y \setminus U|$: take $x \notin Y$, $x \notin U$. It is not in $Z_2$, so $C_2(Y, x)$ exists, and every $y$ in it gives an arc $x \to y$; if $y \in U$ then $x$ would reach $Z_2$ too. So $C_2(Y, x) \subseteq (Y \setminus U) + x$: $x$ is spanned by $Y \setminus U$ in $M_2$.
+- $r_1(U) = |Y \cap U|$: take $x \in U \setminus Y$. It is not in $Z_1$, so $C_1(Y, x)$ exists, and every $y$ in it gives an arc $y \to x$, so $y$ reaches $Z_2$ through $x$: $y \in U$. So $x$ is spanned by $Y \cap U$ in $M_1$.
+
+The sum is $|Y \setminus U| + |Y \cap U| = |Y|$, so by weak duality no common independent set is larger. $\square$ The template test computes this $U$ after every run and checks the equality.
+
+### Counterexample: A Path With A Shortcut
+
+Vertices 0–3, $M_1$ = forest, $M_2$ = one edge per color, current $Y = \{e_1, e_2\}$:
+
+| edge | $e_0$ | $e_1$ | $e_2$ | $e_3$ | $e_4$ |
+| --- | --- | --- | --- | --- | --- |
+| ends | 0–3 | 0–1 | 1–3 | 1–2 | 0–3 |
+| color | 2 | 3 | 1 | 1 | 3 |
+| in $Y$ | | yes | yes | | |
+
+$Z_1 = \{e_3\}$, $Z_2 = \{e_0\}$. The shortest path is $e_3 \to e_2 \to e_0$: $Y' = \{e_0, e_1, e_3\}$, a forest with colors 2, 3, 1. But $e_3 \to e_2 \to e_4 \to e_1 \to e_0$ is also a path (each arc is a valid single swap), with the shortcut $e_2 \to e_0$. Toggling it gives $\{e_0, e_3, e_4\}$: $e_0$ and $e_4$ both join 0 and 3, a cycle. The lemma's condition (b) fails exactly at the shortcut.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/advanced/matroid-intersection-oracle.cpp" mark="56-57,62-63,75-76,81,85-86" />
+
+- **Lines 56–57:** $Z_1$ and $Z_2$ by testing $Y + x$.
+- **Lines 62–63:** the arcs, by testing $Y - y + x$ in each matroid: $y \to x$ for $M_1$, $x \to y$ for $M_2$.
+- **Lines 75–76:** every $Z_1$ node starts the BFS, with parent $-1$.
+- **Line 81:** stop at the first $Z_2$ node **popped**: its BFS path is a shortest one. A start that is already in $Z_2$ is a path of one node (a greedy step).
+- **Lines 85–86:** no path: return $Y$; otherwise toggle the path through the parents.
+
+`weighted_matroid_intersection` (lines 95–128) is in [Going Deeper](#weighted-matroid-intersection). The independence tests take the subset as a `vector<int>` of ids; each round makes $O(n r)$ calls, so a test should cost $O(|s|)$ or so.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/advanced/matroid-intersection/c11xu.cpp" mark="77,79-80,82-90,101,106" />
+
+Notes: line 77 skips loops (never independent); lines 79–80 are the color side ($x$ is an end if its group is free, else one arc to the chosen envelope); lines 82–90 are the forest side, from one rooted forest per round (lines 51–71): a start if the ends lie in different trees, otherwise an arc from each edge of the tree path; lines 101 and 106 are the template's BFS stop and toggle.
+
+## Common Mistakes
+
+1. **A path with a shortcut.** A recursive DFS from $Z_1$ returns some path, not a shortcut-free one.
+
+   ```cpp
+   bool dfs(int u) {                       // wrong: the path it returns may have a shortcut
+       seen[u] = 1;
+       if (dst[u]) return end = u, true;
+       for (int v : adj[u])
+           if (!seen[v]) { par[v] = u; if (dfs(v)) return true; }
+       return false;
+   }
+   ```
+
+   Tiny test: the [counterexample](#counterexample-a-path-with-a-shortcut), if the DFS visits $e_4$ before $e_0$ from $e_2$. The template test catches it ("size mismatch" after about a thousand random cases).
+
+2. **Not stopping at the first $Z_2$ node.** Without the `break`, BFS keeps expanding through $Z_2$ nodes and the toggled path may pass one in the middle. Caught by the template test ("size mismatch").
+
+3. **Arcs of one matroid in the wrong direction.** Swapping `adj[y].push_back(x)` and `adj[x].push_back(y)` for $M_1$ gives a graph where paths no longer alternate the two rules correctly. Caught by the template test; in the solution, reversing the forest arcs fails on small seed 2.
+
+4. **Every outside element an end.** Forgetting the "group already used" case on the color side (`if (true) is_end[x] = 1`) adds edges of a used color. Kit edge case 5 fails.
+
+5. **Reading "no bad subset" as "the whole set is not bad".** The rule is about every nonempty subset, which is what makes it a forest; checking only the full set gives a different, non-matroid problem.
+
+6. **Rebuilding generic oracles on a large instance.** The template's $O(n r^2 \cdot T)$ with a DSU test is $10^{11}$ on C11XU; compute the arcs from the structure ([How Far It Scales](#how-far-it-scales)).
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking a failing test, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps only what is specific to matroid intersection.
+
+| problem | brute force | edge cases |
+| --- | --- | --- |
+| C11XU (motivating) | every choice per group ($3^{N/4}$), the subset-parity rule tested directly over all subsets: no reduction | 6 |
+| Pick Your Own Nim ([variant](#linear-and-partition-pick-your-own-nim)) | every pick box by box with an xor basis; a checker validates any answer | 9 |
+
+<CodeFromFile path="solutions/advanced/matroid-intersection/c11xu.gen.cpp" mark="10-16" />
+
+The marked lines are the edge-case list. Small tests have $N \le 20$ and $M \le 6$ (many cycles and loops); max tests have $N = 2000$: random with $M = 10^4$, a dense multigraph on 40 types, a long cycle of types, and pairs that share a type.
+
+<CodeFromFile path="solutions/advanced/matroid-intersection/c11xu.brute.cpp" />
+
+Run: `bash ../../../scripts/stress.sh c11xu 500` in `solutions/advanced/matroid-intersection` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/advanced/matroid-intersection-oracle.cpp templates/advanced/matroid-intersection-oracle.test.cpp solutions/advanced/matroid-intersection --max 3` from the repository root.
+The template test runs 6000 random pairs of matroids (partition, graphic with loops and parallel edges, GF(2) vectors with zero, uniform) on up to 9 elements against brute force: the size, Edmonds' certificate, and the weighted `best[k]` for every $k$.
+
+**What the kit caught.** With bugs injected on purpose: in the template, no stop at the first $Z_2$ node (mistake 2), reversed $M_1$ arcs (mistake 3), a recursive DFS (mistake 1), and in the weighted version ignoring the lengths or flipping their sign; in the solution, every envelope an end (mistake 4, edge case 5), reversed forest arcs (small seed 2), and no starts (edge case 2). **Not caught, and harmless:** removing the loop check (a loop gets no arc and is never a start), and a LIFO search that marks nodes when pushed (its paths have no forward shortcut, so the lemma still applies).
+
+**When a test fails,** print $Y$, $Z_1$, $Z_2$ and the path of every round, then check the toggled set against both rules directly: the first round where it breaks a rule points to an arc (wrong direction, a missing circuit element) or to a path with a shortcut.
+
+**Edge-case checklist for matroid intersection:**
+
+- elements that are never independent (loops, zero vectors, same-type envelopes);
+- an answer limited by $M_1$ only, by $M_2$ only, and by a mix (the certificate's $U$ nonempty and not everything);
+- greedy traps: an order where greedy stops one short, so a path of 3 or more nodes is needed;
+- parallel elements (two equal edges, equal vectors, two envelopes of one group with the same types);
+- the largest instance with the slowest structure (long tree paths).
+
+## Going Deeper
+
+This part covers the weighted version, linear ∩ partition (Pick Your Own Nim), capacities and a spanning-tree completion (CF 1284G), bipartite matching as a special case, why three matroids are hard, faster algorithms, and the history.
+
+## Variants
+
+### Weighted Matroid Intersection
+
+Each element has a weight $w$; find the heaviest common independent set of each size $k$. Give each node a length: $-w(x)$ for $x \notin Y$ (adding gains $w$), $+w(y)$ for $y \in Y$ (removing loses $w$). Start from $Y = \varnothing$ and repeat: find a path from $Z_1$ to $Z_2$ of least total length, and among those the fewest nodes; toggle it. If $Y$ is a heaviest set of size $k$, the new $Y$ is a heaviest set of size $k + 1$ (Frank 1981; Schrijver, Theorem 41.7), and the exchange graph has no negative cycle, so Bellman-Ford works.
+
+<CodeFromFile path="templates/advanced/matroid-intersection-oracle.cpp" mark="103,107-118,124" />
+
+Line 103 is the length; lines 107–118 run Bellman-Ford on pairs (length, nodes), so ties go to fewer nodes (a shortest path among the lightest, as the proof needs); line 124 records `best[k + 1] = best[k] - length`. The result is every `best[k]`, so "exactly $k$" and "any size" are both answered. The test checks every $k$ against brute force, with negative weights.
+
+Codeforces 1556H *DIY Tree* (a minimum spanning tree where vertex $i \le k \le 5$ has degree at most $d_i$, $n \le 50$) is solved this way: enumerate the forest among the first $k$ vertices, then a weighted intersection of a graphic matroid with a partition matroid (degree caps) on the other edges.
+
+### Linear And Partition: Pick Your Own Nim
+
+Codeforces Gym 102156D: Alice fixed $n$ heaps, Bob takes one heap from each of $m$ boxes, and Bob wins if no nonempty subset of all $n + m$ heaps has xor 0. That is: Bob's heaps, together with Alice's, are linearly independent over GF(2) ($M_1$, linear) and one per box ($M_2$, partition); Bob wins iff the answer has size $m$.
+The arcs come from structure: one [xor basis](../../math/xor-basis/) of Alice + $Y$ that records which basis vectors each reduction uses gives $C_1(Y, x)$ for every heap $x$ (a bitmask over at most 60 vectors), and the box gives $C_2$. If $n + m \gt 60$, 61 vectors in 60 bits are dependent: answer $-1$ at once. The [note](../../../practice/ladders/advanced/matroid-intersection/pickyourownnim/) has the details and a kit.
+
+### Capacities And Completing A Tree: CF 1284G Seollal
+
+A grid maze must become a spanning tree of the free cells in which every "black" cell (chessboard color, except the start) has degree at least 2. Each grid edge joins a black and a white cell. Choose 2 edges at each black cell (partition matroid with capacity 2) so that the chosen edges form a forest (graphic matroid); if the intersection has size $2 \cdot$ (black cells), complete it to a spanning tree with any other edges (a forest always extends), otherwise the answer is NO. Partition matroids allow any capacity $c_i$; the template's test covers capacities 1 and 2.
+
+### Bipartite Matching Is A Matroid Intersection
+
+Edges of a bipartite graph; $M_1$ = at most one edge per left vertex, $M_2$ = at most one per right vertex. The exchange graph's paths are exactly the alternating paths of [Matching](../../graphs/matching/), and Edmonds' theorem becomes König's theorem. The template's demo is this case. Use the specialized algorithm in contests (Kuhn or Hopcroft–Karp are far faster).
+
+### Three Matroids Are NP-Hard
+
+A Hamiltonian path in a directed graph is a common independent set of size $n - 1$ of three matroids: at most one arc into each vertex, at most one arc out of each vertex (two partition matroids), and no cycle in the underlying graph (graphic). So "largest common independent set of three matroids" is NP-hard ([NP-Hardness Reductions](../np-hardness-reductions/)). If a model needs three rules, look for structure that merges two of them.
+
+### Faster Algorithms
+
+The simple algorithm makes $O(n r^2)$ tests. Cunningham (1986) groups the augmentations by path length, as Hopcroft–Karp does, for $O(n r^{1.5})$ tests. Newer work (Nguyễn 2019; Chakrabarty, Lee, Sidford, Singla and Wong 2019) finds the BFS arcs by binary search instead of testing every pair, and needs fewer tests still. In contests the structured exchange graph of the motivating problem is usually the bigger win.
+
+### Variant Chooser
+
+| situation | method |
+| --- | --- |
+| two matroids, cheap generic tests, $n r^2 T \le 10^8$ | template `matroid_intersection_maximum` |
+| two structured matroids, large $n$ | the same BFS with arcs from structure (circuits) |
+| weights, heaviest set or every size $k$ | `weighted_matroid_intersection` |
+| both matroids "one per group" on two sides | [bipartite matching](../../graphs/matching/) |
+| one matroid only | greedy ([MST](../../graphs/mst/), [xor basis](../../math/xor-basis/)) |
+| three matroids, or matching in a general graph | not this page: search, DP, or [General Matching](../../graphs/general-matching/) |
+
+## Special Cases And Optimizations
+
+- **Start greedy.** Rounds where some element is in $Z_1 \cap Z_2$ are just greedy additions; doing them first in one pass removes most rounds.
+- **Skip arcs into $Z_1$ and out of $Z_2$.** No shortest path uses them; the solution skips them, the template keeps them for the certificate test.
+- **Partition side for free.** For a partition matroid, $x$ has one arc per chosen element of its full group (one arc when the capacity is 1), so that side costs $O(1)$ per element.
+- **Fixed elements.** Elements that must be taken (Alice's heaps) are handled by **contracting** them: test independence of $Y$ together with the fixed set.
+- **Reuse one structure per round.** One rooted forest or one basis per round gives every circuit; a test per pair $(y, x)$ rebuilds it $n r$ times.
+
+## Connections And History
+
+- **[Matching](../../graphs/matching/):** augmenting paths and König's theorem are the two-partition-matroid case.
+- **[Minimum Spanning Tree](../../graphs/mst/)** and **[Scheduling And Exchange Arguments](../../greedy/scheduling-exchange-arguments/):** one matroid alone is exactly where greedy is optimal (Rado–Edmonds theorem).
+- **[XOR Basis](../../math/xor-basis/):** the linear matroid over GF(2), the source of circuits for xor problems.
+- **[Optimization And Duality](../optimization-and-duality/):** Edmonds' theorem is a min-max relation like LP duality; the matroid intersection polytope is integral.
+- **[NP-Hardness Reductions](../np-hardness-reductions/):** three matroids are hard; two are the edge of tractability.
+- **History.** Whitney defined matroids in 1935 as the common abstraction of independence in graphs and in linear algebra. Edmonds proved the intersection theorem and the integrality of the intersection polytope (1970); Lawler (1975) gave the augmenting-path algorithm; Frank (1981) the weighted version with node lengths; Cunningham (1986) the faster bound. In contests the technique appeared mostly in hard rounds (rainbow spanning trees, degree-constrained trees, xor-independence puzzles).
+
+## Check Yourself
+
+1. For $Y$ in round 4 of the worked example, why is there no arc $e_2 \to e_3$?
+
+<Hint title="Answer">
+$e_3$ = 0–4 closes the cycle 0–1–4, which uses $e_0$ and $e_1$, not $e_2$: removing $e_2$ leaves the cycle, so $Y - e_2 + e_3$ is not a forest.
+</Hint>
+
+2. **Find the bug.** A solution finds paths with `bool dfs(int u)` that recurses into the first unvisited neighbor, and passes the samples. It fails on a hidden test with the toggled set containing a cycle. Why?
+
+<Hint title="Answer">
+A DFS path can have a shortcut (an arc from a node to one two or more steps later), and then the exchange lemma does not apply ([mistake 1](#common-mistakes), [counterexample](#counterexample-a-path-with-a-shortcut)). Use BFS.
+</Hint>
+
+3. **Does the claim still hold?** "Choose the most edges of a general graph so that each vertex has at most one chosen edge" (a matching). Can you write it as two matroids?
+
+<Hint title="Answer">
+Not this way: in a bipartite graph each edge has one end on each side, so "one edge per left vertex" and "one edge per right vertex" are two partition matroids. In a general graph both ends of an edge are in the same vertex set and the split does not exist; odd cycles are what blossoms handle. Use [General Matching](../../graphs/general-matching/).
+</Hint>
+
+4. The algorithm stops with $|Y| = 7$ and $U$ such that $r_1(U) = 3$, $r_2(S \setminus U) = 4$. A friend claims an 8-element answer. What do you say?
+
+<Hint title="Answer">
+Impossible: any common independent set has at most $r_1(U)$ elements in $U$ and $r_2(S \setminus U)$ outside, so at most 7 ([Edmonds' theorem](#no-path-means-largest-edmonds-theorem)).
+</Hint>
+
+5. In C11XU, why can an envelope with two coins of one type never be taken, and how does the solution handle it?
+
+<Hint title="Answer">
+It holds its type twice, an even subset by itself (a loop, a cycle of length 1). The solution skips it on line 77; it would get no arc anyway.
+</Hint>
+
+6. **Which statement fits this technique?** (a) "Choose a spanning tree using each color at most once." (b) "Choose one number from each of $m$ groups so that no nonempty subset xors to 0." (c) "Maximum matching in a general graph." (d) "Largest set of edges that is a forest, one per color, and with each vertex degree at most 2." (e) "Largest forest in a graph."
+
+<Hint title="Answer">
+(a) this page (graphic ∩ partition). (b) this page (linear ∩ partition). (c) not this page: [General Matching](../../graphs/general-matching/). (d) three rules: not this page as stated (degree ≤ 2 is a third, non-mergeable constraint). (e) one matroid: a DSU greedy.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section it trains. C11XU and the Gym problem are tiered by feel; the Codeforces problems carry their rating (both above 1900, so Hard).
+C11XU was checked against the teacher's saved VNOJ copy, the Codeforces problems against the saved statements (2026-12-03).
+No Easy tier: each problem needs the two-matroid model first.
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'VNOJ', name: 'C11XU - Bộ sưu tập đồng xu', url: 'https://oj.vnoi.info/problem/c11xu', note: 'the motivating problem, solved in full above: parity → forest, pairs → partition (From Brute Force To The Idea)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: 'Gym 102156D - Pick Your Own Nim', url: 'https://codeforces.com/gym/102156/problem/D', note: 'linear ∩ partition, circuits from one xor basis (Linear And Partition)' },
+		{ judge: 'Codeforces', name: '1284G - Seollal', url: 'https://codeforces.com/problemset/problem/1284/G', rating: 3300, note: 'n, m ≤ 20: capacity 2 per black cell ∩ forest, then complete the tree (Capacities)' },
+		{ judge: 'Codeforces', name: '1556H - DIY Tree', url: 'https://codeforces.com/problemset/problem/1556/H', rating: 3300, note: 'n ≤ 50, k ≤ 5 degree caps: enumerate, then weighted intersection (Weighted Matroid Intersection)' },
+	]}
+/>
+
+For *Pick Your Own Nim*:
+
+<Hint n={1}>
+"Alice can always pick a subset with xor 0" fails exactly when all $n + m$ heaps are linearly independent over GF(2). So: Alice's heaps independent, and Bob's choice is a common independent set of size $m$ of "independent together with Alice's" and "one per box".
+</Hint>
+
+<Hint n={2}>
+Reduce each heap by a basis of Alice + $Y$, tracking which members of $Y$ were used (a 64-bit mask): those are the $y$ with an arc $y \to x$. A heap that does not reduce to 0 is in $Z_1$. Answer $-1$ if the final size is below $m$.
+</Hint>
+
+For *Seollal*:
+
+<Hint n={1}>
+Black cells (other than (1, 1)) must not be leaves, so each needs 2 tree edges. Every edge has exactly one black end, so "2 edges per black cell" is a partition matroid with capacity 2 over the edges.
+</Hint>
+
+<Hint n={2}>
+Intersect with the graphic matroid of the grid. If the size reaches twice the number of black cells, add edges with a DSU until the free cells are connected (if they can be); print the maze.
+</Hint>
+
+For *DIY Tree*:
+
+<Hint n={1}>
+At most $\binom{5}{2} = 10$ edges join two special vertices: try every subset that is a forest and respects the degree caps.
+</Hint>
+
+<Hint n={2}>
+For the other edges: $M_1$ = forest together with the fixed edges (contracted), $M_2$ = each special vertex has at most its remaining degree (edges between two ordinary vertices are unconstrained). Weighted intersection with $w = -\text{cost}$; read `best[k]` at the $k$ that completes the spanning tree, and keep the best over the enumeration. Sample: 95.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Matroid intersection: contest checklist">
+
+**Core facts:**
+
+- $Z_1$: $Y + x \in M_1$; $Z_2$: $Y + x \in M_2$; arc $y \to x$ if $Y - y + x \in M_1$; arc $x \to y$ if $Y - y + x \in M_2$.
+- BFS from $Z_1$, stop at the first $Z_2$ node popped, toggle the path: $|Y|$ grows by 1.
+- A path with a shortcut can break a rule; BFS paths have none.
+- No path: $U$ = nodes that reach $Z_2$, $r_1(U) + r_2(S \setminus U) = |Y|$ proves optimality.
+- Weighted: node lengths $-w$ outside, $+w$ inside, least length then fewest nodes, Bellman-Ford.
+
+**Recognition cues:** two "independence" rules on one ground set (forest, one per group, xor-independent, at most $k$), a largest or heaviest set, $n$ up to a few thousand; parity of subsets → cycles → forest.
+
+**Code to memorize:**
+
+```cpp
+for (int x = 0; x < n; ++x) if (src[x]) par[x] = -1, q.push(x);
+while (!q.empty()) {
+    int u = q.front(); q.pop();
+    if (dst[u]) { end = u; break; }
+    for (int v : adj[u]) if (par[v] == -2) par[v] = u, q.push(v);
+}
+for (int v = end; v != -1; v = par[v]) in_set[v] ^= 1;
+```
+
+**Before submitting:**
+
+- both rules really are matroids (check the exchange property, or find a known family);
+- arc directions match the matroid ([mistake 3](#common-mistakes));
+- stop at the first $Z_2$ node popped, BFS not DFS ([mistakes 1–2](#common-mistakes));
+- elements that are never independent are skipped or harmless;
+- the test cost: $n r^2 T$ fits, or arcs come from the structure.
+
+**Limits ↔ complexity:** $n \le 100$, any cheap test → template; $n$ in the thousands, $r$ in the hundreds → structured arcs, $O(r \cdot (n r + \text{build}))$.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) C11XU by hand; the parity → cycle → forest reduction.
+2. (5 min) The rainbow forest of the worked example: greedy stops at 3.
+3. (10 min) The exchange graph of round 4 on the board: what each arc means.
+4. (10 min) The player: the path, then the certificate.
+5. (15 min) The exchange lemma and the counterexample with a shortcut.
+
+**Homework:** VNOJ C11XU; play with the player on random graphs.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Edmonds' theorem: weak duality and the set $U$.
+7. (15 min) Bipartite matching as two partition matroids; three matroids are hard.
+8. (15 min) The weighted version and Pick Your Own Nim.
+
+**Homework:** Gym 102156D; strong students: CF 1284G.
+
+**Board example:** the 6-edge rainbow forest; the path $e_5 \to e_2 \to e_4 \to e_0 \to e_3$.
+
+**Guiding questions:** "Which element does adding $x$ force out, in each rule?" "Why can't we toggle any path?" "What does the split $U$ say when no path exists?"
+
+**Common student errors:** Common Mistakes 1 and 3; trying to model general matching as two matroids (Check Yourself 3).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (checked):**
+
+- VNOJ C11XU *Bộ sưu tập đồng xu*, statement (Practice), read on the teacher's saved copy on 2026-12-03.
+- Codeforces 1284G *Seollal* and 1556H *DIY Tree*, statements (Practice), read on the teacher's saved copies on 2026-12-03.
+- J. Edmonds, *Submodular functions, matroids, and certain polyhedra*, in Combinatorial Structures and Their Applications (1970) (Primary): the intersection theorem.
+- E. L. Lawler, *Matroid intersection algorithms*, Mathematical Programming 9 (1975) (Primary): the augmenting-path algorithm.
+- A. Frank, *A weighted matroid intersection algorithm*, Journal of Algorithms 2 (1981) (Primary): the weighted version.
+- W. H. Cunningham, *Improved bounds for matroid partition and intersection algorithms*, SIAM Journal on Computing 15 (1986) (Primary): $O(n r^{1.5})$ tests.
+- A. Schrijver, *Combinatorial Optimization: Polyhedra and Efficiency*, Springer 2003, chapters 39–41 (Textbook): circuits, the exchange lemma, the theorems in this page's convention.
+
+**In this repo:**
+
+- Template: [matroid-intersection-oracle.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/matroid-intersection-oracle.cpp) (with `.test.cpp`)
+- Notes: [C11XU](../../../practice/ladders/advanced/matroid-intersection/c11xu/), [Pick Your Own Nim](../../../practice/ladders/advanced/matroid-intersection/pickyourownnim/), [Matroid Intersection ladder](../../../practice/ladders/advanced/matroid-intersection/)
+- [Matroid Intersection hot sheet](../../../notebook/matroid-intersection-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Optimization And Duality](../optimization-and-duality/) for min-max theorems in general, and [General Matching](../../graphs/general-matching/) for matching without two sides.

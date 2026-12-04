@@ -2,238 +2,116 @@
 // Judge: Kattis
 // Source URL: https://open.kattis.com/problems/cheeseifyouplease
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/simplex/cheeseifyouplease/
+// Model: x_j = pounds of blend j (m variables); cheese i gives the row sum_j (p_ij / 100) x_j <= w_i (n rows);
+// maximize sum_j t_j x_j. Every b_i = w_i >= 0, so x = 0 is feasible and phase 1 never runs.
+// The simplex code below is templates/advanced/simplex-max-ax-le-b.cpp without its demo.
 
 #include <cmath>
-#include <iomanip>
-#include <iostream>
-#include <limits>
+#include <cstdio>
 #include <utility>
 #include <vector>
-
 using namespace std;
 
 using ld = long double;
+const ld EPS = 1e-9L;
 
-static constexpr ld SIMPLEX_EPS = 1e-12L;
-static constexpr ld SIMPLEX_INF = numeric_limits<ld>::infinity();
+enum class LPStatus { OPTIMAL, INFEASIBLE, UNBOUNDED };
 
-enum class SimplexStatus {
-    OPTIMAL,
-    INFEASIBLE,
-    UNBOUNDED,
+struct LPResult {
+    LPStatus status;
+    ld value;           // the optimum when OPTIMAL
+    vector<ld> x;       // an optimal x when OPTIMAL
 };
 
-struct SimplexResult {
-    SimplexStatus status = SimplexStatus::INFEASIBLE;
-    ld optimum = 0;
-    vector<ld> x;
-};
+struct Simplex {
+    int m, n;
+    vector<int> B, N;        // B[i]: variable basic in row i; N[j]: variable nonbasic in column j
+    vector<vector<ld>> D;    // row i: x_B[i] = D[i][n+1] - sum_j D[i][j] x_N[j]; row m: objective; row m+1: phase 1
 
-struct SimplexSolver {
-    int m = 0;
-    int n = 0;
-    vector<int> nonbasic;
-    vector<int> basic;
-    vector<vector<ld>> tableau;
-
-    SimplexSolver(const vector<vector<ld>>& A, const vector<ld>& b, const vector<ld>& c)
-        : m(static_cast<int>(b.size())),
-          n(static_cast<int>(c.size())),
-          nonbasic(n + 1),
-          basic(m),
-          tableau(m + 2, vector<ld>(n + 2, 0)) {
+    Simplex(const vector<vector<ld>>& A, const vector<ld>& b, const vector<ld>& c)
+        : m((int)b.size()), n((int)c.size()), B(m), N(n + 1), D(m + 2, vector<ld>(n + 2, 0)) {
         for (int i = 0; i < m; ++i) {
-            for (int j = 0; j < n; ++j) {
-                tableau[i][j] = A[i][j];
-            }
-            basic[i] = n + i;
-            tableau[i][n] = -1;
-            tableau[i][n + 1] = b[i];
+            for (int j = 0; j < n; ++j) D[i][j] = A[i][j];
+            D[i][n] = -1;                     // column n: the artificial variable x0
+            D[i][n + 1] = b[i];
+            B[i] = n + i;                     // the slack of row i starts basic
         }
-        for (int j = 0; j < n; ++j) {
-            nonbasic[j] = j;
-            tableau[m][j] = -c[j];
-        }
-        nonbasic[n] = -1;
-        tableau[m + 1][n] = 1;
+        for (int j = 0; j < n; ++j) { N[j] = j; D[m][j] = -c[j]; }
+        N[n] = -1;
+        D[m + 1][n] = 1;                      // phase 1 objective: maximize -x0
     }
 
-    void pivot(int row, int col) {
-        ld* pivot_row = tableau[row].data();
-        ld inv = 1.0L / pivot_row[col];
-
-        for (int i = 0; i < m + 2; ++i) {
-            if (i == row || fabsl(tableau[i][col]) <= SIMPLEX_EPS) {
-                continue;
+    void pivot(int r, int s) {                // x_N[s] enters, x_B[r] leaves
+        ld inv = 1 / D[r][s];
+        for (int i = 0; i < m + 2; ++i)
+            if (i != r && fabsl(D[i][s]) > EPS) {
+                ld f = D[i][s] * inv;
+                for (int j = 0; j < n + 2; ++j) D[i][j] -= D[r][j] * f;
+                D[i][s] = -f;
             }
-            ld* current = tableau[i].data();
-            ld factor = current[col] * inv;
-            for (int j = 0; j < n + 2; ++j) {
-                current[j] -= pivot_row[j] * factor;
-            }
-            current[col] = pivot_row[col] * factor;
-        }
-
-        for (int j = 0; j < n + 2; ++j) {
-            if (j != col) {
-                tableau[row][j] *= inv;
-            }
-        }
-        for (int i = 0; i < m + 2; ++i) {
-            if (i != row) {
-                tableau[i][col] *= -inv;
-            }
-        }
-        tableau[row][col] = inv;
-        swap(basic[row], nonbasic[col]);
+        for (int j = 0; j < n + 2; ++j) if (j != s) D[r][j] *= inv;
+        D[r][s] = inv;
+        swap(B[r], N[s]);
     }
 
-    int choose_entering(int objective_row, int phase) const {
-        int chosen = -1;
-        for (int j = 0; j <= n; ++j) {
-            if (nonbasic[j] == -phase) {
-                continue;
-            }
-            if (chosen == -1 ||
-                make_pair(tableau[objective_row][j], nonbasic[j]) <
-                    make_pair(tableau[objective_row][chosen], nonbasic[chosen])) {
-                chosen = j;
-            }
-        }
-        return chosen;
-    }
-
-    int choose_cleanup_col(int row) const {
-        int chosen = 0;
-        for (int j = 1; j <= n; ++j) {
-            if (make_pair(tableau[row][j], nonbasic[j]) <
-                make_pair(tableau[row][chosen], nonbasic[chosen])) {
-                chosen = j;
-            }
-        }
-        return chosen;
-    }
-
-    bool run_simplex(int phase) {
-        int objective_row = m + phase - 1;
+    // Runs the simplex method on objective row `obj`; returns false when it is unbounded.
+    bool run(int obj) {
         while (true) {
-            int col = choose_entering(objective_row, phase);
-            if (col == -1 || tableau[objective_row][col] >= -SIMPLEX_EPS) {
-                return true;
-            }
-
-            int row = -1;
+            int s = -1;                       // entering column: Bland, smallest variable index
+            for (int j = 0; j <= n; ++j)
+                if (N[j] != -1 || obj == m + 1)
+                    if (D[obj][j] < -EPS && (s == -1 || N[j] < N[s])) s = j;
+            if (s == -1) return true;         // no improving column: optimal
+            int r = -1;                       // leaving row: minimum ratio, ties by smallest index
             for (int i = 0; i < m; ++i) {
-                if (tableau[i][col] <= SIMPLEX_EPS) {
-                    continue;
-                }
-                if (row == -1 ||
-                    make_pair(tableau[i][n + 1] / tableau[i][col], basic[i]) <
-                        make_pair(tableau[row][n + 1] / tableau[row][col], basic[row])) {
-                    row = i;
-                }
+                if (D[i][s] <= EPS) continue;
+                if (r == -1) { r = i; continue; }
+                ld lhs = D[i][n + 1] / D[i][s], best = D[r][n + 1] / D[r][s];
+                if (lhs < best - EPS || (lhs < best + EPS && B[i] < B[r])) r = i;
             }
-            if (row == -1) {
-                return false;
-            }
-            pivot(row, col);
+            if (r == -1) return false;        // the entering variable can grow forever
+            pivot(r, s);
         }
     }
 
-    SimplexResult solve() {
-        SimplexResult result;
-        result.x.assign(n, 0);
-
-        if (m == 0) {
-            for (int j = 0; j < n; ++j) {
-                if (-tableau[m][j] > SIMPLEX_EPS) {
-                    result.status = SimplexStatus::UNBOUNDED;
-                    result.optimum = SIMPLEX_INF;
-                    return result;
+    LPResult solve() {
+        int r = 0;
+        for (int i = 1; i < m; ++i) if (D[i][n + 1] < D[r][n + 1]) r = i;
+        if (m > 0 && D[r][n + 1] < -EPS) {    // x = 0 is infeasible: phase 1
+            pivot(r, n);                      // x0 enters on the most negative row: every b_i >= 0
+            if (!run(m + 1) || D[m + 1][n + 1] < -EPS) return {LPStatus::INFEASIBLE, 0, {}};
+            for (int i = 0; i < m; ++i)
+                if (B[i] == -1) {             // x0 still basic (at 0): pivot it out if possible
+                    int s = -1;
+                    for (int j = 0; j <= n; ++j)
+                        if (s == -1 || fabsl(D[i][j]) > fabsl(D[i][s])) s = j;
+                    if (s != -1 && fabsl(D[i][s]) > EPS) pivot(i, s);
                 }
-            }
-            result.status = SimplexStatus::OPTIMAL;
-            result.optimum = 0;
-            return result;
         }
-
-        int row = 0;
-        for (int i = 1; i < m; ++i) {
-            if (tableau[i][n + 1] < tableau[row][n + 1]) {
-                row = i;
-            }
-        }
-
-        if (tableau[row][n + 1] < -SIMPLEX_EPS) {
-            pivot(row, n);
-            if (!run_simplex(2) || tableau[m + 1][n + 1] < -SIMPLEX_EPS) {
-                result.status = SimplexStatus::INFEASIBLE;
-                result.optimum = -SIMPLEX_INF;
-                return result;
-            }
-            for (int i = 0; i < m; ++i) {
-                if (basic[i] == -1) {
-                    pivot(i, choose_cleanup_col(i));
-                }
-            }
-        }
-
-        if (!run_simplex(1)) {
-            for (int i = 0; i < m; ++i) {
-                if (basic[i] < n) {
-                    result.x[basic[i]] = tableau[i][n + 1];
-                }
-            }
-            result.status = SimplexStatus::UNBOUNDED;
-            result.optimum = SIMPLEX_INF;
-            return result;
-        }
-
-        for (int i = 0; i < m; ++i) {
-            if (basic[i] < n) {
-                result.x[basic[i]] = tableau[i][n + 1];
-            }
-        }
-        result.status = SimplexStatus::OPTIMAL;
-        result.optimum = tableau[m][n + 1];
-        return result;
+        if (!run(m)) return {LPStatus::UNBOUNDED, 0, {}};
+        vector<ld> x(n, 0);
+        for (int i = 0; i < m; ++i) if (B[i] >= 0 && B[i] < n) x[B[i]] = D[i][n + 1];
+        return {LPStatus::OPTIMAL, D[m][n + 1], x};
     }
 };
+
+LPResult solve_lp(const vector<vector<ld>>& A, const vector<ld>& b, const vector<ld>& c) {
+    return Simplex(A, b, c).solve();
+}
 
 int main() {
-    ios::sync_with_stdio(false);
-    cin.tie(nullptr);
-
     int n, m;
-    cin >> n >> m;
-
-    vector<ld> stock(n);
-    for (int i = 0; i < n; ++i) {
-        cin >> stock[i];
-    }
-
-    vector<vector<ld>> A(n, vector<ld>(m, 0));
+    if (scanf("%d %d", &n, &m) != 2) return 0;
+    vector<ld> w(n);
+    for (auto& v : w) { double t; scanf("%lf", &t); v = t; }
+    vector<vector<ld>> A(n, vector<ld>(m));
     vector<ld> profit(m);
-
     for (int j = 0; j < m; ++j) {
-        for (int i = 0; i < n; ++i) {
-            ld percent;
-            cin >> percent;
-            A[i][j] = percent / 100.0L;
-        }
-        cin >> profit[j];
+        for (int i = 0; i < n; ++i) { double p; scanf("%lf", &p); A[i][j] = (ld)p / 100; }
+        double t; scanf("%lf", &t); profit[j] = t;
     }
-
-    SimplexResult res = SimplexSolver(A, stock, profit).solve();
-
-    ld answer = 0;
-    if (res.status == SimplexStatus::OPTIMAL && isfinite(static_cast<double>(res.optimum))) {
-        answer = res.optimum;
-    }
-    if (fabsl(answer) < 1e-11L) {
-        answer = 0;
-    }
-
-    cout << fixed << setprecision(2) << (answer + 1e-12L) << '\n';
-    return 0;
+    LPResult r = solve_lp(A, w, profit);
+    ld ans = r.status == LPStatus::OPTIMAL ? r.value : 0;
+    if (ans < 0) ans = 0;                     // -0.00 guard: the optimum is never negative (x = 0 is feasible)
+    printf("%.2Lf\n", ans);
 }
