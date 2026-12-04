@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { BUGS, BUG_IDS, SEVERITY_LABEL, ZOO_ORDER, codeParts, isBugId, zooHref } from './bugs';
 import { badgesIn, spotsByBug, stripCode } from './bug-spots';
@@ -27,6 +28,11 @@ describe('bug zoo data', () => {
 		expect([1, 2, 3]).toContain(b.severity);
 		expect(b.verdicts.length).toBeGreaterThan(0);
 		expect(SEVERITY_LABEL[b.severity].vi).toBeTruthy();
+	});
+
+	it('every creature has a drawing in BugArt', () => {
+		const art = readFileSync(new URL('./BugArt.svelte', import.meta.url), 'utf8');
+		for (const id of BUG_IDS) expect(art, id).toContain(`id === '${id}'`);
 	});
 
 	it('names are unique per language', () => {

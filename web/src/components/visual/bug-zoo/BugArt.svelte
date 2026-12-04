@@ -271,6 +271,50 @@
 		<path class="mouth" d="M84 60 C86 63 89 63 90 60 Z" />
 		<circle class="bubble" cx="92" cy="36" r="2.4" />
 		<circle class="bubble" cx="88" cy="24" r="3.4" />
+	{:else if id === 'one-way'}
+		<!-- an arrow that walks a -> b only; the way back b -> a is a dashed ghost it never stored -->
+		<path class="post-ghost" d="M74 14 L24 14" />
+		<path class="post-ghost" d="M31 8 L23 14 L31 20" />
+		<circle class="node" cx="12" cy="14" r="7" />
+		<circle class="node" cx="84" cy="14" r="7" />
+		<path class="feather" d="M20 38 L6 30 L12 50 Z M20 70 L6 78 L12 58 Z" />
+		<path class="c" d="M16 38 L54 38 L54 24 L88 54 L54 84 L54 70 L16 70 Z" />
+		<path class="c-shade" d="M18 68 L52 68 L52 64 C38 64 26 60 18 52 Z" />
+		{@render eye(30, 50, 6.2, 1.8, 0)}
+		{@render eye(46, 50, 6.2, 1.8, 0)}
+		<path class="brow" d="M23 41 L35 43 M53 40 L41 43" />
+		<path class="mouth" d="M32 59 C36 64 44 64 49 58 Z" />
+	{:else if id === 'parent'}
+		<!-- a boomerang that flies off and comes straight back to the vertex it came from -->
+		<g class="detail"><path class="trip" d="M92 46 C96 70 80 88 60 86" /></g>
+		<path class="trip-head" d="M66 80 L58 86 L66 92" />
+		<circle class="node" cx="50" cy="86" r="6" />
+		<path class="c" d="M14 34 C20 18 36 12 50 16 L86 30 C92 32 92 42 86 42 L50 36 C42 34 36 40 36 48 L40 84 C40 90 30 92 28 86 L16 50 C14 44 13 38 14 34 Z" />
+		<path class="c-shade" d="M18 50 L28 82 C30 86 34 86 36 84 L26 54 C22 46 20 40 22 32 C17 38 16 44 18 50 Z" />
+		<path class="stripe" d="M62 22 L60 37 M74 27 L72 40 M18 60 L34 58 M22 72 L37 70" />
+		{@render eye(26, 33, 5.4, -1, 1.4)}
+		{@render eye(39, 26, 5.4, -1, 1.4)}
+		<path class="brow" d="M20 25 L28 26 M34 18 L42 18" />
+		<path class="mouth" d="M24 41 C27 45 32 45 34 40 Z" />
+	{:else if id === 'uncapped'}
+		<!-- a little creature in front of a mirror whose copy is bigger than the frame: it pokes out past the edge -->
+		<path class="frame-leg" d="M58 84 L53 93 M78 84 L83 93" />
+		<ellipse class="frame" cx="68" cy="54" rx="25" ry="33" />
+		<ellipse class="mirror-glass" cx="68" cy="54" rx="19.5" ry="27.5" />
+		<path class="glint" d="M83 70 L86.5 62 M80 79 L83 73" />
+		<path class="c reflect" d="M57 84 C54 62 55 14 68 7 C81 14 82 62 79 84 Z" />
+		<ellipse class="frame-ring" cx="68" cy="54" rx="22" ry="30.5" />
+		{@render eye(62.5, 30, 5, -1.4, 0.4)}
+		{@render eye(73.5, 30, 5, -1.4, 0.4)}
+		<path class="brow" d="M56 22 L65 24 M80 22 L71 24" />
+		<path class="mouth" d="M61 42 C64 48 72 48 75 42 Z" />
+		<g class="detail"><path class="pop" d="M53 11 L48 6 M83 11 L88 6 M68 0 L68 -4" /></g>
+		<path class="c" d="M6 90 C2 72 6 50 24 48 C42 50 46 72 42 90 Z" />
+		<path class="c-shade" d="M8 88 C6 76 8 62 14 56 C12 68 14 80 22 88 Z" />
+		{@render eye(20, 62, 5, 1.8, 0)}
+		{@render eye(32, 62, 5, 1.8, 0)}
+		<path class="brow" d="M14 54 L23 56 M38 54 L29 56" />
+		<path class="smile" d="M21 74 C24 76 28 76 31 74" />
 	{/if}
 </svg>
 
@@ -608,5 +652,41 @@
 	.bubble {
 		fill: #dff1ff;
 		stroke-width: calc(var(--_sw) * 0.7);
+	}
+	/* one-way, parent */
+	.node {
+		fill: #e6ecf7;
+	}
+	.feather {
+		fill: color-mix(in srgb, var(--c) 55%, #fff);
+	}
+	.trip,
+	.trip-head {
+		stroke: var(--bug-float, var(--sl-color-gray-2, #6b7280));
+	}
+	.trip {
+		stroke-dasharray: 5 4;
+	}
+	.stripe {
+		stroke: color-mix(in srgb, var(--c) 45%, #fff);
+		stroke-width: calc(var(--_sw) * 1.1);
+	}
+	/* uncapped */
+	.frame {
+		fill: #d9a441;
+	}
+	.mirror-glass {
+		fill: #bfe3f7;
+	}
+	.reflect {
+		fill: color-mix(in srgb, var(--c) 72%, #fff);
+	}
+	.frame-ring {
+		stroke: #d9a441;
+		stroke-width: 4.4;
+	}
+	.frame-leg {
+		stroke: #b8862c;
+		stroke-width: 4;
 	}
 </style>

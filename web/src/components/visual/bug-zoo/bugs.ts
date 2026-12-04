@@ -41,6 +41,9 @@ export const BUG_IDS = [
 	'max-heap',
 	'slow-io',
 	'restart',
+	'one-way',
+	'parent',
+	'uncapped',
 ] as const;
 
 export type BugId = (typeof BUG_IDS)[number];
@@ -255,6 +258,51 @@ export const BUGS: Record<BugId, Bug> = {
 		severity: 1,
 		verdicts: ['TLE'],
 		auditPages: 3,
+	},
+	'one-way': {
+		name: { en: 'One-Way Arrow', vi: 'Mũi Tên Một Chiều' },
+		habitat: {
+			en: 'An undirected edge stored or updated in one direction only: `adj[a]` without `adj[b]`, a flow street without its twin arc, an Euler edge marked used in one list, a contraction that merges only one side of the matrix.',
+			vi: 'Cạnh vô hướng chỉ được lưu hoặc cập nhật theo một chiều: có `adj[a]` mà thiếu `adj[b]`, con đường trong bài luồng thiếu cung chiều ngược, cạnh Euler chỉ được đánh dấu ở một danh sách, phép co đỉnh chỉ gộp một phía của ma trận.',
+		},
+		tame: {
+			en: 'Write both directions in one helper (`add_edge(a, b)` fills both lists), give each edge an id, and test an input that lists the edge as `b a`.',
+			vi: 'Viết cả hai chiều trong một hàm (`add_edge(a, b)` thêm vào cả hai danh sách), gán cho mỗi cạnh một id, và thử một input ghi cạnh theo thứ tự `b a`.',
+		},
+		color: '#f07167',
+		severity: 2,
+		verdicts: ['WA'],
+		auditPages: 4,
+	},
+	parent: {
+		name: { en: 'Boomerang', vi: 'Boomerang Quay Đầu' },
+		habitat: {
+			en: 'DFS or BFS on a tree stored as an undirected adjacency list: the parent is in `adj[u]` too, so the walk flies back where it came from, loops forever, or counts the parent as a child.',
+			vi: 'DFS hoặc BFS trên cây lưu bằng danh sách kề vô hướng: đỉnh cha cũng nằm trong `adj[u]`, nên lượt duyệt bay ngược về chỗ vừa đi, lặp mãi, hoặc tính đỉnh cha như một đỉnh con.',
+		},
+		tame: {
+			en: 'Carry the parent along and put `if (v == p) continue;` first in the loop; with parallel edges, skip by edge id instead. Test `n = 2`.',
+			vi: 'Mang theo đỉnh cha và đặt `if (v == p) continue;` ở đầu vòng lặp; nếu có cạnh song song, hãy bỏ qua theo id cạnh. Thử `n = 2`.',
+		},
+		color: '#c86dd7',
+		severity: 2,
+		verdicts: ['WA', 'TLE', 'RE'],
+		auditPages: 2,
+	},
+	uncapped: {
+		name: { en: 'Funhouse Mirror', vi: 'Gương Phóng Đại' },
+		habitat: {
+			en: 'Z-function and Manacher copying the mirror value in full (`z[i - l]`, `d1[l + r - i]`): the copy claims letters past the right end `r` of the box, which nobody has compared yet.',
+			vi: 'Z-function và Manacher chép nguyên giá trị đối xứng (`z[i - l]`, `d1[l + r - i]`): bản chép khẳng định cả những ký tự nằm sau đầu phải `r` của hộp, nơi chưa ai so sánh.',
+		},
+		tame: {
+			en: 'Cap every copy at the box: `min(r - i, z[i - l])`, `min(d1[mirror], r - i + 1)`; only the comparison loop may go past `r`. Test `aaab`.',
+			vi: 'Luôn chặn bản chép trong hộp: `min(r - i, z[i - l])`, `min(d1[mirror], r - i + 1)`; chỉ vòng lặp so sánh mới được đi quá `r`. Thử `aaab`.',
+		},
+		color: '#6cc4e8',
+		severity: 2,
+		verdicts: ['WA'],
+		auditPages: 2,
 	},
 };
 
