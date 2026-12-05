@@ -79,7 +79,7 @@
 			'not-written': {
 				title: 'Phần này chưa được viết',
 				hint: 'Phần này vẫn đang được xây. Phần còn lại của trang vẫn dùng được bình thường.',
-				action: 'Xem lộ trình',
+				action: 'Xem kế hoạch phát triển',
 			},
 			empty: {
 				title: 'Ở đây chưa có gì',

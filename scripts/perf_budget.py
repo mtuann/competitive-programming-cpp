@@ -47,7 +47,9 @@ TARGETS = {"html": 15 * KB, "js_plain": 30 * KB, "js_viz": 120 * KB}
 # Finder), JS with a visualizer 63.2 KB (topics/data-structures/offline-tricks) once the gallery is set aside.
 # 2026-12-04: the ladder belt (ProgressBelt island, client:visible, about 8 KB with its helpers) is on every topic
 # page now; offline-tricks went to 72.6 KB, so the visualizer budget is 76 KB.
-BUDGETS = {"html": 232 * KB, "js_plain": 36 * KB, "js_viz": 76 * KB}
+# 2026-12-05: the sidebar gained sub-groups (Foundations, Math, Advanced split) and four topic pages; every page
+# carries the sidebar, so polynomial-fps (VI) reached 232.2 KB. HTML budget 238 KB, room for the next sub-groups.
+BUDGETS = {"html": 238 * KB, "js_plain": 36 * KB, "js_viz": 76 * KB}
 # Pages with their own JS budget: the visualizer gallery loads every engine on purpose (179.3 KB today).
 PAGE_JS_BUDGETS = {
     f"{SITE_BASE}/docs/authoring/viz-gallery/": 190 * KB,

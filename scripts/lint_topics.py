@@ -9,6 +9,8 @@ Rules (see web/src/lib/levels.json for the level definitions):
 - prerequisites form no cycle (the homepage map orders chips by prerequisite depth);
 - a page does not list itself, and a route is not both a prerequisite and related;
 - a translated twin (vi/topics/...) has the same level, prerequisites, related and pageType as its English page.
+- every topic page and area overview sits exactly once in the sidebar "Learn" group: the levels.json `sidebarGroups`
+  table names no missing page and no page twice, and a regrouped area lists all its pages (scripts/build_sidebar.py).
 
 Page structure (web/src/lib/page-structure.json, docs/authoring/topic-review-standard), for pages whose English
 front matter has `review.status: reviewed` and a `pageType` (English page and its Vietnamese twin):
@@ -419,6 +421,9 @@ def lint(root: Path = DOCS, levels_json: Path = LEVELS_JSON) -> list[str]:
 def main() -> int:
     strict = "--strict" in sys.argv[1:]
     errors = lint()
+    from build_sidebar import sidebar_errors  # noqa: PLC0415 (build_sidebar imports this module)
+
+    errors += [f"sidebar: {e}" for e in sidebar_errors()]  # every topic page in exactly one Learn group (levels.json sidebarGroups)
     structure_errors, warnings, memory = lint_structure()
     errors += structure_errors
     if strict:

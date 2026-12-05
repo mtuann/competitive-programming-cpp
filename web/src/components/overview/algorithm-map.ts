@@ -65,7 +65,7 @@ export interface AlgorithmMap {
 	reviewed: number;
 }
 
-/** Column order of the map and area order of the sidebar (levels.json `areaOrder`); new areas follow alphabetically. */
+/** Column order of the map (levels.json `areaOrder`); new areas follow alphabetically. The sidebar groups follow levels.json `sidebarGroups`. */
 export const AREA_ORDER: readonly string[] = levelsData.areaOrder;
 
 /** Tie-break for pages that could be learned next (levels.json `learningOrder`), e.g. the Level 0 sequence. */
@@ -165,7 +165,7 @@ function fallbackLevels(pages: DocInput[]): Map<string, number> {
  * Learning order of the pages in one map cell (one area and level): every page comes after its prerequisites in the
  * list (Kahn's algorithm); among the pages that are ready, LEARNING_ORDER first (in its order), then the shorter
  * prerequisite chain, then the route. Language independent, so the English and Vietnamese maps agree.
- * scripts/build_sidebar.py orders each sidebar area the same way (checked by algorithm-map.test.ts).
+ * scripts/build_sidebar.py orders each sidebar group and sub-group the same way (checked by algorithm-map.test.ts).
  */
 export function learningSort<T extends { id: string; depth: number; prereqs: string[] }>(items: T[], order: readonly string[] = LEARNING_ORDER): T[] {
 	const rank = (id: string) => {

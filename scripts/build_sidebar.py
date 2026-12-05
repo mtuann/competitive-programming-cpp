@@ -4,17 +4,22 @@
 Everything else in sidebar.json (Start Here, Practice, the first links of Build Kit, About And Contribute) is
 edited by hand. This script rewrites:
 
-1. the "Learn" group: the "Learning Areas" link, then one collapsed group per area with
+1. the "Learn" group: the "Learning Areas" link, then one collapsed group per sidebar group with
 
-- the area overview (topics/<area>),
-- the topic pages of Levels 0-3 in learning order,
-- a collapsed "Further (Level 4)" group with the Level 4 pages.
+- the area overview (topics/<area>) when the group is a route area,
+- the topic pages of Levels 0-3 in learning order (or sub-groups, each in learning order),
+- a collapsed "Further (Level 4)" group with the Level 4 pages (per sub-group; a group may turn this off).
+
+A topic page's sidebar group is its route area (topics/<area>/...) unless the web/src/lib/levels.json `sidebarGroups`
+table lists it in another group or in a sub-group; URLs never change. Groups follow `sidebarGroups.order`, then the
+remaining areas in `areaOrder`. The script fails when the table names a missing page, names a page twice, or leaves a
+page of a regrouped area out of its sub-groups; lint_topics.py runs the same check. A new page of an area that the
+table does not regroup needs no entry.
 
 Learning order is the order of the homepage algorithm map (web/src/components/overview/algorithm-map.ts,
 `learningSort`): by level, then prerequisites first; among pages that could come next, the
 web/src/lib/levels.json `learningOrder` list first, then the shorter prerequisite chain, then the route.
-Areas follow levels.json `areaOrder` (new areas alphabetically after it). A new topic page therefore
-lands in the right place as soon as it has `level` and `prerequisites`.
+A new topic page therefore lands in the right place as soon as it has `level` and `prerequisites`.
 
 2. the "Cheatsheets" and "Workflows" groups inside "Build Kit", from the files in web/src/content/docs/notebook/:
 `*-cheatsheet` pages are cheatsheets, other pages that are not `*-hot-sheet` are workflows (hot sheets are listed
@@ -85,13 +90,127 @@ def learning_sort(pages: list[dict], order: list[str]) -> list[dict]:
     return out + rest
 
 
-def learn_group() -> dict:
-    levels = json.loads(LEVELS_JSON.read_text(encoding="utf-8"))
-    area_order: list[str] = levels["areaOrder"]
-    learning_order: list[str] = levels["learningOrder"]
+def sorted_links(pages: list[dict], learning_order: list[str], further: bool = True) -> list[dict]:
+    """Links in learning order: by level, then learning_sort(); Level 4 pages go into a collapsed "Further" group."""
+    out: list[dict] = []
+    late: list[dict] = []
+    for level in sorted({p["level"] for p in pages}):
+        links = [{"label": p["title"], "slug": p["route"]} for p in learning_sort([p for p in pages if p["level"] == level], learning_order)]
+        (late if further and level >= FURTHER_LEVEL else out).extend(links)
+    if late:
+        out.append({"label": FURTHER, "collapsed": True, "items": late})
+    return out
+
+
+def table_routes(spec: dict) -> list[str]:
+    """Every route a group of the sidebarGroups table lists (its own routes and those of its sub-groups)."""
+    return list(spec.get("routes", [])) + [r for sub in spec.get("subgroups", []) for r in sub.get("routes", [])]
+
+
+def table_overviews(spec: dict) -> list[str]:
+    return ([spec["overview"]] if spec.get("overview") else []) + [sub["overview"] for sub in spec.get("subgroups", []) if sub.get("overview")]
+
+
+def check_table(table: dict, routes: set[str], overviews: dict[str, str]) -> list[str]:
+    """Problems in the levels.json `sidebarGroups` table: unknown or repeated routes, groups without a label."""
+    errors: list[str] = []
+    groups: dict = table.get("groups", {})
+    order: list[str] = table.get("order", [])
+    seen: dict[str, str] = {}
+    for gid in order:
+        if gid not in groups and gid not in overviews and gid not in {r.split("/")[1] for r in routes}:
+            errors.append(f"sidebarGroups.order: {gid!r} is neither a group of sidebarGroups.groups nor a route area")
+    if len(set(order)) != len(order):
+        errors.append("sidebarGroups.order lists a group twice")
+    for gid, spec in groups.items():
+        if gid not in order:
+            errors.append(f"sidebarGroups.groups.{gid}: missing from sidebarGroups.order")
+        if gid not in overviews and not spec.get("label"):
+            errors.append(f"sidebarGroups.groups.{gid}: a group that is not a route area needs a label")
+        for sub in spec.get("subgroups", []):
+            if not sub.get("label"):
+                errors.append(f"sidebarGroups.groups.{gid}: a sub-group has no label")
+        for r in table_routes(spec):
+            if r not in routes:
+                errors.append(f"sidebarGroups.groups.{gid}: {r} is not a topic page")
+            elif r in seen:
+                errors.append(f"sidebarGroups: {r} is listed twice ({seen[r]} and {gid})")
+            seen.setdefault(r, gid)
+        for o in table_overviews(spec):
+            area = o.split("/")[1] if o.count("/") == 1 else None
+            if area not in overviews:
+                errors.append(f"sidebarGroups.groups.{gid}: overview {o} is not an area overview (topics/<area>)")
+            elif o in seen:
+                errors.append(f"sidebarGroups: overview {o} is listed twice ({seen[o]} and {gid})")
+            seen.setdefault(o, gid)
+    return errors
+
+
+def build_learn_items(pages: list[dict], overviews: dict[str, str], table: dict, area_order: list[str], learning_order: list[str]) -> tuple[list[dict], list[str]]:
+    """The groups of "Learn" and the problems found.
+
+    A page goes to the group of the levels.json `sidebarGroups` table that lists it, else to the group of its route
+    area (`topics/<area>/...`). A group whose id is a route area is labeled with the area overview's title and starts
+    with that overview; it takes the area's pages that no group lists. Groups follow `sidebarGroups.order`, then the
+    remaining areas in `areaOrder`. In a group with sub-groups every page must be listed in a sub-group.
+    """
+    groups: dict = table.get("groups", {})
+    by_route = {p["route"]: p for p in pages}
+    errors = check_table(table, set(by_route), overviews)
+    listed = {r: gid for gid, spec in groups.items() for r in table_routes(spec) if r in by_route}
+    placed_overviews = {o for spec in groups.values() for o in table_overviews(spec)}
+
+    order = list(table.get("order", []))
+    for area in sorted({p["area"] for p in pages} | set(overviews), key=lambda a: area_rank(a, area_order)):
+        if area not in order:
+            order.append(area)
+
+    items: list[dict] = []
+    for gid in order:
+        spec = groups.get(gid, {})
+        is_area = gid in overviews or any(p["area"] == gid for p in pages)
+        rest = [p for p in pages if is_area and p["area"] == gid and p["route"] not in listed]
+        own = [by_route[r] for r in table_routes(spec) if r in by_route]
+        if not rest and not own and not spec:
+            if is_area and f"topics/{gid}" not in placed_overviews and gid in overviews:
+                errors.append(f"area overview topics/{gid} has no sidebar group")
+            continue
+        group: list[dict] = []
+        overview = spec.get("overview") or (f"topics/{gid}" if gid in overviews and f"topics/{gid}" not in placed_overviews else None)
+        if overview:
+            group.append({"label": "Overview", "slug": overview})
+        further = spec.get("further", True)
+        if spec.get("subgroups"):
+            for sub in spec["subgroups"]:
+                sub_items: list[dict] = []
+                if sub.get("overview"):
+                    sub_items.append({"label": "Overview", "slug": sub["overview"]})
+                sub_items += sorted_links([by_route[r] for r in sub.get("routes", []) if r in by_route], learning_order, further)
+                group.append({"label": sub["label"], "collapsed": sub.get("collapsed", True), "items": sub_items})
+            for p in rest:
+                errors.append(f"{p['route']}: not placed in a sub-group of the sidebar group {gid!r} (levels.json sidebarGroups)")
+            group += sorted_links(rest, learning_order, further)
+        else:
+            group += sorted_links([by_route[r] for r in spec.get("routes", []) if r in by_route] + rest, learning_order, further)
+        label = spec.get("label") or overviews.get(gid) or gid.replace("-", " ").title()
+        items.append({"label": label, "collapsed": True, "items": group})
+
+    # Every topic page and every area overview exactly once.
+    def slugs(xs: list[dict]) -> list[str]:
+        return [s for x in xs for s in (slugs(x["items"]) if "items" in x else [x["slug"]])]
+
+    counts: dict[str, int] = {}
+    for s in slugs(items):
+        counts[s] = counts.get(s, 0) + 1
+    for r in list(by_route) + [f"topics/{a}" for a in overviews]:
+        if counts.get(r, 0) != 1:
+            errors.append(f"{r}: placed {counts.get(r, 0)} times in the Learn group (must be exactly once)")
+    return items, errors
+
+
+def load_pages() -> tuple[list[dict], dict[str, str]]:
     topics = load_topics()
     depth = prerequisite_depths(topics)
-
     pages: list[dict] = []
     for route, t in topics.items():
         fm = front_matter(t["path"].read_text(encoding="utf-8"))
@@ -107,26 +226,22 @@ def learn_group() -> dict:
                 "depth": depth.get(route, 0),
             }
         )
-
     overviews = {}
     for path in sorted((DOCS / "topics").glob("*.md*")):
         overviews[route_of(path).split("/")[1]] = fm_value(front_matter(path.read_text(encoding="utf-8")), "title")
+    return pages, overviews
 
-    items: list[dict] = [{"label": "Learning Areas", "slug": "topics"}]
-    for area in sorted({p["area"] for p in pages}, key=lambda a: area_rank(a, area_order)):
-        in_area = [p for p in pages if p["area"] == area]
-        group: list[dict] = []
-        if area in overviews:
-            group.append({"label": "Overview", "slug": f"topics/{area}"})
-        further: list[dict] = []
-        for level in sorted({p["level"] for p in in_area}):
-            links = [{"label": p["title"], "slug": p["route"]} for p in learning_sort([p for p in in_area if p["level"] == level], learning_order)]
-            (further if level >= FURTHER_LEVEL else group).extend(links)
-        if further:
-            group.append({"label": FURTHER, "collapsed": True, "items": further})
-        title = overviews.get(area) or area.replace("-", " ").title()
-        items.append({"label": title, "collapsed": True, "items": group})
-    return {"label": LEARN, "collapsed": False, "items": items}
+
+def learn_group() -> tuple[dict, list[str]]:
+    levels = json.loads(LEVELS_JSON.read_text(encoding="utf-8"))
+    pages, overviews = load_pages()
+    items, errors = build_learn_items(pages, overviews, levels.get("sidebarGroups", {}), levels["areaOrder"], levels["learningOrder"])
+    return {"label": LEARN, "collapsed": False, "items": [{"label": "Learning Areas", "slug": "topics"}] + items}, errors
+
+
+def sidebar_errors() -> list[str]:
+    """Problems of the sidebarGroups table (used by lint_topics.py)."""
+    return learn_group()[1]
 
 
 def notebook_kind(name: str) -> str:
@@ -175,7 +290,12 @@ def main() -> int:
 
     current_text = SIDEBAR.read_text(encoding="utf-8")
     sidebar = json.loads(current_text)
-    new_learn = learn_group()
+    new_learn, errors = learn_group()
+    if errors:
+        print(f"build_sidebar: {len(errors)} problem(s) in the Learn group (web/src/lib/levels.json sidebarGroups)")
+        for e in errors:
+            print(f"  {e}")
+        return 1
     at = next((i for i, g in enumerate(sidebar) if g.get("label") == LEARN), None)
     if at is None:
         sidebar.insert(min(1, len(sidebar)), new_learn)

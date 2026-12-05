@@ -198,15 +198,58 @@ function readTopicDocs(dir: URL): DocInput[] {
 
 describe('sidebar "Learn" group (scripts/build_sidebar.py)', () => {
 	type Item = { label: string; slug?: string; items?: Item[] };
+	type Spec = { label?: string; overview?: string; further?: boolean; routes?: string[]; subgroups?: { label: string; overview?: string; routes: string[] }[] };
 	const sidebar: Item[] = JSON.parse(readFileSync(new URL('../../sidebar.json', import.meta.url), 'utf8'));
+	const levels = JSON.parse(readFileSync(new URL('../../lib/levels.json', import.meta.url), 'utf8'));
+	const table: { order: string[]; groups: Record<string, Spec> } = levels.sidebarGroups;
 	const learn = sidebar.find((g) => g.label === 'Learn')!;
-	const map = buildAlgorithmMap(readTopicDocs(new URL('../../content/docs/topics/', import.meta.url)), 'en', BASE);
+	const topicDocs = readTopicDocs(new URL('../../content/docs/topics/', import.meta.url));
+	const map = buildAlgorithmMap(topicDocs, 'en', BASE);
 	const slugs = (items: Item[]): string[] => items.flatMap((i) => (i.items ? slugs(i.items) : i.slug ? [i.slug] : []));
+	const groups = learn.items!.filter((g) => g.items);
+	const tableRoutes = (spec: Spec) => [...(spec.routes ?? []), ...(spec.subgroups ?? []).flatMap((s) => s.routes)];
+	const listed = new Set(Object.values(table.groups).flatMap(tableRoutes));
+	const pages = topicDocs.filter((d) => d.level !== undefined && !d.draft);
 
-	it('lists every area of the map in map order, each in the map\'s level and learning order', () => {
-		const groups = learn.items!.filter((g) => g.items);
-		expect(groups.map((g) => g.items![0].slug)).toEqual(map.areas.map((a) => `topics/${a.area}`));
+	it('places every topic page and every area overview exactly once', () => {
+		const all = slugs(learn.items!);
+		const overviews = topicDocs.filter((d) => d.level === undefined && d.id.split('/').length === 2).map((d) => d.id);
+		for (const id of [...pages.map((d) => d.id), ...overviews]) expect(all.filter((s) => s === id).length, id).toBe(1);
+		expect(new Set(all).size).toBe(all.length);
+	});
+
+	it('lists the sidebarGroups table in its order, each page in the group and sub-group the table gives', () => {
+		const ids = table.order.filter((id) => table.groups[id] || pages.some((d) => areaOf(d.id) === id));
+		expect(groups.length).toBeGreaterThanOrEqual(ids.length);
+		ids.forEach((id, i) => {
+			const spec = table.groups[id];
+			const group = groups[i];
+			if (spec?.label) expect(group.label).toBe(spec.label);
+			else expect(group.items![0].slug).toBe(`topics/${id}`);
+			for (const sub of spec?.subgroups ?? []) {
+				const box = group.items!.find((x) => x.items && x.label === sub.label);
+				expect(box, `${id} / ${sub.label}`).toBeDefined();
+				expect(new Set(slugs(box!.items!))).toEqual(new Set([...(sub.overview ? [sub.overview] : []), ...sub.routes]));
+			}
+			if (spec?.routes) for (const r of spec.routes) expect(slugs(group.items!)).toContain(r);
+		});
+	});
+
+	it('keeps prerequisites first inside every group and sub-group', () => {
+		const prereqs = new Map(pages.map((d) => [d.id, (d.prerequisites ?? []).map((q) => q.replace(/\/$/, ''))]));
+		const check = (items: Item[]) => {
+			const order = slugs(items);
+			order.forEach((id, i) => {
+				for (const q of prereqs.get(id) ?? []) if (order.includes(q)) expect(order.indexOf(q), `${q} before ${id}`).toBeLessThan(i);
+			});
+			for (const x of items) if (x.items) check(x.items);
+		};
+		for (const g of groups) check(g.items!);
+	});
+
+	it('orders an area that the table does not regroup exactly like the map', () => {
 		for (const { area } of map.areas) {
+			if (table.groups[area] || pages.some((d) => areaOf(d.id) === area && listed.has(d.id))) continue;
 			const group = groups.find((g) => g.items![0].slug === `topics/${area}`)!;
 			const fromMap = map.levels.flatMap((l) => l.areas.filter((a) => a.area === area).flatMap((a) => a.chips.map((c) => c.id)));
 			expect(slugs(group.items!).slice(1), area).toEqual(fromMap);

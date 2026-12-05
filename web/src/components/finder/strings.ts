@@ -223,7 +223,7 @@ const vi: Strings = {
 	links: {
 		note: 'Ghi chú',
 		tutorial: 'Bài giảng',
-		ladder: 'Lộ trình',
+		ladder: 'Thang bài',
 		judge: 'Đề bài',
 		code: 'Code',
 		problem: 'Đề bài',
@@ -289,7 +289,7 @@ const vi: Strings = {
 		advanced: 'Nâng cao',
 		challenge: 'Thử thách',
 		theory: 'Lý thuyết',
-		other: 'Khác (theo lộ trình)',
+		other: 'Khác (theo thang bài)',
 	},
 };
 
