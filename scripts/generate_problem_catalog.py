@@ -1668,7 +1668,7 @@ USACO_CONTESTS = {"dec", "jan", "feb", "open", "first", "second", "third"}
 
 # archive-editorial: an editorial published in the official archive that does not say it is the organizers' own.
 CONTEST_TOPIC_SOURCES = {"editorial", "archive-editorial", "guide", "repo", "vnoi-wiki", "vnoi-tags", "vnoj-editorial"}
-CONTEST_URL_BLOCKLIST = ("apio-olympiad.org",)  # the old APIO domain now serves a gambling site (2026-12-03)
+CONTEST_URL_BLOCKLIST = ("apio-olympiad.org", "ceoi.sk")  # the old APIO domain serves a gambling site (2026-12-03); ceoi.sk, the CEOI 2019 host, serves spam (2026-12-04)
 # Tasks per round of each series, when it is fixed: (first year, last year) -> count.
 # (years, tasks per round[, round ids the rule applies to]); without round ids the rule applies to every round.
 CONTEST_ROUND_SIZES = {
@@ -1679,6 +1679,14 @@ CONTEST_ROUND_SIZES = {
     "joi": [((2013, 9999), 5, {"ho"}), ((2026, 9999), 6, {"sf"}), ((2013, 2015), 4, {"d1"}), ((2016, 9999), 3, {"d1"}), ((2013, 9999), 3, {"d2", "d3", "d4"})],
     # VOI TST on VNOJ: two days of four tasks in 2018, of three tasks from 2022 on. VNOI Cup rounds vary in size.
     "voi-tst": [((2018, 2018), 4), ((2019, 9999), 3)],
+    # BOI: two days of three tasks; four a day in 2011.
+    "boi": [((2010, 2010), 3), ((2011, 2011), 4), ((2012, 9999), 3)],
+    # CEOI: two days of three tasks.
+    "ceoi": [((2010, 9999), 3)],
+    # EGOI: two days of four tasks.
+    "egoi": [((2021, 9999), 4)],
+    # EJOI: two days of three tasks.
+    "ejoi": [((2017, 9999), 3)],
 }
 
 

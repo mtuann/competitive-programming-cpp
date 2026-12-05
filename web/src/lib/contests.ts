@@ -151,6 +151,50 @@ export const SERIES: SeriesInfo[] = [
 		data: bySeries.get('joi'),
 	},
 	{
+		key: 'boi',
+		page: 'contests/boi',
+		short: 'BOI',
+		name: { en: 'Baltic Olympiad in Informatics', vi: 'Olympic Tin học vùng Baltic' },
+		who: {
+			en: 'Secondary-school students from ten Baltic Sea countries (and guests), two days of three tasks; IOI-eligible contestants only.',
+			vi: 'Học sinh phổ thông mười nước quanh biển Baltic (và nước khách mời), hai ngày thi, mỗi ngày ba bài; thí sinh phải đủ điều kiện dự IOI.',
+		},
+		data: bySeries.get('boi'),
+	},
+	{
+		key: 'ceoi',
+		page: 'contests/ceoi',
+		short: 'CEOI',
+		name: { en: 'Central European Olympiad in Informatics', vi: 'Olympic Tin học Trung Âu' },
+		who: {
+			en: 'Secondary-school students from Central European countries, up to four per country: two five-hour days of three IOI-style tasks.',
+			vi: 'Học sinh phổ thông các nước Trung Âu, mỗi nước tối đa bốn em: hai ngày thi năm giờ, mỗi ngày ba bài kiểu IOI.',
+		},
+		data: bySeries.get('ceoi'),
+	},
+	{
+		key: 'egoi',
+		page: 'contests/egoi',
+		short: 'EGOI',
+		name: { en: "European Girls' Olympiad in Informatics", vi: 'Olympic Tin học Nữ sinh châu Âu' },
+		who: {
+			en: 'Young women up to 20 at secondary school, four per country from Europe and invited countries; two days of four tasks.',
+			vi: 'Nữ sinh phổ thông không quá 20 tuổi, mỗi nước bốn thí sinh, từ châu Âu và các nước được mời; hai ngày thi, mỗi ngày bốn bài.',
+		},
+		data: bySeries.get('egoi'),
+	},
+	{
+		key: 'ejoi',
+		page: 'contests/ejoi',
+		short: 'EJOI',
+		name: { en: 'European Junior Olympiad in Informatics', vi: 'Olympic Tin học Trẻ châu Âu' },
+		who: {
+			en: 'School students who turn at most 15 in the contest year, up to four per country in Europe; two days of three tasks.',
+			vi: 'Học sinh phổ thông đủ tối đa 15 tuổi trong năm thi, mỗi nước tối đa bốn thí sinh, các nước châu Âu; hai ngày thi, mỗi ngày ba bài.',
+		},
+		data: bySeries.get('ejoi'),
+	},
+	{
 		key: 'icpc-vn',
 		page: 'contests/icpc-vietnam',
 		short: 'ICPC VN',
