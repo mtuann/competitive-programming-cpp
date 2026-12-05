@@ -6,6 +6,7 @@ import { unified } from '@astrojs/markdown-remark';
 import svelte from '@astrojs/svelte';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
+import rehypeKatexNowrap from './src/lib/rehype-katex-nowrap.mjs';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 
@@ -222,7 +223,7 @@ export default defineConfig({
 	},
 	markdown: {
 		// Starlight and remark-math need the unified (remark/rehype) processor.
-		processor: unified({ remarkPlugins: [remarkMath], rehypePlugins: [[rehypeKatex, { strict: katexStrict }]] }),
+		processor: unified({ remarkPlugins: [remarkMath], rehypePlugins: [[rehypeKatex, { strict: katexStrict }], rehypeKatexNowrap] }),
 	},
 	vite: {
 		// templates/ and solutions/ live outside web/; pages import them as raw text.

@@ -306,6 +306,17 @@
 		padding-inline: 0.6rem;
 		font-size: var(--sl-text-xs);
 	}
+	/* Touch screens: 44 px buttons (Apple's comfort size) and a speed select of at least 32 px (WCAG 2.5.8: 24 px). */
+	@media (pointer: coarse) {
+		.transport button {
+			min-width: 2.75rem;
+			height: 2.75rem;
+		}
+		.speed select {
+			min-height: 2rem;
+			padding-inline: 0.3rem;
+		}
+	}
 	.transport button:disabled {
 		opacity: 0.4;
 		cursor: default;
