@@ -10,7 +10,8 @@ Rules (see web/src/lib/levels.json for the level definitions):
 - a page does not list itself, and a route is not both a prerequisite and related;
 - a translated twin (vi/topics/...) has the same level, prerequisites, related and pageType as its English page.
 - every topic page and area overview sits exactly once in the sidebar "Learn" group: the levels.json `sidebarGroups`
-  table names no missing page and no page twice, and a regrouped area lists all its pages (scripts/build_sidebar.py).
+  table names no missing page and no page twice, a regrouped area lists all its pages, and inside one group every
+  prerequisite comes before the page that needs it (scripts/build_sidebar.py).
 
 Page structure (web/src/lib/page-structure.json, docs/authoring/topic-review-standard), for pages whose English
 front matter has `review.status: reviewed` and a `pageType` (English page and its Vietnamese twin):

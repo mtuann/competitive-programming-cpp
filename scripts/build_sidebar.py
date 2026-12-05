@@ -8,12 +8,14 @@ edited by hand. This script rewrites:
 
 - the area overview (topics/<area>) when the group is a route area,
 - the topic pages of Levels 0-3 in learning order (or sub-groups, each in learning order),
-- a collapsed "Further (Level 4)" group with the Level 4 pages (per sub-group; a group may turn this off).
+- a collapsed "Further (Level 4)" group with the Level 4 pages (per sub-group; a group may turn this off with
+  `further: false`, and then the Level 4 pages close their group or sub-group).
 
 A topic page's sidebar group is its route area (topics/<area>/...) unless the web/src/lib/levels.json `sidebarGroups`
 table lists it in another group or in a sub-group; URLs never change. Groups follow `sidebarGroups.order`, then the
 remaining areas in `areaOrder`. The script fails when the table names a missing page, names a page twice, or leaves a
-page of a regrouped area out of its sub-groups; lint_topics.py runs the same check. A new page of an area that the
+page of a regrouped area out of its sub-groups, or puts a page before its prerequisite inside one group (for example
+a sub-group listed before the sub-group holding the prerequisite); lint_topics.py runs the same check. A new page of an area that the
 table does not regroup needs no entry.
 
 Learning order is the order of the homepage algorithm map (web/src/components/overview/algorithm-map.ts,
@@ -205,6 +207,14 @@ def build_learn_items(pages: list[dict], overviews: dict[str, str], table: dict,
     for r in list(by_route) + [f"topics/{a}" for a in overviews]:
         if counts.get(r, 0) != 1:
             errors.append(f"{r}: placed {counts.get(r, 0)} times in the Learn group (must be exactly once)")
+    # Inside one group, a prerequisite comes first (sub-groups are read in table order, so their order matters).
+    for group in items:
+        order = slugs(group["items"])
+        at = {s: i for i, s in enumerate(order)}
+        for s in order:
+            for q in by_route[s]["prerequisites"] if s in by_route else []:
+                if at.get(q, -1) > at[s]:
+                    errors.append(f"{s}: its prerequisite {q} comes later in the sidebar group {group['label']!r} (reorder the sub-groups in levels.json sidebarGroups)")
     return items, errors
 
 

@@ -71,6 +71,19 @@ class SidebarGroupsTests(unittest.TestCase):
         _, errors = build_learn_items(PAGES, OVERVIEWS, table, ORDER, [])
         self.assertTrue(any("topics/b" in e and "no sidebar group" in e for e in errors), errors)
 
+    def test_without_further_level_4_pages_close_their_sub_group(self) -> None:
+        table = {"order": ["a"], "groups": {"a": {"further": False, "subgroups": [{"label": "All", "routes": ["topics/a/deep", "topics/a/two", "topics/a/one"]}]}}}
+        items, errors = build_learn_items(PAGES, OVERVIEWS, table, ORDER, [])
+        self.assertEqual(errors, [])
+        box = items[0]["items"][1]
+        self.assertEqual(slugs(box["items"]), ["topics/a/one", "topics/a/two", "topics/a/deep"])
+        self.assertNotIn(FURTHER, [x["label"] for x in box["items"]])
+
+    def test_error_when_a_sub_group_comes_before_the_prerequisite(self) -> None:
+        table = {"order": ["a"], "groups": {"a": {"subgroups": [{"label": "Late", "routes": ["topics/a/two", "topics/a/deep"]}, {"label": "Early", "routes": ["topics/a/one"]}]}}}
+        _, errors = build_learn_items(PAGES, OVERVIEWS, table, ORDER, [])
+        self.assertTrue(any("topics/a/two: its prerequisite topics/a/one comes later" in e for e in errors), errors)
+
     def test_repository_table_places_every_page_once(self) -> None:
         self.assertEqual(sidebar_errors(), [])
 
