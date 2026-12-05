@@ -30,6 +30,7 @@ function katexStrict(code, msg) {
  * @type {Record<string, string>}
  */
 const SIDEBAR_VI = {
+	'C++ From Zero': 'C++ từ con số 0',
 	Learn: 'Học',
 	'Further (Level 4)': 'Đọc thêm (Level 4)',
 	Foundations: 'Nền tảng',
