@@ -3,13 +3,23 @@ name: External Link Check
 # Weekly check of the external links in the built site (scripts/check_external_links.py). Quiet by design: the
 # report goes to the job summary and an artifact; the job fails only for hard 404 / 410 / unknown-host answers on
 # hosts that are not in the script's skip list. Blocked (403, 429) and transient (timeouts, 5xx) links never fail it.
+#
+# It checks the site as deployed: the `github-pages` artifact of the latest successful pages.yml run (kept 8 days,
+# see retention-days there), which saves the ~7 min build. When that artifact is gone (no deploy for 8 days) or a
+# manual run asks for it, it builds the site as before.
 on:
   schedule:
     - cron: "17 3 * * 1" # Mondays 03:17 UTC
   workflow_dispatch:
+    inputs:
+      build:
+        description: "Build the site from this commit instead of using the last deployed one"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  actions: read # to find and download the last Pages artifact
 
 concurrency:
   group: link-check
@@ -28,7 +38,26 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Use the last deployed site
+        id: site
+        if: github.event.inputs.build != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          have=false
+          run_id=$(gh run list -R "$REPO" --workflow pages.yml --branch main --status success --limit 1 \
+            --json databaseId --jq '.[0].databaseId' 2>/dev/null || true)
+          if [ -n "$run_id" ] && gh run download "$run_id" -R "$REPO" -n github-pages -D "$RUNNER_TEMP/pages"; then
+            mkdir -p web/dist && tar -xf "$RUNNER_TEMP/pages/artifact.tar" -C web/dist && have=true
+            echo "Checked the site deployed by pages.yml run $run_id." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No Pages artifact available; building the site."
+          fi
+          echo "have=$have" >> "$GITHUB_OUTPUT"
+
       - name: Set up Node.js
+        if: steps.site.outputs.have != 'true'
         uses: actions/setup-node@v6
         with:
           node-version-file: web/.nvmrc
@@ -36,10 +65,12 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - name: Install site dependencies
+        if: steps.site.outputs.have != 'true'
         working-directory: web
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Build site
+        if: steps.site.outputs.have != 'true'
         working-directory: web
         run: npm run build
 

@@ -1,11 +1,17 @@
 name: C++ Compile And Sample Tests
 
+# Push / pull request: only the sources affected by the change (scripts/cpp_changed_targets.py: the changed files,
+# the owners of changed helpers and test folders, and everything that #includes a changed file), in 1-5 shards by
+# size. Full run (all ~2000 files, 5 shards): weekly, by hand, when the test runner or this workflow changes, or when
+# the base commit is unknown (new branch, force push). The weekly run catches what a diff cannot see, such as a new
+# g++ on the runner image.
 on:
   pull_request:
     paths:
       - "templates/**"
       - "solutions/**"
       - "scripts/run_cpp_tests.py"
+      - "scripts/cpp_changed_targets.py"
       - ".github/workflows/cpp-check.yml"
   push:
     branches:
@@ -14,22 +20,80 @@ on:
       - "templates/**"
       - "solutions/**"
       - "scripts/run_cpp_tests.py"
+      - "scripts/cpp_changed_targets.py"
       - ".github/workflows/cpp-check.yml"
+  schedule:
+    - cron: "41 2 * * 0" # Sundays 02:41 UTC, full run
   workflow_dispatch:
+    inputs:
+      full:
+        description: "Test every file (otherwise only files changed since the previous commit on this branch)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
+# Pull requests: a newer push replaces the older run (the diff is always against the base branch, so nothing is
+# lost). Pushes to main are NOT cancelled: each run tests only its own before..after diff, so cancelling one would
+# leave its files untested until the weekly full run.
+concurrency:
+  group: cpp-check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  cpp-check:
-    # Five shards in parallel (round-robin over the sorted file list, see run_cpp_tests.py --shard):
-    # about a fifth of the single-job time, and every file still runs once.
-    name: cpp-check (shard ${{ matrix.shard }}/5)
+  plan:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      total: ${{ steps.plan.outputs.total }}
+      targets: ${{ steps.plan.outputs.targets }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # the diff needs the base commit (repo is ~70 MB)
+
+      - name: Choose the files to test
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          FULL_INPUT: ${{ github.event.inputs.full }}
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          case "$EVENT" in
+            schedule) list=FULL ;;
+            workflow_dispatch)
+              if [ "$FULL_INPUT" = false ]; then list=$(python3 scripts/cpp_changed_targets.py HEAD~1 HEAD); else list=FULL; fi ;;
+            pull_request) list=$(python3 scripts/cpp_changed_targets.py "$(git merge-base "$PR_BASE" HEAD)" HEAD) ;;
+            *) list=$(python3 scripts/cpp_changed_targets.py "$BEFORE" HEAD) ;;
+          esac
+          if [ "$list" = FULL ]; then
+            total=5; targets=""
+            echo "Full run: every file in templates/ and solutions/, 5 shards." >> "$GITHUB_STEP_SUMMARY"
+          else
+            n=$(printf '%s\n' "$list" | grep -c . || true)
+            # about 60 files per shard (a full shard is ~400 files in ~6 min), at most 5 shards
+            total=$(( n == 0 ? 0 : (n + 59) / 60 )); if [ "$total" -gt 5 ]; then total=5; fi
+            targets=$(printf '%s\n' "$list" | tr '\n' ' ')
+            { echo "Changed-file run: $n files in $total shard(s)."; printf '%s\n' "$list" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          shards=$(python3 -c "import json,sys; print(json.dumps(list(range(1, int(sys.argv[1]) + 1))))" "$total")
+          { echo "shards=$shards"; echo "total=$total"; echo "targets=$targets"; } >> "$GITHUB_OUTPUT"
+
+  cpp-check:
+    needs: plan
+    if: needs.plan.outputs.total != '0'
+    # Round-robin over the sorted file list (run_cpp_tests.py --shard): the shards together run every file once.
+    name: cpp-check (shard ${{ matrix.shard }}/${{ needs.plan.outputs.total }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -42,7 +106,13 @@ jobs:
       - name: Show compiler
         run: g++ --version
 
-      - name: Compile everything with sanitizers and run sample tests
+      # No ccache: run_cpp_tests.py compiles and links each file in one g++ call, which ccache does not cache, and
+      # most of a shard's time is running sample and stress tests, not compiling.
+      - name: Compile with sanitizers and run sample and stress tests
         env:
           CXX: g++
-        run: python scripts/run_cpp_tests.py --shard ${{ matrix.shard }}/5
+          TARGETS: ${{ needs.plan.outputs.targets }}
+        # $TARGETS is unquoted on purpose: a space-separated list of paths (none contain spaces); empty = everything.
+        run: |
+          # shellcheck disable=SC2086
+          python scripts/run_cpp_tests.py $TARGETS --shard ${{ matrix.shard }}/${{ needs.plan.outputs.total }}

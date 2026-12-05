@@ -1,5 +1,7 @@
 name: Web (Astro) Build And Tests
 
+# Same checks as pages.yml (checks + build without the deploy) for site-revamp and pull requests. A push to main is
+# checked by pages.yml only. Pull requests also cover catalog-validation.yml (its paths are a subset of these).
 on:
   pull_request:
     paths:
@@ -7,13 +9,15 @@ on:
       - "templates/**"
       - "solutions/**"
       - "data/**"
+      - "tests/**"
+      - "scripts/generate_problem_catalog.py"
       - "scripts/translation_status.py"
       - "scripts/lint_topics.py"
       - "scripts/build_sidebar.py"
       - "scripts/review_status.py"
       - "scripts/check_internal_links.py"
+      - "scripts/perf_budget.py"
       - ".github/workflows/web-check.yml"
-  # main is checked by pages.yml (checks job + the deploy build), so a push to main does not build the site twice.
   push:
     branches:
       - site-revamp
@@ -22,26 +26,69 @@ on:
       - "templates/**"
       - "solutions/**"
       - "data/**"
+      - "tests/**"
+      - "scripts/generate_problem_catalog.py"
       - "scripts/translation_status.py"
       - "scripts/lint_topics.py"
       - "scripts/build_sidebar.py"
       - "scripts/review_status.py"
       - "scripts/check_internal_links.py"
+      - "scripts/perf_budget.py"
       - ".github/workflows/web-check.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Quick successive pushes: a newer run cancels the older one (every run checks the whole tree, so nothing is lost).
+concurrency:
+  group: web-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  web:
+  # The deploy flow pushes the same commit to main first (pages.yml checks and builds it there) and then to
+  # site-revamp. When the pushed commit is already on main (identical, or main is ahead of it), every check below
+  # has run or is running in pages.yml for that commit or a descendant, so this run stops here (about 10 s).
+  # Push to main BEFORE site-revamp; in the other order the commit is not on main yet and this run does everything.
+  gate:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
+    timeout-minutes: 3
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - name: Is this commit already on main?
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          run=true
+          if [ "$EVENT" = push ]; then
+            # compare/main...SHA: "identical" = SHA is main, "behind" = SHA is an ancestor of main
+            status=$(gh api "repos/$REPO/compare/main...$SHA" --jq .status 2>/dev/null || echo unknown)
+            echo "compare main...$SHA: $status"
+            if [ "$status" = identical ] || [ "$status" = behind ]; then
+              run=false
+              echo "Commit $SHA is already on main: checked by Deploy GitHub Pages (pages.yml); skipping." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  checks:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
 
       - name: Set up Node.js
         uses: actions/setup-node@v6
@@ -50,44 +97,82 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Set up Python (translation status)
+      - name: Catalog in sync, catalog and sidebar unit tests, topic lint, sidebar check
+        run: |
+          python3 scripts/generate_problem_catalog.py --check
+          python3 -m unittest discover -s tests -p "test_*.py"
+          python3 scripts/lint_topics.py --strict
+          python3 scripts/build_sidebar.py --check
+
+      - name: Install site dependencies
+        working-directory: web
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      # See pages.yml for what each check protects and why they can run side by side.
+      - name: Visualizer tests, type check, MDX check (in parallel)
+        working-directory: web
+        run: |
+          run() { local name=$1; shift; "$@" >"$RUNNER_TEMP/$name.log" 2>&1 && rc=0 || rc=$?; echo "$rc" >"$RUNNER_TEMP/$name.rc"; }
+          run vitest npm test &
+          run typecheck npm run check &
+          run mdx npm run check:mdx &
+          wait
+          fail=0
+          for name in vitest typecheck mdx; do
+            rc=$(cat "$RUNNER_TEMP/$name.rc")
+            echo "::group::$name (exit $rc)"; cat "$RUNNER_TEMP/$name.log"; echo "::endgroup::"
+            if [ "$rc" != 0 ]; then echo "::error title=$name failed::see the $name group above"; fail=1; fi
+          done
+          exit $fail
+
+      - name: Translation and review status
+        run: |
+          { echo '```'; python3 scripts/translation_status.py; python3 scripts/review_status.py; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  # Runs next to `checks`. Set the repository variable WEB_CHECK_BUILD to "false" to skip it (the site is then
+  # built only by pages.yml at deploy time, and a build error shows up there and blocks that deploy).
+  build:
+    needs: gate
+    if: needs.gate.outputs.run == 'true' && vars.WEB_CHECK_BUILD != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Python
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
 
-      - name: Topic levels and prerequisites (DAG, level order, existing routes)
-        working-directory: .
-        run: python3 scripts/lint_topics.py --strict
+      - name: Install site dependencies
+        working-directory: web
+        run: npm ci --prefer-offline --no-audit --no-fund
 
-      - name: Sidebar "Learn" group matches topic levels and prerequisites
-        working-directory: .
-        run: python3 scripts/build_sidebar.py --check
+      # PLACEHOLDER: same Astro/Vite cache restore as in pages.yml (after npm ci), once it is enabled there.
 
-      - name: Visualizer model tests
-        run: npm test
-
-      - name: Type check
-        run: npm run check
-
-      # About 15 s. Compiles every MDX page and reports every parse error and every {expression} that reads an
-      # undeclared name, all at once (the build stops at the first one).
-      - name: MDX pages compile
-        run: npm run check:mdx
-
-      - name: Build
+      - name: Build site (Astro + Starlight)
+        working-directory: web
         run: npm run build
 
-      # About 10 s. Every in-site link and #anchor in page bodies must resolve in the build (the Starlight link
-      # validator does not check relative links); fails on any broken one.
-      - name: Internal links and anchors
-        working-directory: .
-        run: python3 scripts/check_internal_links.py --dist web/dist --summary "$GITHUB_STEP_SUMMARY"
-
-      - name: Translation and review status
-        working-directory: .
+      - name: Performance budget and internal links (in parallel)
         run: |
-          python3 scripts/translation_status.py
-          python3 scripts/review_status.py
+          run() { local name=$1; shift; "$@" >"$RUNNER_TEMP/$name.log" 2>&1 && rc=0 || rc=$?; echo "$rc" >"$RUNNER_TEMP/$name.rc"; }
+          run perf python3 scripts/perf_budget.py --dist web/dist --summary "$RUNNER_TEMP/perf.md" &
+          run links python3 scripts/check_internal_links.py --dist web/dist --summary "$RUNNER_TEMP/links.md" &
+          wait
+          fail=0
+          for name in perf links; do
+            rc=$(cat "$RUNNER_TEMP/$name.rc")
+            echo "::group::$name (exit $rc)"; cat "$RUNNER_TEMP/$name.log"; echo "::endgroup::"
+            if [ -f "$RUNNER_TEMP/$name.md" ]; then cat "$RUNNER_TEMP/$name.md" >> "$GITHUB_STEP_SUMMARY"; fi
+            if [ "$rc" != 0 ]; then echo "::error title=$name failed::see the $name group above"; fail=1; fi
+          done
+          exit $fail

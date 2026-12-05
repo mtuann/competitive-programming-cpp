@@ -16,11 +16,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Runs next to `build` (about a minute, well under the build), and `deploy` waits for both: a commit that fails a
-  # check is never deployed. These are the checks of web-check.yml minus its build, which `build` already does;
-  # web-check.yml therefore runs only for site-revamp and pull requests.
+  # Runs next to `build` (about 1.5 min, well under the build), and `deploy` waits for both: a commit that fails a
+  # check is never deployed. Same checks as web-check.yml's `checks` job; a push to main is checked only here, and
+  # catalog-validation.yml no longer runs on main (its unit tests and catalog check are in this job).
   checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -37,47 +38,55 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Catalog sources valid and generated catalogs in sync
+      # About 5 s together, so they run first and fail fast. `--check` validates the catalog sources before it
+      # regenerates (the separate --validate-only call was a repeat of the same validation).
+      - name: Catalog in sync, catalog and sidebar unit tests, topic lint, sidebar check
         run: |
-          python3 scripts/generate_problem_catalog.py --validate-only
           python3 scripts/generate_problem_catalog.py --check
-
-      - name: Topic levels and prerequisites (DAG, level order, existing routes)
-        run: python3 scripts/lint_topics.py --strict
-
-      - name: Sidebar "Learn" group matches topic levels and prerequisites
-        run: python3 scripts/build_sidebar.py --check
+          python3 -m unittest discover -s tests -p "test_*.py"
+          python3 scripts/lint_topics.py --strict
+          python3 scripts/build_sidebar.py --check
 
       - name: Install site dependencies
         working-directory: web
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --no-fund
 
-      - name: Visualizer model tests
+      # The three Node checks are independent and mostly single-threaded (vitest uses cpus-1 workers), so they run
+      # side by side on the 4 vCPU runner: about max(55, 46, 45) s plus contention instead of 2.4 min in a row.
+      # Each log is printed in its own group; the step fails if any of them failed.
+      #   npm test        visualizer model tests (vitest), not exercised by the build
+      #   npm run check   astro check + svelte-check: TypeScript errors, which the build (esbuild) does not report
+      #   check:mdx       every MDX parse error at once, plus checks the build never fails on: {expr} inside $math$,
+      #                   tabs and control characters from lost backslashes
+      - name: Visualizer tests, type check, MDX check (in parallel)
         working-directory: web
-        run: npm test
+        run: |
+          run() { local name=$1; shift; "$@" >"$RUNNER_TEMP/$name.log" 2>&1 && rc=0 || rc=$?; echo "$rc" >"$RUNNER_TEMP/$name.rc"; }
+          run vitest npm test &
+          run typecheck npm run check &
+          run mdx npm run check:mdx &
+          wait
+          fail=0
+          for name in vitest typecheck mdx; do
+            rc=$(cat "$RUNNER_TEMP/$name.rc")
+            echo "::group::$name (exit $rc)"; cat "$RUNNER_TEMP/$name.log"; echo "::endgroup::"
+            if [ "$rc" != 0 ]; then echo "::error title=$name failed::see the $name group above"; fail=1; fi
+          done
+          exit $fail
 
-      - name: Type check
-        working-directory: web
-        run: npm run check
-
-      # About 15 s. Compiles every MDX page and reports every parse error and every {expression} that reads an
-      # undeclared name, all at once (the build stops at the first one).
-      - name: MDX pages compile
-        working-directory: web
-        run: npm run check:mdx
-
+      # Informational (both scripts exit 0); the report goes to the job summary instead of the log.
       - name: Translation and review status
         run: |
-          python3 scripts/translation_status.py
-          python3 scripts/review_status.py
+          { echo '```'; python3 scripts/translation_status.py; python3 scripts/review_status.py; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          # full history so Starlight's "last updated" dates come from git
+          # full history so Starlight's "last updated" dates come from git (repo is ~70 MB, a few seconds)
           fetch-depth: 0
 
       - name: Set up Python
@@ -99,29 +108,57 @@ jobs:
 
       - name: Install site dependencies
         working-directory: web
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      # PLACEHOLDER (build-cache work in progress, not enabled): restore Astro/Vite caches here. It must come AFTER
+      # `npm ci`, which deletes node_modules (and so web/node_modules/.astro). Caches saved on main are visible to
+      # site-revamp and pull requests, not the other way round. Enable only once the build-profiling report says
+      # which directories are safe to reuse (content-layer data store, optimized images, Shiki/expressive-code).
+      #
+      # - name: Restore Astro build cache
+      #   uses: actions/cache@v4
+      #   with:
+      #     path: |
+      #       web/node_modules/.astro
+      #       web/node_modules/.vite
+      #     key: astro-${{ runner.os }}-${{ hashFiles('web/package-lock.json', 'web/astro.config.mjs', 'web/ec.config.mjs') }}-${{ github.sha }}
+      #     restore-keys: |
+      #       astro-${{ runner.os }}-${{ hashFiles('web/package-lock.json', 'web/astro.config.mjs', 'web/ec.config.mjs') }}-
 
       - name: Build site (Astro + Starlight)
         working-directory: web
         run: npm run build
 
-      # About 5-10 s. Fails if a page's gzip HTML or JS grows past the budgets in the script (today's maxima plus a
-      # margin); the size distribution and worst pages go to the job summary.
-      - name: Performance budget (gzip HTML and JS per page)
-        run: python3 scripts/perf_budget.py --dist web/dist --summary "$GITHUB_STEP_SUMMARY"
-
-      # Every in-site link and #anchor in page bodies must resolve; a broken one stops the deploy.
-      - name: Internal links and anchors
-        run: python3 scripts/check_internal_links.py --dist web/dist --summary "$GITHUB_STEP_SUMMARY"
+      # Both read web/dist only, so they run side by side.
+      #   perf_budget.py         fails if a page's gzip HTML or JS grows past the budgets in the script
+      #   check_internal_links   every in-site link and #anchor in page bodies must resolve (the Starlight link
+      #                          validator does not check relative links); a broken one stops the deploy
+      - name: Performance budget and internal links (in parallel)
+        run: |
+          run() { local name=$1; shift; "$@" >"$RUNNER_TEMP/$name.log" 2>&1 && rc=0 || rc=$?; echo "$rc" >"$RUNNER_TEMP/$name.rc"; }
+          run perf python3 scripts/perf_budget.py --dist web/dist --summary "$RUNNER_TEMP/perf.md" &
+          run links python3 scripts/check_internal_links.py --dist web/dist --summary "$RUNNER_TEMP/links.md" &
+          wait
+          fail=0
+          for name in perf links; do
+            rc=$(cat "$RUNNER_TEMP/$name.rc")
+            echo "::group::$name (exit $rc)"; cat "$RUNNER_TEMP/$name.log"; echo "::endgroup::"
+            if [ -f "$RUNNER_TEMP/$name.md" ]; then cat "$RUNNER_TEMP/$name.md" >> "$GITHUB_STEP_SUMMARY"; fi
+            if [ "$rc" != 0 ]; then echo "::error title=$name failed::see the $name group above"; fail=1; fi
+          done
+          exit $fail
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist
+          # kept 8 days (default 1) so the weekly link-check.yml can check the deployed site without rebuilding it
+          retention-days: 8
 
   deploy:
     needs: [checks, build]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
