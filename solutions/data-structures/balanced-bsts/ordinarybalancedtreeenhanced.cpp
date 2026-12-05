@@ -163,7 +163,7 @@ int read_char() {
     return buf[buf_pos++];
 }
 
-long long read_int() {  // the input has up to 2.2 * 10^6 numbers: read them in blocks
+long long read_int() {  // the input has up to 2.1 * 10^6 numbers: read them in blocks
     int c = read_char();
     while (c != '-' && (c < '0' || c > '9')) c = read_char();
     bool neg = c == '-';

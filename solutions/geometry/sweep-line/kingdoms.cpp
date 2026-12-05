@@ -1,7 +1,8 @@
 // Problem: KINGDOMS - VM 10 Bài 14 - KINGDOMS
 // Judge: VNOJ
 // Source URL: https://oj.vnoi.info/problem/kingdoms
-// Mirror URL: https://oj.vnoi.info/problem/kingdoms
+// Legacy URL: https://vn.spoj.com/problems/KINGDOMS/ (offline)
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/geometry/sweep-line/kingdoms/
 // Topic: geometry, sweep line
 // Idea: sweep by x; active convex polygons form a laminar family of vertical
 // intervals. Order active kingdoms by their lower boundary, take the predecessor

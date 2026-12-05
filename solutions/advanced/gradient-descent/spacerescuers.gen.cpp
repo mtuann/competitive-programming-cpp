@@ -100,6 +100,7 @@ int main(int argc, char** argv) {
             if (kind == 2) y = 2 * x, z = -x;  // collinear (may give fewer distinct points)
             add(x, y, z);
             if (kind == 2 && (int)v.size() >= 2 * r + 1) break;
+            if (kind == 1 && (int)v.size() >= (2 * r + 1) * (2 * r + 1)) break;  // r = 1: only 9 points in the plane
         }
     }
     print(v);

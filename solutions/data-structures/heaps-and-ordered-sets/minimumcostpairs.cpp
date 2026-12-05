@@ -5,7 +5,7 @@
 // n numbers; a pair (a, b) costs |a - b|; for every k = 1..floor(n/2) print the minimum total cost of k disjoint pairs.
 // Limits: 2 <= n <= 2e5, 1 <= x_i <= 1e9.
 // Sort: some optimal k pairs are k neighbors in sorted order (uncross and shrink pairs), so the answer is the minimum sum
-// of k pairwise non-adjacent gaps d_i = x_{i+1} - x_i. Greedy with regret on the gaps (negated: the template maximizes):
+// of k pairwise non-adjacent gaps d_i = x_{i+1} - x_i. Greedy with regret on the gaps (smallest first, as in the template):
 // take the smallest gap, replace it and its two neighbors by one node "left + right - taken".
 // Complexity: O(n log n) time, O(n) memory.
 // Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/heaps-and-ordered-sets/#greedy-with-regret-k-non-adjacent-items

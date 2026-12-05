@@ -1,6 +1,6 @@
 // Problem: Heidi and Library (easy)
 // Judge: Codeforces
-// Source URL: https://codeforces.com/problemset/problem/802/A1
+// Source URL: https://codeforces.com/problemset/problem/802/A
 // Topic: online algorithms, offline paging (Belady)
 // Page: https://mtuann.github.io/competitive-programming-cpp/topics/advanced/online-algorithms/
 // Idea: buying a book = a page fault of a cache of k books that starts empty. The whole request sequence is known,

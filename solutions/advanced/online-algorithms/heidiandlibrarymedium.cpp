@@ -1,6 +1,6 @@
 // Problem: Heidi and Library (medium)
 // Judge: Codeforces
-// Source URL: https://codeforces.com/problemset/problem/802/A2
+// Source URL: https://codeforces.com/problemset/problem/802/B
 // Topic: online algorithms, offline paging (Belady)
 // Page: https://mtuann.github.io/competitive-programming-cpp/topics/advanced/online-algorithms/
 // Idea: the easy version with n, k <= 400000: Belady's rule (evict the book requested furthest in the future) with

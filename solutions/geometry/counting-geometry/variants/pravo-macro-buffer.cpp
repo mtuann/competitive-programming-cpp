@@ -1,7 +1,8 @@
 // Problem: PRAVO - Tam giac vuong
 // Judge: VN SPOJ
 // Source URL: https://vn.spoj.com/problems/PRAVO/
-// Source contest: Croatian Open 2007
+// Source contest: COCI 2007/2008, contest 2, task 6 (PRAVOKUTNI)
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/geometry/counting-geometry/pravo/
 // Topic: Geometry / counting right triangles
 // Idea: same O(n^2 log n) direction-counting solution, with macro-style buffered input
 

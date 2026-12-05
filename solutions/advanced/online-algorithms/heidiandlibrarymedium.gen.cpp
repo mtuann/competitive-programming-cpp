@@ -1,4 +1,4 @@
-// Test generator for Codeforces 802A2 Heidi and Library (medium): 1 <= n, k <= 400000, 1 <= a_i <= n.
+// Test generator for Codeforces 802B Heidi and Library (medium): 1 <= n, k <= 400000, 1 <= a_i <= n.
 // Prints "n k", then a_1..a_n.
 // Usage: ./gen <seed> [small|edge|max]   (default small).
 //   small  n <= 10, k <= n + 1, books from a small range (many repeats)

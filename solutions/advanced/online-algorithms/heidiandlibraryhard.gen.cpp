@@ -1,4 +1,4 @@
-// Test generator for Codeforces 802A3 Heidi and Library (hard): 1 <= n, k <= 80, 1 <= a_i <= n, 0 <= c_i <= 1e6.
+// Test generator for Codeforces 802C Heidi and Library (hard): 1 <= n, k <= 80, 1 <= a_i <= n, 0 <= c_i <= 1e6.
 // Prints "n k", then a_1..a_n, then c_1..c_n (c_b is the price of book b).
 // Usage: ./gen <seed> [small|edge|max]   (default small).
 //   small  n <= 10, k <= n + 1, books from a small range, prices 0..10 (zeros and ties)

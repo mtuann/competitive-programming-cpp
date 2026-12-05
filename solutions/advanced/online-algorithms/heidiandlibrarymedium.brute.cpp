@@ -1,4 +1,4 @@
-// Brute force for Codeforces 802A1 / 802A2 Heidi and Library: a DP over every possible library content (a bitmask
+// Brute force for Codeforces 802A / 802B Heidi and Library: a DP over every possible library content (a bitmask
 // of the books, n <= 12). Before day i Heidi may keep ANY subset of the books she has (throwing books away freely,
 // not only on a fault and not only the furthest one) and must hold a_i, paying 1 if she did not have it.
 #include <algorithm>

@@ -1,7 +1,8 @@
 // Problem: VOTELPH - Bà Nà
 // Judge: VNOJ
 // Source URL: https://oj.vnoi.info/problem/votelph
-// Mirror URL: https://oj.vnoi.info/problem/votelph
+// Legacy URL: https://vn.spoj.com/problems/VOTELPH/ (offline)
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/geometry/sweep-line/votelph/
 // Topic: geometry, offline queries, interval maximum
 // Idea: for one parabola, the maximum on [L, R] is at clip(vertex, [L, R]).
 // Split all parabolas by whether their vertex lies left of L, inside [L, R], or

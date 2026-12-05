@@ -1,7 +1,8 @@
 // Problem: MTREECOL - Color a tree
 // Judge: VNOJ
 // Source URL: https://oj.vnoi.info/problem/mtreecol
-// Mirror URL: https://oj.vnoi.info/problem/mtreecol
+// Legacy URL: https://vn.spoj.com/problems/MTREECOL/ (offline); same task: POJ 2054 Color a Tree
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/trees/mtreecol/
 // Topic: trees, greedy scheduling, precedence constraints
 // Idea: contract the tree bottom-up. For any active non-root component X with
 // total weight W(X) and size S(X), its whole block should be scheduled before

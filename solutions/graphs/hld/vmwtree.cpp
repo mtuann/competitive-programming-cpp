@@ -12,11 +12,12 @@ using namespace std;
 Problem: VMWTREE - Lại là cây khung
 Judge: VNOJ
 URL: https://oj.vnoi.info/problem/vmwtree
-Mirror: https://oj.vnoi.info/problem/vmwtree
+Legacy URL: https://vn.spoj.com/problems/VMWTREE/ (offline)
+Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/hld/vmwtree/
 Topic: Trees, heavy-light decomposition, implicit treap
 
 Key idea:
-- reverse the tree path into O(log N) heavy-chain intervals
+- decompose the tree path into O(log V) heavy-chain intervals
 - each chain is stored as an implicit treap in top-to-bottom order
 - query min/max by splitting the needed interval
 - reverse a path by extracting all path pieces in path order, concatenating them,

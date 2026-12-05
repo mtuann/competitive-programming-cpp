@@ -1,6 +1,6 @@
 // Problem: Heidi and Library (hard)
 // Judge: Codeforces
-// Source URL: https://codeforces.com/problemset/problem/802/A3
+// Source URL: https://codeforces.com/problemset/problem/802/C
 // Topic: online algorithms, weighted offline paging as min-cost flow
 // Page: https://mtuann.github.io/competitive-programming-cpp/topics/advanced/online-algorithms/
 // Idea: pay c[a_i] for every request, then refund c[a_i] whenever the book is KEPT from request i to its next

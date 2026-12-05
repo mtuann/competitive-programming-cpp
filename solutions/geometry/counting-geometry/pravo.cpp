@@ -1,7 +1,7 @@
 // Problem: PRAVO - Tam giac vuong
 // Judge: VN SPOJ
 // Source URL: https://vn.spoj.com/problems/PRAVO/
-// Source contest: Croatian Open 2007
+// Source contest: COCI 2007/2008, contest 2, task 6 (PRAVOKUTNI)
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/geometry/counting-geometry/pravo/
 // Topic: https://mtuann.github.io/competitive-programming-cpp/topics/geometry/counting-geometry/
 // 3 <= n <= 1500 distinct points, |x|, |y| <= 1e9; count the right triangles. For each point as the right-angle

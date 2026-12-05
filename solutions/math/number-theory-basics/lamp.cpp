@@ -1,7 +1,8 @@
 // Problem: LAMP - Dàn đèn màu
 // Judge: VNOJ
 // Source URL: https://oj.vnoi.info/problem/lamp
-// Mirror URL: https://oj.vnoi.info/problem/lamp
+// Legacy URL: https://vn.spoj.com/problems/LAMP/ (offline)
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/number-theory-basics/lamp/
 // Topic: number theory, densities, exact fractions
 // Idea: the final color of lamp x is the last button i such that p_i divides x,
 // so color i has density 1/p_i * product_{j>i}(1 - 1/p_j). The formula is exact

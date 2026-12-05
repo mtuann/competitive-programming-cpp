@@ -3,7 +3,7 @@
 // Usage: ./gen <seed> [small|edge|max]   (default small).
 //   small  B <= 12, q <= 8, d <= 30
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
-//   max    B up to 1e9, q = 1e5, d up to 1e9 (the answer 2B - 1 needs 64-bit integers)
+//   max    B up to 1e9, q = 1e5, d up to 1e9 (2B - 1 fits in int, but the product 2 * B does not)
 // Edge cases:
 //   1. the sample: B = 5, d = 1 4 5 10
 //   2. B = 1: buy on day 1, ratio 1/1
