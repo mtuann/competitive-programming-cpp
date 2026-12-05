@@ -16,6 +16,10 @@ async def main():
                     await pg.goto(URL,wait_until='networkidle',timeout=120000)
                     svg=pg.locator('.tcity:not(.is-compact) svg').first
                     await svg.scroll_into_view_if_needed(); await pg.wait_for_timeout(10000)
+                    # Guard: a dev-server error page must never be saved as the city (it once was, 2026-12-05).
+                    shapes=await svg.locator('a').count()  # one link per topic floor
+                    if await pg.locator('vite-error-overlay, astro-dev-toolbar-error').count() or shapes < 100:
+                        raise RuntimeError(f'city not rendered ({shapes} topic links); is the dev server healthy?')
                     await pg.mouse.move(0,0)
                     im=Image.open(io.BytesIO(await svg.screenshot())).convert('RGB')
                     h=round(im.height*1600/im.width)
