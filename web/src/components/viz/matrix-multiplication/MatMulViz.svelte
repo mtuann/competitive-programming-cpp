@@ -1,5 +1,6 @@
 <script lang="ts">
 	/** Visualizer of the Matrix Multiplication page: mat_mul (i-k-j) or mat_mul_naive (i-j-k) on a small product. */
+	import { untrack } from 'svelte';
 	import { collect, type Lang } from '../kit/types';
 	import { playerLabels } from '../kit/labels';
 	import DpTable from '../engines/dp-table/DpTable.svelte';
@@ -32,7 +33,8 @@
 
 	let raw = $state(EX);
 	let input = $state(EX);
-	let order = $state<Order>(startOrder);
+	// The prop only seeds the select; later prop changes are not followed.
+	let order = $state<Order>(untrack(() => startOrder));
 	let error = $state(false);
 
 	const parsed = $derived(parseInput(input) ?? EXAMPLE);
