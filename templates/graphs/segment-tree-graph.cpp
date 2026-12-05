@@ -14,7 +14,7 @@
 // Demo input: Codeforces 786B Legacy: n q s, then q plans "1 v u w", "2 v l r w" (v -> [l, r]), "3 v l r w" ([l, r] -> v).
 // Demo output: the cheapest cost from s to every planet 1..n on one line, -1 = unreachable.
 // Links:
-//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/shortest-paths/
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/segment-tree-graph/
 //   Notebook: https://mtuann.github.io/competitive-programming-cpp/notebook/graph-cheatsheet/
 
 #include <deque>

@@ -1,0 +1,561 @@
+---
+title: "Parallel Binary Search"
+description: "Parallel binary search: when many queries each ask for the first moment a monotone condition becomes true, run all their binary searches together, one sweep over the events per round, about log2(T) rounds. New Roads Queries worked by hand, the invariant and its proof, the template with a counting sort per round, a stress-tested kit; Going Deeper: Meteors, k-th smallest by value, several conditions per query, and the recursive form (overall binary search)."
+level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 35
+fullMinutes: 60
+prerequisites:
+  - topics/foundations/patterns/binary-search
+  - topics/data-structures/dsu
+  - topics/data-structures/offline-tricks
+related:
+  - topics/data-structures/kruskal-reconstruction-tree
+  - topics/data-structures/fenwick-tree
+  - topics/data-structures/dsu-rollback
+  - topics/data-structures/cdq-divide-and-conquer
+  - topics/data-structures/persistent-data-structures
+  - topics/advanced/parallel-algorithms
+templates:
+  - templates/data-structures/parallel-binary-search.cpp
+review:
+  status: reviewed
+  date: "2026-12-05"
+  notes: "Split from Offline Tricks (org survey B2, approved 2026-12-05): the Going Deeper H2 'Parallel Binary Search' of data-structures/offline-tricks became this page; Offline Tricks keeps a one-paragraph summary under the same heading, so its #parallel-binary-search anchor still works. Nothing dropped (old -> new): intro (moments, monotone conditions, one search per query rebuilds the state) -> intro and From Brute Force; New Roads Queries statement, sample and hand check -> Motivating Problem; notation, brute force (4e10) and one search per query (7.2e11) -> From Brute Force; the observation and the round pseudocode -> The Idea; overview figure (round 1) -> The Idea; rounds 2, 3 and done -> Worked Example; Try It with checks 2 and 3 -> Guided Exercise (check 1 added: the order of the checks inside a bucket); invariant proof and the non-monotone counterexample -> Why It Works; cost formula and the 1.1e7 / 8 MB numbers -> How Far It Scales (table added: n = 1e3..2e5); template walkthrough -> The Template; full solution -> Full Solution; kit row, the injected bugs (lo = 0, no reset, hi = m) and the max shapes -> Common Mistakes 1-3 and Generate Tests And Compare; Meteors (with the overflow pitfall), k-th smallest by value, VOSPLAY, the recursive form, the reset pitfall -> Variants; Check Yourself 7 of Offline Tricks (no reset) -> Check Yourself 2; ladder entries New Roads Queries, VOSPLAY, METEORS, Stamp Rally, CF 1706E and their hints -> the ladder here; the 60-minute PBS half of the extra lesson -> TeacherNote; history (Meteors, 整体二分, OI Wiki) -> Connections And History; references VNOI Wiki, AlgoWiki, OI Wiki -> References. New: At A Glance, Before You Start, Can you start?, key terms, How Far It Scales table, mistakes 4 (printing T + 1) and 5 (bucket of a closed query), Variant Chooser, recognition exercise. Ladder additions: CF 484E Sign on Fence (rating 2500 from the Codeforces API; statement read through the Luogu mirror CF484E, Codeforces blocks scripts), JOI Spring Camp 2023 Two Currencies (statement read on AtCoder joisp2023_a; its official review names 並列二分探索); CF 1706E statement re-read through the Luogu mirror (2026-12-05), rating 2300 from the API. Figure plan: overview yes (round 1), step figures 3 (rounds 2, 3, done; viz/offline-tricks/figures.ts pbsSteps, numbers asserted in pbs-krt.test.ts), visualizer yes (PbsViz on the array-pointers engine, the template's own loop). Kit: newroadsqueries (brute rebuilds the components per day, 7 edge cases, 3 max shapes), template test parallel-binary-search.test.cpp; both unchanged in place. Tiers: Codeforces ratings with the site rule (below 1400 / 1400-1900 / above 1900); other judges by fit (direct use / one twist / combined with another structure). Open questions: none new; the VOSPLAY summary was verified on VNOJ 2026-12-03."
+---
+
+import ArrayPointersFrame from '~/components/viz/engines/array-pointers/ArrayPointersFrame.svelte';
+import { pbsSteps } from '~/components/viz/offline-tricks/figures';
+import { pbsDemo } from '~/components/viz/offline-tricks/pbs';
+import PbsViz from '~/components/viz/offline-tricks/PbsViz.svelte';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+import BugBadge from '~/components/visual/bug-zoo/BugBadge.astro';
+import ExpectReality from '~/components/visual/expect-reality/ExpectReality.astro';
+import MemoryHook from '~/components/visual/memory-hook/MemoryHook.astro';
+import WillItPass from '~/components/visual/speedometer/WillItPass.astro';
+
+export const P = pbsSteps();
+
+*Core route (35 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (60 min):* the whole page.
+
+Some queries do not ask for a value but for a **moment**: "after how many days are `a` and `b` connected for the first time?". The events happen in a fixed order, and each query's condition is **monotone** in time: false, …, false, true, true, … One binary search per query would rebuild the state for every test. **Parallel binary search** runs all these binary searches together: in each round it sweeps the events once and tests every query at its own middle.
+
+## At A Glance
+
+- **Use when:** `T` events happen in a fixed order (roads built one per day, range additions one per shower, values switched on in sorted order), `q` independent queries each ask "**the first moment** (after how many events) my condition holds", the condition can only switch from false to true, and one sweep over the events with a cheap structure (a DSU, a Fenwick tree) can test a query at the current moment. Cues: "for each query, the earliest day / update / shower after which …", "print `-1` if it never happens", $T, q \le 2 \cdot 10^5$ or $3 \cdot 10^5$, all queries in the input.
+- **Do not use when:**
+  - there is only **one** query: a plain [binary search on the answer](../../foundations/patterns/binary-search/) with a fresh state per test is simpler;
+  - the condition is **not monotone** in time (true, false, true): the binary search returns any switching point ([counterexample](#counterexample-a-condition-that-is-not-monotone));
+  - the queries are **online** (decoded with the previous answer): no batching is possible; for connectivity moments use the [Kruskal reconstruction tree](../kruskal-reconstruction-tree/), which answers online;
+  - every query needs the state at **its own** key and one sorted sweep answers them all (the moment is known, only the value is asked): a single [offline sweep](../offline-tricks/) is enough, no binary search.
+- **Key idea:** keep for each query an interval `(lo, hi]` that contains its answer; in each round, bucket the open queries by their middle, rebuild the state from zero, apply the events in order, and test each query when the sweep reaches its middle. All intervals halve in the same round.
+- **Complexity:** $\lceil \log_2(T + 2) \rceil$ rounds, each `O(reset + T · apply + q · check + T + q)` time; `O(T + q)` extra memory (New Roads Queries: about $1.1 \cdot 10^7$ DSU steps and 8 MB of memory at $2 \cdot 10^5$, [numbers](#how-far-it-scales)).
+- **Template:** [parallel-binary-search.cpp](#the-template): `parallel_binary_search(q, T, reset, apply, check)`. **Convention:** events numbered `1..T` in order; moment `t` = after events `1..t` (`t = 0`: none); the `first_true` interval `(lo, hi]` starts as `(−1, T + 1]`, and the answer `T + 1` means "never"; query ids `0..q-1` in input order; cities `1..n` in the DSU.
+- **Main trap:** not resetting the state at the start of every round, starting `lo` at `0` (then moment 0 is never tested), and no virtual "never" moment ([Common Mistakes](#common-mistakes) 1–3).
+- **After this page you can:**
+  1. recognize a "first moment" query problem and check that its condition is monotone;
+  2. solve New Roads Queries with parallel binary search and a DSU, and prove the round invariant;
+  3. write the rounds with a counting sort per round, the right interval convention and a reset, and stress-test them;
+  4. (Going Deeper) adapt the method to range additions (Meteors), to a search over values (k-th smallest), to several conditions per query, and write the recursive form with undo.
+
+## Before You Start
+
+- **Binary search with `first_true`** ([Binary Search](../../foundations/patterns/binary-search/)): `l` is known bad, `r` known good, the answer is in `(l, r]`; test `mid = (l + r) / 2` and move one end; stop when `r − l = 1`.
+- **DSU** ([DSU](../dsu/)): `unite(a, b)` and `find(x)` in near-constant time; it can add edges but not remove them.
+- **Offline thinking** ([Offline Tricks](../offline-tricks/)): when all queries are known, answer them in any order, store each answer at the query's id, and keep a sweep pointer that only moves forward.
+- **Counting sort**: bucket items by a small integer key in `O(items + keys)`.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. A predicate on `0..10` is false up to 6 and true from 7. Starting from `(l, r] = (−1, 11]`, which `mid` values does `first_true` test?
+2. Roads `1-2`, `3-4`, `2-3` are added to a DSU over `1..4` in this order. After how many roads are 1 and 4 connected?
+3. Bucket the keys `[2, 0, 2, 1]` (ids 0..3) with a counting sort over keys `0..2`: in which id order do they come out?
+
+<Hint title="Answers">
+1. `mid = 5` (false: `l = 5`), `8` (true: `r = 8`), `6` (false: `l = 6`), `7` (true: `r = 7`); answer 7 ([Binary Search](../../foundations/patterns/binary-search/)).
+2. After 3 roads: the third joins `{1, 2}` and `{3, 4}` ([DSU](../dsu/)).
+3. Key 0: id 1; key 1: id 3; key 2: ids 0, 2. Order `1, 3, 0, 2` (stable inside a bucket).
+</Hint>
+
+**Key terms**
+
+- **event:** one step of the fixed sequence that changes the state (a road built, a range addition).
+- **moment `t`:** the state after events `1..t`; moment 0 is the empty state.
+- **monotone condition:** a query condition that, once true at some moment, stays true at every later moment.
+- **first-moment query:** a query that asks for the smallest moment at which its condition is true.
+- **`first_true` interval `(lo, hi]`:** `lo` is a moment known to be false (or `−1`), `hi` one known to be true (or the virtual `T + 1`); the answer lies in between.
+- **round:** one sweep over all events, during which every open query is tested once, at its middle.
+- **reset:** returning the state to moment 0 at the start of a round.
+- **overall binary search** (整体二分): the recursive form, which splits the queries instead of running rounds.
+
+## Motivating Problem: New Roads Queries
+
+> There are `n` cities and no roads. On day `t` (`t = 1..m`) a road between cities `a_t` and `b_t` is built. For each of `q` queries `(a, b)`,
+> print the first day after which one can travel from `a` to `b`, or `-1` if that never happens.
+> Limits: $1 \le n, m, q \le 2 \cdot 10^5$, cities `1..n`.
+
+This is CSES [New Roads Queries](https://cses.fi/problemset/task/2101). The answer of `(a, a)` is `0`: no road is needed.
+
+| Sample input | Sample output |
+| --- | --- |
+| `5 4 3`<br />`1 2`<br />`2 3`<br />`1 3`<br />`2 5`<br />`1 3`<br />`3 4`<br />`3 5` | `2`<br />`-1`<br />`4` |
+
+By hand: after day 2 the roads `1-2`, `2-3` connect 1 and 3; city 4 never gets a road; city 5 joins on day 4.
+
+## From Brute Force To The Idea
+
+### Notation
+
+Moment `t` means "after events `1..t`" (`t = 0`: no event); here the events are the roads, `T = m`. `C_j(t)` is the condition of query `j` (`0 ≤ j < q`) at moment `t`: "`a_j` and `b_j` are connected". It is monotone, because roads are never removed. The answer is the first `t` with `C_j(t)` true, or "never".
+
+### Brute Force
+
+Add the roads one by one and test the query after each: `O(m)` DSU operations per query, $q \cdot m = 4 \cdot 10^{10}$ at the limits.
+A binary search per query tests only $\lceil \log_2(m + 2) \rceil = 18$ moments, but each test needs the DSU of the first `mid` roads, built from scratch: $18 \cdot q \cdot m = 7.2 \cdot 10^{11}$. Worse.
+
+### The Idea: All Searches Share One Sweep Per Round
+
+Every test of every binary search asks about a **prefix of the same event sequence**. One sweep over the events passes through every moment `0, 1, …, T`; when it reaches moment `t`, the state is exactly "events `1..t`", so it can test **every** query whose current middle is `t`. So keep, for each query, an interval `(lo_j, hi_j]` that contains its answer (the `first_true` convention of [Binary Search](../../foundations/patterns/binary-search/): `lo` is a moment known to be false, `hi` one known to be true), and repeat rounds:
+
+```text
+lo[j] = -1, hi[j] = T + 1 for every query          # T + 1 is a virtual moment where everything is true ("never")
+while some query has hi[j] - lo[j] > 1:
+    mid[j] = (lo[j] + hi[j]) / 2 for the open queries; bucket them by mid
+    reset the state
+    for t = 0..T:
+        if t > 0: apply event t
+        for j in bucket[t]: if C_j holds now then hi[j] = t else lo[j] = t
+answer[j] = hi[j]  (T + 1 means never)
+```
+
+<ArrayPointersFrame demo={pbsDemo} step={P.round1} lang="en" />
+
+What to notice: the whole method in one picture, at the last check of round 1. The top row is the timeline (day 0, the roads of days 1..4, the virtual day ∞), each bracket one query's interval `(lo, hi]`; the bottom row is the DSU after the roads of days 1..2. All three queries are tested in the same sweep at `mid = 2`: `q0 = (1, 3)` is connected (`hi = 2`), `q1 = (3, 4)` and `q2 = (3, 5)` are not (`lo = 2`). Intervals: `(−1, 2]`, `(2, 5]`, `(2, 5]`.
+
+### How Far It Scales
+
+- **Rounds:** an interval of length `L` becomes `⌊L/2⌋` or `⌈L/2⌉`, and every interval starts with length `T + 2`, so $\lceil \log_2(T + 2) \rceil$ rounds: 18 at $T = 2 \cdot 10^5$.
+- **One round:** a reset (`n + 1` DSU slots), `T` events, `q` checks, and the counting sort of the open queries (`T + q`). With a reset that costs `S`, an event `U` and a check `C`: `O(S + T·U + q·C + T + q)` per round. With `V = T + 2` possible answers and constant `U` and `C`, this is the `O((T + q) log V)` usually quoted.
+- **New Roads Queries:** 18 rounds of $n + m + q = 6 \cdot 10^5$ operations, about $1.1 \cdot 10^7$ in total.
+- **Memory:** `lo`, `hi`, `order`, `start`, the roads, the queries and the DSU are about 10 `int` arrays of $2 \cdot 10^5$: **8 MB** of 256 MB. No recursion.
+
+Brute force (one sweep per query, `q · m`) against parallel binary search ($\lceil \log_2(m + 2) \rceil \cdot (n + m + q)$), at `n = m = q`, about $10^8$ simple steps per second:
+
+| `n = m = q` | Brute force | 1 s? | Parallel binary search | 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 10⁶ | yes | 10 · 3·10³ = 3·10⁴ | yes |
+| 10⁴ | 10⁸ | about 1 s | 14 · 3·10⁴ = 4.2·10⁵ | yes |
+| 10⁵ | 10¹⁰ | no | 17 · 3·10⁵ = 5.1·10⁶ | yes |
+| 2·10⁵ | 4·10¹⁰ | no | 18 · 6·10⁵ = 1.08·10⁷ | yes |
+
+<WillItPass rows={[{ ops: 4e10, label: 'one sweep per query (q·m)' }, { ops: 7.2e11, label: 'a separate binary search per query' }, { ops: 1.1e7, label: 'parallel binary search' }]} caption="n = m = q = 2·10⁵ (CSES limits) · 1 s" />
+
+## Worked Example, Step By Step
+
+The sample: `T = 4` roads, so every interval starts as `(−1, 5]`, of length 6, and $\lceil \log_2 6 \rceil = 3$ rounds suffice. Round 1 is the overview figure above.
+
+<ArrayPointersFrame demo={pbsDemo} step={P.round2} lang="en" />
+
+What to notice: round 2 starts from an empty DSU again. `q0` is tested at `mid = 0` (before any road: not connected, `lo = 0`); `q1` and `q2` at `mid = 3` (roads `1-2`, `2-3`, `1-3`: still not connected, `lo = 3`). Intervals `(0, 2]`, `(3, 5]`, `(3, 5]`.
+
+<ArrayPointersFrame demo={pbsDemo} step={P.round3} lang="en" />
+
+What to notice: round 3. `q0` at day 1 is not connected (`(1, 2]`: answer 2); `q1` at day 4 is still not connected (`(4, 5]`); `q2`, shown here, is connected at day 4 by road `2-5` (`(3, 4]`: answer 4).
+
+<ArrayPointersFrame demo={pbsDemo} step={P.done} lang="en" />
+
+What to notice: every interval has length 1 and the answer is its right end. `q1` ends at the virtual day 5, printed `-1`. The output `2 -1 4` matches the sample.
+
+## Guided Exercise
+
+The visualizer runs the template's `parallel_binary_search` with a DSU; it opens on the sample. Roads are `a-b` pairs in day order, queries `a-b` pairs (cities `1..8`).
+
+1. Step through round 1. Before each check, predict "connected or not" and the new interval.
+2. Type roads `1-2 3-4 2-3` and queries `1-4 3-3 1-5`. Predict the three answers and the number of rounds.
+3. How many rounds can `T = 7` roads need at most? Check with roads `1-2 2-3 3-4 4-5 5-6 6-7 7-8` and the query `1-8`.
+4. On the sample, all three queries are tested at `t = 2` in round 1. Would the answers change if the bucket were checked in the order `q2, q1, q0`?
+
+<PbsViz client:visible lang="en" />
+
+<Hint title="Check 2">
+`1-4`: day 3 (road `2-3` joins `{1, 2}` and `{3, 4}`). `3-3`: day 0. `1-5`: city 5 never gets a road, so `-1` (the interval ends as `(3, 4]`, and 4 = `T + 1` means never). Three rounds: the intervals start as `(−1, 4]`, of length 5.
+</Hint>
+
+<Hint title="Check 3">
+The interval `(−1, 8]` has length 9; each round leaves `⌊L/2⌋` or `⌈L/2⌉`, so $\lceil \log_2 9 \rceil = 4$ rounds. The answer is 7.
+</Hint>
+
+<Hint title="Check 4">
+No. A check only reads the DSU, so the three checks at `t = 2` see the same state in any order ([Why It Works](#why-it-works)).
+</Hint>
+
+## Why It Works
+
+### The Round Invariant
+
+> **Invariant.** For every query, `C_j(lo_j)` is false (or `lo_j = −1`) and `C_j(hi_j)` is true (or `hi_j = T + 1`); the first true moment lies in `(lo_j, hi_j]`.
+
+It holds at the start by the convention: before moment 0 nothing is true, and the virtual moment `T + 1` counts as true. In a round, an open query has `hi_j − lo_j ≥ 2`, so its middle lies strictly inside. The state is reset at the start of the round and the sweep applies the events in order, so when the loop reaches `t = mid_j` the state holds exactly events `1..mid_j`, and `check(j)` returns `C_j(mid_j)`. If it is true, `mid_j` becomes the new `hi_j`; otherwise the new `lo_j`; the invariant still holds. The checks only read the state, so their order inside a bucket does not matter.
+
+### Termination And The Answer
+
+The interval length `L` becomes `⌊L/2⌋` or `⌈L/2⌉`, so after $\lceil \log_2(T + 2) \rceil$ rounds every length is 1. Then `lo_j = hi_j − 1` is false and `hi_j` is true; by monotonicity every moment before `hi_j` is false, so `hi_j` is the first true moment. If `hi_j = T + 1`, the condition is false even after all events: "never".
+
+### Counterexample: A Condition That Is Not Monotone
+
+<ExpectReality verdict="WA" verdictNote="the answer depends on the middles">
+<Fragment slot="expect">
+
+"Any yes/no question about the state can be binary-searched over time."
+
+</Fragment>
+<Fragment slot="reality">
+
+"Cities 1 and 2 are in components of **equal size**" is true at day 0 (sizes 1 and 1), false after the road `1-3`, true again after `2-4`. With the roads `1-3`, `2-4` (`T = 2`), the interval `(−1, 3]` first tests `mid = 1` (false: `lo = 1`), then `mid = 2` (true: `hi = 2`) and answers 2, although the condition already held at moment 0. The proof used monotonicity in the last step ("every moment before `hi_j` is false"); without it the method returns some switching point, not the first one. Check monotonicity before using the method.
+
+</Fragment>
+</ExpectReality>
+
+## Implementation
+
+### The Template
+
+The exact file from `templates/`. `parallel-binary-search.test.cpp` compares it with a linear scan on 3000 random DSU instances and 3000 "counter reaches `need`" instances (Meteors-like), plus `T = 0`, `q = 0` and a path of $2 \cdot 10^5$ roads.
+
+<CodeFromFile path="templates/data-structures/parallel-binary-search.cpp" mark="28-28,32-40,42-50" />
+
+- **Line 28:** the `first_true` intervals `(−1, T + 1]`.
+- **Lines 32–40:** a counting sort of the open queries by `mid` (no `log` factor for sorting); `start[t]..start[t + 1]` is the bucket of moment `t`. A closed query (`hi − lo = 1`) is not bucketed.
+- **Lines 42–50:** one round: `reset`, then the sweep; `check(j)` moves `hi` or `lo`. The demo `main` solves the sample and prints `2 -1 4`.
+
+The caller passes three lambdas: `reset()` (back to moment 0), `apply(t)` (event `t`) and `check(j)` (query `j` on the current state); `check` must not change the state.
+
+### Full Solution Of The Motivating Problem
+
+The same loop written inline, reading the CSES input.
+
+<CodeFromFile path="solutions/data-structures/offline-tricks/newroadsqueries.cpp" mark="57-57,71-79" />
+
+- **Line 57:** `hi[j] = m + 1` is the "never" moment, printed `-1` (line 83).
+- **Lines 71–79:** the reset is `dsu.reset()` (line 71), an event is `dsu.unite` (73), the check compares two roots (76).
+- `(a, a)` gets `0` because the interval starts at `lo = −1`, so moment 0 is tested. On the sample it prints `2 -1 4`.
+
+## Common Mistakes
+
+Each comes with a tiny input in the CSES format that exposes it. The mistakes of the variants are next to them in [Going Deeper](#going-deeper).
+
+**1. No reset at the start of a round.** <BugBadge bug="leftover" />
+
+```cpp
+DSU dsu(n);                                   // WRONG: built once, never reset
+while (true) { /* bucket */ for (int t = 0; t <= m; ++t) { /* apply, check */ } }
+```
+
+Test: the sample. Expected `2 -1 4`; this prints `0 -1 3`: round 2 starts with all four roads in the DSU. Fix: `dsu.reset()` before every sweep.
+
+**2. `lo` starts at `0`.** <BugBadge bug="off-by-one" />
+
+```cpp
+vector<int> lo(q, 0), hi(q, m + 1);           // WRONG: moment 0 is never tested
+```
+
+Test: `1 1 1` / `1 1` / `1 1`. Expected `0`; this prints `1`. A query that is already true before any event needs `lo = −1`.
+
+**3. No "never" moment.**
+
+```cpp
+vector<int> lo(q, -1), hi(q, m);              // WRONG: m is assumed to be true
+```
+
+Test: `4 1 1` / `1 2` / `3 4`. Expected `-1`; this prints `1`. The answer `T` and "never" must be different values: start `hi` at `T + 1`.
+
+**4. Printing `T + 1` instead of `-1`.**
+
+```cpp
+cout << hi[j] << '\n';                        // WRONG: "never" printed as m + 1
+```
+
+Test: `4 1 1` / `1 2` / `3 4`. Expected `-1`; this prints `2`.
+
+**5. Bucketing closed queries.**
+
+```cpp
+for (int j = 0; j < q; ++j) ++start[(lo[j] + hi[j]) / 2 + 1];   // WRONG: also closed ones
+```
+
+A closed query `(t − 1, t]` has its middle at one of its own ends, so its check only rewrites `lo` or `hi` with the value it already has, but if closed queries are counted as open, `open` never reaches 0 and the loop never ends. Test: the sample (it hangs). Count and bucket only the queries with `hi − lo > 1`.
+
+## Generate Tests And Compare
+
+The general workflow (the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`, `--max`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to parallel binary search.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| New Roads Queries (motivating) | rebuild the components after each day until connected, `O(q · m · (n + m))` | 7 (listed below) |
+| the template (`parallel-binary-search.test.cpp`) | a linear scan over the moments | DSU and counter instances, `T = 0`, `q = 0`, a path of $2 \cdot 10^5$ |
+
+<CodeFromFile path="solutions/data-structures/offline-tricks/newroadsqueries.gen.cpp" mark="8-15" />
+
+Small inputs have up to 7 cities, 10 roads (loops and repeated roads allowed) and 8 queries, so many answers are 0, small days or `-1`. Max inputs have $n = m = q = 2 \cdot 10^5$ in three shapes: random roads and queries; a path built in random order (answers spread over all days); two halves joined only by the last road (many answers equal to `m`).
+
+<CodeFromFile path="solutions/data-structures/offline-tricks/newroadsqueries.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh newroadsqueries 500` in `solutions/data-structures/offline-tricks` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/data-structures/offline-tricks --max 3` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: `lo = 0` instead of `−1` (mistake 2) failed on edge case 1 (`a = b` must print 0); no DSU reset between rounds (mistake 1) failed on edge case 4; `hi = m` instead of `m + 1` (mistake 3) failed on edge case 3.
+
+**When a test fails,** print, for the failing query, its interval after every round and the moment it was tested at, next to the brute-force answer: an interval that excludes the true answer after some round means the state at that moment was wrong (a missing reset, an event applied too early or twice); an interval that converges to the wrong end is the convention (`lo`, `hi` or the "never" value).
+
+**Edge-case checklist for parallel binary search:**
+
+- an answer at moment 0 (`a = b`, a condition true before any event);
+- an answer never reached (`-1`), and an answer at the last event `T`;
+- an answer at the first event;
+- repeated events and events that change nothing (loops, repeated roads);
+- several queries with the same middle, equal copies of one query, both orders `(a, b)` and `(b, a)`;
+- `T = 0` or `q = 0` (the template test).
+
+The generator covers all items except `T = 0` and `q = 0`, which the template test covers (CSES has `m, q ≥ 1`).
+
+## Going Deeper
+
+The core taught the rounds on connectivity with a DSU. This layer adapts them: other kinds of events and checks (range additions, values switched on in sorted order), several conditions per query, and the recursive form that splits the queries instead of running rounds. Special cases and the history close the layer.
+
+## Variants
+
+### Range Additions: Meteors
+
+**Problem shape** (POI 2011, SPOJ [METEORS](https://www.spoj.com/problems/METEORS/)): `m` sectors on a circle, each owned by one of `n` countries; shower `t` adds `a_t` stones to every sector of a range; for each country, the first shower after which its sectors hold at least `need_j` stones in total. The events are range additions (a Fenwick tree with range add and point query; a wrapping range `l > r` is two additions); `check(j)` sums the sectors owned by country `j`. Over one round the checks read every sector once: `O(m log m)` for all checks together, not per country.
+
+**Pitfall:** one sector can collect $3 \cdot 10^5 \cdot 10^9 = 3 \cdot 10^{14}$, and a country with $3 \cdot 10^5$ sectors up to $9 \cdot 10^{19}$, more than `long long` holds: stop adding once the sum reaches `need_j` (the VNOI Wiki solution caps it with `min`).
+
+### Searching Over Values: k-th Smallest In A Range
+
+On a static array, "the `k`-th smallest value in `a[l..r]`" is the smallest value `v` such that at least `k` elements of `a[l..r]` are `≤ v`: monotone in `v`. Binary search on the **value**: the events are the elements sorted by value (event `t` switches on the position of the `t`-th smallest), and `check(j)` = "at least `k_j` switched-on positions in `[l_j, r_j]`" with a Fenwick tree. Cost $O((n + q) \log n \log V)$ with $V = n$ possible ranks, without a persistent structure. The answer is a rank `t`; print the `t`-th smallest value.
+
+**Pitfall:** equal values are separate events; the answer rank maps back to the value through the sorted order, and that is correct with ties, because the first rank that reaches `k` holds the right value.
+
+### Several Conditions Per Query
+
+VNOJ *VOSPLAY* (the VNOI Wiki example): a query is "all students who like game `i` are connected". Its check compares the roots of those students with the root of the first one, so the total check cost per round is the number of students, not `n` per game. Any check whose total cost per round is bounded works the same way.
+
+### The Recursive Form: Overall Binary Search
+
+`solve(lo, hi, queries)`: every query in the list has its answer in `(lo, hi]`. Move a pointer of applied events to `mid` (forwards by applying, backwards by undoing), split the queries into "true at `mid`" and "false", and recurse on `(lo, mid]` with the first group and `(mid, hi]` with the second. This is 整体二分 ("overall binary search") in Chinese training material. No reset per round and the same complexity; at one depth the pointer moves `O(T)` in total, over $O(\log T)$ depths.
+
+**Pitfall:** it needs an **undo**: a [DSU with rollback](../dsu-rollback/) (union by size, no path compression) or a Fenwick tree with the negative update. A DSU with path compression cannot go back.
+
+### Variant Chooser
+
+| Situation | Use |
+| --- | --- |
+| connectivity moment of two vertices, offline | rounds with a DSU (the core) |
+| a sum of point values reaches a threshold, events are range additions | rounds with a Fenwick tree, capped sums (Meteors) |
+| k-th smallest or "first value with at least k" on a static array | search over values, events = elements in sorted order |
+| a set of vertices all connected | one check per query over its set (VOSPLAY) |
+| the reset is expensive compared with the events, or the state can be undone | the recursive form with undo |
+
+For situations where parallel binary search is the wrong tool, see **Do not use when** in [At A Glance](#at-a-glance).
+
+## Special Cases And Optimizations
+
+**The reset.** If the reset `S` is large compared with the events (a Fenwick tree over $10^6$ positions and few events), undo the applied events at the end of a round instead of clearing the whole structure.
+
+**Counting sort, not `sort`.** The middles are integers in `[0, T]`, so bucketing costs `O(T + q)` per round; a comparison sort adds a $\log q$ factor to every round.
+
+**Stopping early.** Rounds end when no query is open; with many answers known early (all `-1`, say), a round with few open queries still sweeps all `T` events. When most queries close early, the recursive form skips empty ranges.
+
+**Connectivity only.** For "first moment two vertices are connected", give event `t` the weight `t` and build the [Kruskal reconstruction tree](../kruskal-reconstruction-tree/): the answer is the value of the LCA, online, in `O(log n)` per query.
+
+## Connections And History
+
+- **Binary search.** Each query runs the `first_true` search of [Binary Search](../../foundations/patterns/binary-search/); only the tests are batched.
+- **Offline tricks.** A round is the sorted sweep of [Offline Tricks](../offline-tricks/) with the queries keyed by their middle; the method needs the queries offline.
+- **Kruskal reconstruction tree.** For connectivity moments, the [KRT](../kruskal-reconstruction-tree/) records the whole DSU sweep once as a tree and answers online; parallel binary search handles any monotone check the sweep can test (sums, counts, sets).
+- **CDQ divide and conquer.** The recursive form splits the queries by the answer, as [CDQ divide and conquer](../cdq-divide-and-conquer/) splits by time; both are offline divide and conquer.
+- **Persistence.** A [persistent structure](../persistent-data-structures/) keeps every moment and answers each test directly, at the price of memory; parallel binary search rebuilds the moments instead.
+- **Not parallel computing.** "Parallel" means "in lock step", on one core; it is unrelated to [parallel algorithms](../../advanced/parallel-algorithms/).
+- **History.** Parallel binary search is contest folklore, well known from *Meteors* (POI XVIII, 2011); its recursive form is called 整体二分 in Chinese training material ([OI Wiki, in Chinese](https://oi-wiki.org/misc/parallel-binsearch/)). These attributions come from contest literature, not an original paper.
+
+## Check Yourself
+
+1. Roads `2-3`, `1-2`, `3-4` (days 1..3) and the queries `(1, 3)`, `(4, 4)`, `(1, 4)`. Write the intervals after each round and the answers.
+
+<Hint title="Answer">
+Start `(−1, 4]` for all. Round 1, `mid = 1`: `(1, 3)` false (`lo = 1`), `(4, 4)` true (`hi = 1`), `(1, 4)` false (`lo = 1`). Round 2: `(1, 3)` at `mid = 2`: true (`hi = 2`); `(4, 4)` at `mid = 0`: true (`hi = 0`); `(1, 4)` at `mid = 2`: false (`lo = 2`). Round 3: `(1, 4)` at `mid = 3`: true (`hi = 3`). Answers `2 0 3`.
+</Hint>
+
+2. (Find the bug.) A solution resets the DSU once, before the first round, instead of at the start of every round. What does it print on the New Roads sample?
+
+<Hint title="Answer">
+`0 -1 3` instead of `2 -1 4`. Round 2 starts with all four roads still in the DSU: `q0 = (1, 3)` is tested at `mid = 0` and looks connected (`hi = 0`), and `q2 = (3, 5)` is tested at `mid = 3` and sees the road `2-5` of day 4 (`hi = 3`). `q1` survives only because city 4 never gets a road. The invariant needs the state to be exactly events `1..t` ([The Round Invariant](#the-round-invariant)).
+</Hint>
+
+3. (Is the condition still monotone?) Roads are built **and destroyed** over time; a query asks for the first moment `a` and `b` are connected. Can you use parallel binary search?
+
+<Hint title="Answer">
+No: a destroyed road can disconnect `a` and `b` again, so the condition is not monotone ([counterexample](#counterexample-a-condition-that-is-not-monotone)). Offline deletion with a [DSU with rollback](../dsu-rollback/) over a segment tree on time answers "connected at moment t" for given moments instead.
+</Hint>
+
+4. How many rounds does the template run for `T = 1000`, and why does each query need at most that many checks?
+
+<Hint title="Answer">
+$\lceil \log_2 1002 \rceil = 10$. Every interval starts with length `T + 2 = 1002` and halves (rounded up at worst) in each round where it is open; a query is checked once per round ([Termination](#termination-and-the-answer)).
+</Hint>
+
+5. **Which statement fits this technique?** For each, say "parallel binary search" (with the events and the check) or name the better tool.
+
+   - (a) Roads are built one per day; for each pair of cities, the first day after which they are connected.
+   - (b) One pair of cities: the first day after which they are connected.
+   - (c) Range additions one per day; for each country, the first day its sectors reach `need`.
+   - (d) Queries `(v, x)` decoded with the previous answer: how many cities are reachable from `v` with roads of length `≤ x`?
+   - (e) For each query `[l, r]`, the number of distinct values in the range.
+   - (f) For each query `(l, r, k)`, the `k`-th smallest value of `a[l..r]`.
+
+<Hint title="Answer">
+(a) parallel binary search, events = roads, check = same DSU root (or the [KRT](../kruskal-reconstruction-tree/)). (b) a trap: one query, one binary search or one sweep. (c) parallel binary search, events = range additions on a Fenwick tree, check = capped sum (Meteors). (d) a trap: online, the [Kruskal reconstruction tree](../kruskal-reconstruction-tree/). (e) a trap: one [offline sweep](../offline-tricks/) by `r`. (f) parallel binary search over values, or a [persistent segment tree](../persistent-data-structures/).
+</Hint>
+
+6. (Going Deeper) In the recursive form, why can the DSU not use path compression?
+
+<Hint title="Answer">
+The recursion moves the pointer of applied events backwards, so unions must be undone. Path compression rewrites many parent links in one `find`, and undoing them costs as much as redoing them; union by size changes one link per union, which a stack can undo ([The Recursive Form](#the-recursive-form-overall-binary-search)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating from the Codeforces API (tiers: below 1400 Easy, 1400–1900 Medium, above 1900 Hard); other judges are tiered by fit: direct use, one twist, combined with another structure. VOSPLAY comes from the VNOI Wiki article *Chặt nhị phân song song*; its statement was checked on VNOJ (2026-12-03). Two Currencies: statement read on AtCoder; its official review says the intended solution is 並列二分探索 (parallel binary search). Sign on Fence: statement read through the Luogu mirror (Codeforces blocks scripts).
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'CSES', name: 'New Roads Queries', url: 'https://cses.fi/problemset/task/2101', note: 'the motivating problem, solved in full above' },
+		{ judge: 'VNOJ', name: 'VOSPLAY - Kết nối chơi game', url: 'https://oj.vnoi.info/problem/vosplay', verified: true, note: 'N students, M games, Q cables added one per minute (N, M, Q ≤ 10^5); for each game, the first minute all its players are connected (0 for a single player, −1 if never): rounds with a DSU and a set check (Several Conditions Per Query)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'SPOJ', name: 'METEORS', url: 'https://www.spoj.com/problems/METEORS/', note: 'range additions on a circle, capped sums per country (Range Additions: Meteors)' },
+		{ judge: 'AtCoder', name: 'AGC002 D - Stamp Rally', url: 'https://atcoder.jp/contests/agc002/tasks/agc002_d', note: 'smallest edge index so that x and y together reach z vertices: rounds with a DSU that stores component sizes' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1706E - Qpwoeirut and Vertices', url: 'https://codeforces.com/problemset/problem/1706/E', rating: 2300, note: 'smallest k such that vertices l..r are all connected by edges 1..k: a moment per adjacent pair (i, i + 1), then a range maximum (or the KRT)' },
+		{ judge: 'Codeforces', name: '484E - Sign on Fence', url: 'https://codeforces.com/problemset/problem/484/E', rating: 2500, note: 'largest h such that [l, r] has w consecutive boards of height ≥ h: search over values, boards switched on from the tallest, segment tree of the longest run of switched-on boards (Searching Over Values)' },
+		{ judge: 'AtCoder', name: 'JOI SC 2023 Day 1 - Two Currencies', url: 'https://atcoder.jp/contests/joisp2023/tasks/joisp2023_a', note: 'checkpoints on a tree, pay silver for the cheapest ones on the path: binary search on how many checkpoints silver pays for, all citizens in parallel, tree path sums with an Euler tour and a Fenwick tree (official review)' },
+	]}
+/>
+
+For *VOSPLAY*:
+
+<Hint n={1}>
+For game `i`, the condition "all its players are in one component" is monotone in time: once connected, they stay connected. That is one first-moment query per game.
+</Hint>
+
+<Hint n={2}>
+`check(i)` compares the root of every player of game `i` with the root of the first one; over a round the checks cost the total number of players, not `n` per game.
+</Hint>
+
+For *Stamp Rally*:
+
+<Hint n={1}>
+With edges `1..t`, the brothers visit `|comp(x)|` vertices, or `|comp(x)| + |comp(y)|` when the components differ. That count only grows with `t`: binary search `t`.
+</Hint>
+
+<Hint n={2}>
+All `Q` searches at once: parallel binary search with a DSU that stores component sizes. Or build the [KRT](../kruskal-reconstruction-tree/) with edge index as weight and binary-search `t` by climbing from `x` and `y`.
+</Hint>
+
+For *Qpwoeirut and Vertices*:
+
+<Hint n={1}>
+Vertices `l..r` are all connected exactly when every adjacent pair `(i, i + 1)` with `l ≤ i < r` is connected. So the answer is the maximum, over those pairs, of the first moment the pair is connected.
+</Hint>
+
+<Hint n={2}>
+Compute the `n − 1` pair moments with one parallel binary search (or the KRT), then answer each query with a sparse table maximum; `l = r` prints 0.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Parallel binary search: contest checklist">
+
+<MemoryHook title="Parallel binary search" icon="loop">Every query binary-searches; one sweep per round tests them all.</MemoryHook>
+
+**Key takeaways:**
+
+- Many "first moment" queries, monotone condition, events in a fixed order: one sweep per round tests every query at its middle.
+- Intervals `(−1, T + 1]`, answer `hi`, `T + 1` = never; $\lceil \log_2(T + 2) \rceil$ rounds ([invariant](#the-round-invariant)).
+- Reset the state at the start of every round; checks only read the state.
+- Other events and checks: range additions (Meteors), values in sorted order (k-th smallest), sets of vertices; recursive form with undo.
+
+**Recognition cues:** "the first day / update after which …", "or `-1` if never", many independent queries, a monotone condition.
+
+**Core to know by heart:**
+
+```cpp
+vector<int> lo(q, -1), hi(q, T + 1);
+while (any open) {
+    bucket open queries by (lo + hi) / 2;  reset();
+    for (int t = 0; t <= T; ++t) {
+        if (t > 0) apply(t);
+        for (int j : bucket[t]) (check(j) ? hi[j] : lo[j]) = t;
+    }
+}
+```
+
+**Before submitting:**
+
+- reset per round, `lo = −1`, `hi = T + 1`, print `-1` for `T + 1`, bucket only open queries ([mistakes 1–5](#common-mistakes));
+- run the [edge-case checklist](#generate-tests-and-compare).
+
+**Limits ↔ complexity:** 18 rounds at $T = 2 \cdot 10^5$, about $1.1 \cdot 10^7$ DSU steps, 8 MB ([numbers](#how-far-it-scales)).
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) New Roads Queries: brute force ($4 \cdot 10^{10}$), one binary search per query ($7.2 \cdot 10^{11}$), then "every test is a prefix of the same sweep".
+2. (10 min) Three rounds of the sample on the board, then the visualizer; the invariant and the reset (Check Yourself 2).
+3. (5 min) The non-monotone counterexample: when the method is meaningless.
+4. (15 min) The template: the counting sort and the three lambdas; mistakes 2 and 3 with their one-line tests.
+5. (10 min) When to pick a DSU sweep, parallel binary search or the KRT; students write the rounds for VOSPLAY's check.
+
+**Homework:** New Roads Queries, VOSPLAY; strong students METEORS and Stamp Rally.
+
+**Board example:** roads `1-2 2-3 1-3 2-5`, queries `(1, 3) (3, 4) (3, 5)` → `2 -1 4`.
+
+**Questions to ask:** "Why may all queries share one sweep?" "What breaks without the reset?" "Why does `lo` start at `−1`?"
+
+**Typical mistakes:** Common Mistakes 1 (no reset), 2 (`lo = 0`), 3 (no never moment), 4 (printing `T + 1`), 5 (closed queries bucketed).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [VNOI Wiki: Chặt nhị phân song song](https://wiki.vnoi.info/algo/search/parallel-binary-search) (in Vietnamese): Meteors with the naive and the parallel search, the cost per round, the recursive form, the general pattern and VOSPLAY; cross-checked for the round structure and the reset.
+- [AlgoWiki: Parallel binary search](https://wiki.algo.is/Parallel%20binary%20search/).
+- [OI Wiki: 整体二分](https://oi-wiki.org/misc/parallel-binsearch/) (in Chinese): the recursive form and its uses (k-th smallest, with modifications).
+- [JOI Spring Camp 2023, Two Currencies, official review](https://www2.ioi-jp.org/camp/2023/2023-sp-tasks/contest1/currencies-review.pdf) (in Japanese): the intended solution by 並列二分探索.
+
+**Repo anchors:**
+
+- Template: [parallel-binary-search.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/parallel-binary-search.cpp) and its test `parallel-binary-search.test.cpp`
+- [New Roads Queries note](../../../practice/ladders/data-structures/offline-tricks/newroadsqueries/), [Parallel Binary Search ladder](../../../practice/ladders/data-structures/parallel-binary-search/)
+- [Offline Tricks hot sheet](../../../notebook/offline-tricks-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Kruskal Reconstruction Tree](../kruskal-reconstruction-tree/) (connectivity moments answered online), then [DSU Rollback / Offline Dynamic Connectivity](../dsu-rollback/) (the undo the recursive form needs) and [CDQ Divide And Conquer](../cdq-divide-and-conquer/).

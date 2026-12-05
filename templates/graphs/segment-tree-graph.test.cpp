@@ -142,6 +142,21 @@ int main() {
                 false);
     check_paths(1, {}, 1, false);
     check_paths(5, {{3, 1, 2, 4, 5, 7}, {3, 4, 5, 1, 1, 2}}, 1, false);  // range-range both ways
+    {  // worked example of the topic page (n = 4, S = 4): 1 -> 2..4 (5), 1 -> 3 (1), 3..4 -> 2 (1); covers and distances
+        SegmentTreeGraph g(4);
+        vector<int> c;
+        g.cover(2, 4, [&](int k) { c.push_back(k); });
+        assert((c == vector<int>{5, 3}));
+        c.clear();
+        g.cover(3, 4, [&](int k) { c.push_back(k); });
+        assert((c == vector<int>{3}) && g.in_id(3) == 11 && g.node_count() == 12);
+        g.add_vertex_to_range(1, 2, 4, 5);
+        g.add_edge(1, 3, 1);
+        g.add_range_to_vertex(3, 4, 2, 1);
+        vector<long long> d = g.dijkstra_from(1);
+        assert(d[g.leaf(1)] == 0 && d[g.leaf(2)] == 2 && d[g.leaf(3)] == 1 && d[g.leaf(4)] == 5);
+        assert(d[g.in_id(1)] == 0 && d[g.in_id(2)] == 0 && d[3] == 5);  // inner nodes: scaffolding, not answers
+    }
     for (int t = 0; t < 3000; ++t) {
         int n = rnd(1, 12);
         bool zero_one = t % 2 == 1;

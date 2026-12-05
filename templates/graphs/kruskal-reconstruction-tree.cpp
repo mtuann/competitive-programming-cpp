@@ -15,7 +15,7 @@
 // and val must be read at the LCA, not at a leaf or at the root.
 // Demo: CSES 2101 New Roads Queries on its sample, road i built on day i has weight i (prints 2 -1 4).
 // Links:
-//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/offline-tricks/
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/kruskal-reconstruction-tree/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/offline-tricks/newroadsqueries/
 
 #include <algorithm>

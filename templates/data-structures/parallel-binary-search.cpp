@@ -13,7 +13,7 @@
 // Main trap: not resetting the state between rounds, and a non-monotone condition (then the answer is garbage).
 // Demo: CSES 2101 New Roads Queries on its sample (prints 2 -1 4).
 // Links:
-//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/offline-tricks/
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/parallel-binary-search/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/offline-tricks/newroadsqueries/
 
 #include <algorithm>

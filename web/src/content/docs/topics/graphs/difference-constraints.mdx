@@ -1,0 +1,717 @@
+---
+title: "Difference Constraints"
+description: "Systems of conditions x_v - x_u <= c solved as shortest paths: one edge per condition, a virtual source, Bellman-Ford for feasibility and a solution, the largest and smallest gap as shortest distances, equalities, strict inequalities over integers, and when SPFA is a trap (USACO Layout solved in full)."
+level: 3
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 35
+fullMinutes: 70
+prerequisites:
+  - topics/graphs/shortest-paths
+related:
+  - topics/data-structures/dsu
+  - topics/graphs/scc-toposort
+  - topics/graphs/graph-modeling
+  - topics/foundations/patterns/prefix-sums
+templates:
+  - templates/graphs/difference-constraints.cpp
+review:
+  status: reviewed
+  date: "2026-12-05"
+  notes: "New leaf page split from the Difference Constraints H2 of Shortest Paths (org survey B1, teacher-approved). Nothing removed from the old H2 (old -> new): When -> At A Glance Use when + Motivating Problem; modeling x_v - x_u <= c as u -> v and the conversion table -> From Brute Force To The Idea; virtual source -> The Idea + Implementation; Theorem 7 with both directions -> Why It Works (Theorem 1); n rounds and the cycle argument -> Why It Works (Lemma 2); which solution (componentwise largest with x <= 0, min of two solutions) -> Why It Works (Lemma 3); the P5960 example -> Implementation (template sample) and Practice; The Largest And Smallest Gap (max = d(1, n) with the construction, unbounded, min = -d(n, 1), longest-path convention, feasibility and gap are two runs) -> Why It Works (Theorem 4) + Counterexample + Variants; Equalities / potential DSU -> Variants; 5 pitfalls -> Common Mistakes 1-5 (strict over reals, zero variable vs virtual source, edge direction, implicit conditions) and Variants (range sums); SPFA or Bellman-Ford (Candy, 21 hack tests, n*m rule) -> Special Cases And Optimizations; Solved: Layout (statement, edges, code marks, 4.2e7 relaxations, 0.03 s, two pitfalls) -> Motivating Problem + Full Solution + Common Mistakes + Generate Tests; Check Yourself 11 -> Check Yourself 3; ladder entries P5960, P4878, P1993, P3275 and their hints -> Practice Ladder; CLRS 22.4 and OI Wiki references -> References. Added: route, objectives, Can you start?, key terms, How Far It Scales (brute force box, n*m table, memory of Layout 335 984 bytes of edges), worked example on the Layout sample through the virtual source and from cow 1, guided exercise on the Bellman-Ford player (edge list typed in the editor; the duplicate order edge 3 -> 2 (0) is dropped because the editor rejects parallel edges and the -3 edge dominates it), counterexample (feasibility from cow 1 only), common mistakes with tests, variants (reals, ratios via logarithms from OI Wiki, absolute bounds, prefix-sum variables, equalities), connections (LP, potentials of Johnson, min-cost flow dual mentioned without claims beyond CLRS), Check Yourself 6 questions. New template difference-constraints.cpp (add_le / add_ge / add_eq, solve from all zeros, max_gap) + .test.cpp: 1800 random systems (n <= 4, |c| <= 3, all three kinds) against every assignment in the box [-nC, 0]^n: feasibility, the solution satisfies everything and is componentwise >= every box solution, max_gap bounds every box solution and is reached by min(d(s, i), x_i + K), INF checked by shifting the unreachable side; plus the page's numbers (Layout x = (-3, -3, 0, 0), gaps 27 / 7 / 10 / smallest 3, kit edge 2 infeasible while cow 1 sees INF, Check Yourself 3 and its wrong reading, P5960 sample 0 -2 0). Injected bugs: n - 1 rounds (random feasibility check), add_ge pointing the wrong way (Layout assertion), start from x_1 only (x <= 0 check), all caught. Figure plan: overview yes (the constraint graph of the sample, engine frame), step figures 6 (Bellman-Ford engine on the Layout graph with the virtual source as vertex 5, then from cow 1; step indices 8, 9, 21, then 4, 9 and last, read from a scratch run of the engine), counterexample figures 2 (from cow 1: all INF; from the virtual source: -INF marks), visualizer yes (the Shortest Paths Bellman-Ford player with the edge list typed in). The step indices are hard-coded because the brief forbade touching components: move them to a viz/difference-constraints/figures.ts with a test when components may be edited. Kits: layout (existing: 9 edge cases, 4 max shapes, brute enumerates placements in a proved box) and the template test. VNOJ: none found in data/vnoj-index.json. Open questions: tier of Layout (Medium) and Candy (Hard)."
+---
+
+import GraphAlgoFrame from '~/components/viz/engines/graph-algo/GraphAlgoFrame.svelte';
+import BellmanFordViz from '~/components/viz/shortest-paths/BellmanFordViz.svelte';
+import { bellmanFordDef } from '~/components/viz/shortest-paths/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+export const E = (u, v, w) => ({ u: u - 1, v: v - 1, w });
+export const layout = [E(1, 3, 10), E(2, 4, 20), E(3, 2, -3), E(2, 1, 0), E(4, 3, 0)];
+export const bad = [E(2, 3, 1), E(3, 2, -5), E(2, 1, 0), E(4, 3, 0)];
+export const virt = [E(5, 1, 0), E(5, 2, 0), E(5, 3, 0), E(5, 4, 0)];
+export const layoutQ = { n: 5, directed: true, weighted: true, edges: [...virt, ...layout] };
+export const layoutOne = { n: 4, directed: true, weighted: true, edges: layout };
+export const badQ = { n: 5, directed: true, weighted: true, edges: [...virt, ...bad] };
+export const badOne = { n: 4, directed: true, weighted: true, edges: bad };
+
+*Core route (35 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (70 min):* the whole page.
+
+Some problems give no graph at all: only unknown numbers and conditions such as "`b` stands at most 10 after `a`". When every
+condition compares **two** unknowns by a constant, the whole system is a shortest-path problem in disguise. One edge per condition,
+one Bellman-Ford run, and you know whether a solution exists, one solution, and how far apart two unknowns can be.
+
+## At A Glance
+
+- **Use when:** unknown numbers $x_1, \dots, x_n$ (positions on a line, start times, amounts, prefix sums) and conditions that each compare **two** of them by a constant: "`b` stands at most 10 after `a`", "task `v` starts at least 3 after task `u` starts", "farm `a` has at least `c` more than farm `b`", "these two are equal". The questions: is there any solution, print one, or how large / small can $x_t - x_s$ be (−1 for "impossible", −2 for "unbounded" in many statements).
+- **Do not use when:**
+  - a condition involves **three or more** unknowns, or a coefficient other than ±1 ($x + y \le c$, $2x - y \le c$): that is general linear programming, not a shortest path;
+  - **every** condition is an equality: a [potential DSU](../../data-structures/dsu/#potential-dsu-differences-along-the-path) answers online in near-constant time ([Variants](#equalities-two-edges-or-a-potential-dsu));
+  - the conditions are only orders ("`u` before `v`") with no amounts: a [topological sort](../scc-toposort/) is enough;
+  - `n·m` is far above $10^8$ and the weights have special structure (0/1 in *Candy*): use [SCCs and a DAG pass](#spfa-or-bellman-ford) instead of hoping SPFA is fast.
+- **Key idea:** write every condition as $x_v - x_u \le c$, which is the edge `u → v` of weight `c`; then shortest distances satisfy every condition (the triangle inequality). A **virtual source** with a 0-edge to every variable gives a solution, a negative cycle means "no solution", and the largest $x_t - x_s$ is the shortest distance from `s` to `t` ([The Idea](#from-brute-force-to-the-idea)).
+- **Complexity:** `O(n·m)` time (Bellman-Ford, `n` rounds), `O(n + m)` memory; one run for feasibility and one more per gap asked ([numbers](#how-far-it-scales)).
+- **Template:** [difference-constraints.cpp](#the-template): variables **1..n**, `add_le(u, v, c)` for $x_v - x_u \le c$, `add_ge`, `add_eq`, `solve()` from all zeros, `max_gap(s, t)`; stress-tested against a brute force.
+- **Main trap:** the edge direction (from the **subtracted** variable), forgetting implicit conditions (order on a line, "at least 1"), and deciding feasibility from `s` alone instead of from the virtual source ([Common Mistakes](#common-mistakes) 1, 3, 4).
+- **After this page you can:**
+  1. turn `≤`, `≥`, `=` and strict integer conditions into edges;
+  2. decide feasibility and print a solution with Bellman-Ford from a virtual source, and prove why it is right;
+  3. compute the largest and smallest gap, and tell "impossible" from "unbounded" (the motivating problem);
+  4. (Going Deeper) handle equalities with a DSU, prefix-sum variables, absolute bounds, and large instances without SPFA.
+
+## Before You Start
+
+- **Shortest distances and relaxation** ([Shortest Paths](../shortest-paths/)): `dist[v] = min(dist[v], dist[u] + w)`; shortest distances satisfy $d(v) \le d(u) + w(u, v)$ on every edge.
+- **Bellman-Ford** ([Bellman-Ford And Negative Cycles](../shortest-paths/#bellman-ford-and-negative-cycles)): after round `k`, every walk with at most `k` edges is counted; without a negative cycle `n − 1` rounds suffice, and one more improving round proves a negative cycle the source reaches.
+- **Start with `dist` all 0** ([Cycle Finding](../shortest-paths/#bellman-ford-and-negative-cycles)): this finds a negative cycle anywhere in the graph, as if a virtual vertex had a 0-edge to every vertex.
+- **Integer rounding:** for integers, $a < b$ is the same as $a \le b - 1$.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Edges `1 → 2` (4), `2 → 3` (−6), `3 → 1` (1). Is there a negative cycle?
+2. Bellman-Ford from vertex 1 on `1 → 2` (5), `3 → 4` (−1), `4 → 3` (−1). What does it report, and why can it miss something?
+3. For integers, rewrite $x - y > 2$ as a "$\le$" condition.
+
+<Hint title="Answers">
+1. Yes: $4 - 6 + 1 = -1 < 0$ ([Shortest Paths](../shortest-paths/#bellman-ford-and-negative-cycles)).
+2. It reports no negative cycle: vertex 1 never reaches the cycle `3 → 4 → 3` of weight −2. Starting with `dist` all 0 finds it ([Cycle Finding](../shortest-paths/#bellman-ford-and-negative-cycles)).
+3. $x - y \ge 3$, that is $y - x \le -3$.
+</Hint>
+
+**Key terms**
+
+- **difference constraint:** a condition $x_v - x_u \le c$ between two unknowns and a constant.
+- **system:** the set of all conditions; a **solution** (feasible assignment) satisfies every one of them.
+- **constraint graph:** one vertex per unknown and one edge `u → v` of weight `c` per condition $x_v - x_u \le c$.
+- **virtual source** `q`: an extra vertex with a 0-edge to every unknown; in code, `dist` starts at 0 everywhere.
+- **feasible / infeasible:** the system has a solution / has none (a negative cycle in the constraint graph).
+- **gap** $x_t - x_s$: the quantity the statement asks to maximize or minimize; **unbounded** when it can be made as large as you like.
+- **potential:** another name for a solution `x`; a potential makes every reduced weight $c + x_u - x_v$ nonnegative ([Johnson](../shortest-paths/#johnsons-reweighting)).
+
+## Motivating Problem: Layout
+
+> Cows $1..N$ stand on a line in the order of their numbers; several cows may share a point ($2 \le N \le 1000$).
+> $M_L$ lines "`A B D`" say cows `A` and `B` are **at most** `D` apart; $M_D$ lines "`A B D`" say they are **at least** `D` apart
+> ($1 \le M_L, M_D \le 10^4$, $1 \le A < B \le N$, $1 \le D \le 10^6$). Print −1 if no line-up exists, −2 if cows 1 and `N`
+> can be arbitrarily far apart, else the largest possible distance between cow 1 and cow `N`.
+
+This is Luogu [P4878 \[USACO05DEC\] Layout G](https://www.luogu.com.cn/problem/P4878) (the same problem as POJ 3169; USACO 2005
+December Gold). Luogu's version has 14 tests: the 10 original ones and 4 hack tests.
+
+**Input:** `N ML MD`, then the $M_L$ "like" lines, then the $M_D$ "dislike" lines. **Output:** one integer.
+
+| Sample input | Sample output |
+| --- | --- |
+| `4 2 1`<br />`1 3 10`<br />`2 4 20`<br />`2 3 3` | `27` |
+
+By hand: put cow 1 at 0. Cow 3 is at most 10 from cow 1, so at most 10. Cow 2 is at least 3 before cow 3, so at most 7.
+Cow 4 is at most 20 after cow 2, so at most 27. Positions 0, 7, 10, 27 satisfy every line, and the chain of "at most"
+bounds shows nothing larger is possible. That chain of bounds, $10 - 3 + 20$, is a **shortest path** `1 → 3 → 2 → 4`; the rest of
+the page makes this precise.
+
+## From Brute Force To The Idea
+
+**Brute force.** Try every placement. With integer data, an optimal placement can be shifted so that cow 1 is at 0, and every
+position then lies in a box $[0, L]$ with $L = (N - 1) \cdot \max D + 1$ (the kit's brute force, `layout.brute.cpp`, proves this
+box is enough). That is up to $(L + 1)^{N - 1}$ placements: hopeless beyond $N \approx 6$.
+
+**The observation.** Each condition compares two unknowns:
+
+$$
+x_v - x_u \le c \qquad \Longrightarrow \qquad \text{an edge } u \to v \text{ of weight } c .
+$$
+
+It is the shortest-path inequality $d(v) \le d(u) + w(u, v)$ read backwards: shortest distances satisfy every such condition along
+every edge. The other forms reduce to it:
+
+| condition | rewrite | edge |
+| --- | --- | --- |
+| $x_v - x_u \le c$ | itself | `u → v`, `c` |
+| $x_v - x_u \ge c$ | $x_u - x_v \le -c$ | `v → u`, `−c` |
+| $x_v - x_u = c$ | both of the above | `u → v`, `c` and `v → u`, `−c` |
+| $x_v - x_u < c$, **integers** | $x_v - x_u \le c - 1$ | `u → v`, `c − 1` |
+| $x_v - x_u > c$, **integers** | $x_u - x_v \le -c - 1$ | `v → u`, `−c − 1` |
+
+**The virtual source.** Add a vertex `q` with an edge `q → i` of weight 0 to every `i`, and run Bellman-Ford from `q`. In code
+this is just "start with `dist[i] = 0` for every `i`", as in Cycle Finding: the first round of the virtual graph is already done.
+The vertex `q` has no incoming edge, so it lies on no cycle and adds no new cycle. Then:
+
+- a negative cycle means **no solution**;
+- otherwise $x_i = d(q, i)$ **is a solution**;
+- the largest $x_t - x_s$ is $d(s, t)$, a second run from `s`.
+
+For Layout, the three kinds of lines become three kinds of edges. Because `A < B` and the cows are in order, a distance is
+$x_B - x_A$: like → `A → B` (`D`); dislike ($x_B - x_A \ge D$) → `B → A` (`−D`); the order $x_i \le x_{i+1}$ → `i + 1 → i` (0).
+Below is the constraint graph of the sample with `q` drawn as vertex 5, at the start of the feasibility run. The order edge
+`3 → 2` (0) is left out of the drawing: the dislike edge `3 → 2` (−3) is stronger, so it never matters.
+
+<GraphAlgoFrame def={bellmanFordDef} input={layoutQ} sel={{ source: 4 }} step={0} lang="en" />
+
+What to notice: every condition is one arrow, from the subtracted cow to the other one, and the virtual source (5) only adds
+0-edges that leave it.
+
+### How Far It Scales
+
+Bellman-Ford does at most `n` rounds over `m` edges, about $n \cdot m$ simple relaxations, against about $10^8$ per second:
+
+- **Layout:** two runs (feasibility, then the gap from cow 1), each at most $N = 1000$ rounds over
+  $M_L + M_D + N - 1 \le 20\,999$ edges: at most about $4.2 \cdot 10^7$ relaxations. The kit's slowest shape (like lines only
+  between neighbors, listed from the far end back, so the run from cow 1 needs all 999 rounds) takes 0.03 s, thanks to the early stop
+  on the other shapes and a tight loop.
+- **Memory:** an edge `tuple<int, int, long long>` takes 16 bytes, so $16 \cdot 20\,999 = 335\,984$ bytes of edges and
+  $8 \cdot 1001$ bytes of `dist`: under 1 MB, against 256 MB. No recursion.
+
+| Instance | Brute force (placements) | Bellman-Ford `n·m` |
+| --- | --- | --- |
+| $n = 6$, values up to 25 | $26^5 \approx 1.2 \cdot 10^7$ ✓ | 120 ✓ |
+| $n = 1000$, $m = 2.1 \cdot 10^4$ (Layout) | ✗ | $2.1 \cdot 10^7$ ✓ |
+| $n = m = 5000$ (P5960, P1993) | ✗ | $2.5 \cdot 10^7$ ✓ |
+| $n = 10^5$, $m = 2 \cdot 10^5$ (*Candy*) | ✗ | $2 \cdot 10^{10}$ ✗: needs structure ([SPFA Or Bellman-Ford?](#spfa-or-bellman-ford)) |
+
+✗ marks what does not fit in one second.
+
+## Worked Example, Step By Step
+
+The Layout sample, run exactly as the solution does: first Bellman-Ford from the virtual source (vertex 5 in the figures), then
+from cow 1. Edges are scanned in the order `5 → 1..4`, like `1 → 3` (10), like `2 → 4` (20), dislike `3 → 2` (−3), order `2 → 1` (0),
+order `4 → 3` (0).
+
+**Step 1.** Round 1 from `q`: the four 0-edges set every cow to 0. Then the dislike edge lowers cow 2.
+
+<GraphAlgoFrame def={bellmanFordDef} input={layoutQ} sel={{ source: 4 }} step={8} lang="en" />
+
+What to notice: $x_2 = -3$ is forced by $x_3 - x_2 \ge 3$ with $x_3 = 0$; nothing else has to move yet.
+
+**Step 2.** The order edge `2 → 1` (0) passes the change on: cow 1 may not stand after cow 2.
+
+<GraphAlgoFrame def={bellmanFordDef} input={layoutQ} sel={{ source: 4 }} step={9} lang="en" />
+
+What to notice: one condition can push a value that pushes another; Bellman-Ford's rounds follow such chains.
+
+**Step 3.** Round 2 changes nothing, so the run stops early: no negative cycle, the system is feasible.
+
+<GraphAlgoFrame def={bellmanFordDef} input={layoutQ} sel={{ source: 4 }} step={21} lang="en" />
+
+What to notice: $x = (-3, -3, 0, 0)$ is a solution: $0 - (-3) = 3 \le 10$, $0 - (-3) = 3 \le 20$, $0 - (-3) = 3 \ge 3$, and
+$-3 \le -3 \le 0 \le 0$. It is not the answer to the question yet: it only proves that a line-up exists.
+
+**Step 4.** Now from cow 1 (no virtual source). Round 1: `1 → 3` gives cow 3 the bound 10, and the dislike edge gives cow 2 the
+bound $10 - 3 = 7$.
+
+<GraphAlgoFrame def={bellmanFordDef} input={layoutOne} sel={{ source: 0 }} step={4} lang="en" />
+
+What to notice: these are the same bounds as in the hand solution; `dist[v]` is "how far after cow 1 can `v` stand, as far as we
+know".
+
+**Step 5.** Round 2: `2 → 4` gives cow 4 the bound $7 + 20 = 27$.
+
+<GraphAlgoFrame def={bellmanFordDef} input={layoutOne} sel={{ source: 0 }} step={9} lang="en" />
+
+What to notice: the like edge `2 → 4` was useless in round 1 (cow 2 was still ∞); its turn comes once cow 2 has a bound.
+
+**Step 6.** Round 3 changes nothing; the run ends with `dist = (0, 7, 10, 27)`.
+
+<GraphAlgoFrame def={bellmanFordDef} input={layoutOne} sel={{ source: 0 }} step="last" lang="en" />
+
+What to notice: the answer is `dist[4] = 27`, and the distances themselves are an optimal line-up: 0, 7, 10, 27.
+
+## Guided Exercise
+
+The player below is the Bellman-Ford player of the Shortest Paths page. Open its edge-list editor and type the Layout graph with
+the virtual source as vertex 5:
+
+`5-1:0 5-2:0 5-3:0 5-4:0 1-3:10 2-4:20 3-2:-3 2-1:0 4-3:0`
+
+and choose source 5. (The editor rejects parallel edges, so leave out the order edge `3 → 2` (0); the dislike edge `3 → 2` (−3)
+already implies it.) Predict before you step.
+
+<BellmanFordViz client:visible lang="en" />
+
+1. After round 1, which cows have moved below 0?
+2. Choose source 1 instead. Which round sets cow 4, and to what?
+3. Change the like line `1-3:10` to `1-3:2` (cows 1 and 3 at most 2 apart) and run from source 5. Feasible? What should Layout print?
+4. Now replace the whole system by the kit's impossible case: `5-1:0 5-2:0 5-3:0 5-4:0 2-3:1 3-2:-5 2-1:0 4-3:0`. What does the run from 5 report, and what would a run from 1 report?
+
+<Hint title="Answers">
+1. Cows 2 and 1, both to −3 (Steps 1 and 2 above); cows 3 and 4 stay at 0.
+2. Round 2, to 27 (Step 5).
+3. Not feasible: the cycle `1 → 3 → 2 → 1` weighs $2 - 3 + 0 = -1$, so every round keeps improving and the extra passes mark cows 1, 2, 3 with −∞. In words: cow 3 is at most 2 after cow 1, cow 2 is at least 3 before cow 3, so cow 2 would stand before cow 1. Layout prints −1.
+4. From 5: the cycle `2 → 3 → 2` of weight $1 - 5 = -4$ keeps improving, and the extra passes mark cows 1, 2, 3 with −∞: print −1. From 1: cow 1 has no outgoing edge, every other cow stays ∞, and the code would print −2 ([Counterexample](#counterexample-feasibility-from-cow-1-only)).
+</Hint>
+
+## Why It Works
+
+**Theorem 1.** The system has a solution if and only if the constraint graph has no negative cycle. If it has none,
+$x_i = d(q, i)$ is a solution.
+
+*Proof.* (Negative cycle ⇒ no solution.) Let `C` be the cycle $v_1 \to v_2 \to \dots \to v_k \to v_1$ with weights
+$c_1, \dots, c_k$ and $\sum c_j < 0$. A solution would satisfy $x_{v_{j+1}} - x_{v_j} \le c_j$ for every edge of `C`; summing them,
+the left sides telescope to 0, so $0 \le w(C) < 0$, a contradiction. (No negative cycle ⇒ solution.) Every vertex is reachable from
+`q` and no cycle is negative, so every $d(q, i)$ is a finite number, at most 0 (the direct edge). Shortest distances satisfy the
+triangle inequality $d(q, v) \le d(q, u) + c$ for every edge `u → v` of weight `c` (a shortest route to `u` followed by that edge is
+a route to `v`). That is exactly $x_v - x_u \le c$. ∎
+
+**Lemma 2.** Starting from `dist` all 0, `n` rounds of Bellman-Ford decide feasibility: round `n` changes something if and only if
+there is a negative cycle.
+
+*Proof.* Starting from all 0 is the state after round 1 of Bellman-Ford from `q`, so after `k` rounds `dist[i]` is at most the
+weight of every walk from `q` that uses at most `k` edges of the system ([Lemma 4 of Shortest Paths](../shortest-paths/#bellman-ford-and-negative-cycles)),
+and it is always the weight of some walk, so never below $d(q, i)$. Without a negative cycle, a shortest path from `q` uses at most
+`n − 1` edges of the system, so after round `n − 1` every `dist[i]` equals $d(q, i)$ and round `n` changes nothing. With a negative
+cycle `C`, suppose some round changed nothing: then $\text{dist}[v] \le \text{dist}[u] + c$ on every edge of `C`, and summing
+around `C` gives $0 \le w(C) < 0$. So every round changes something, round `n` included. ∎
+
+So the cost is `n` rounds over `m` edges, `O(n·m)`, with an early stop when a round changes nothing.
+
+**Lemma 3** (which solution it is). Solutions are closed under adding the same constant to every $x_i$, so "a solution" is only
+fixed up to a shift. The one from `q` is special: it is the **componentwise largest** solution with every $x_i \le 0$. Also, the
+minimum of two solutions, taken per variable, is again a solution.
+
+*Proof.* For any solution `y` with every $y_i \le 0$, add $y_q = 0$; the edges `q → i` then hold too, and summing the conditions
+along a shortest path from `q` to `i` gives $y_i - y_q \le d(q, i)$, so $y_i \le d(q, i)$. For the minimum: if
+$a_v \le a_u + c$ and $b_v \le b_u + c$, then $\min(a_v, b_v) \le \min(a_u, b_u) + c$. ∎
+
+**Theorem 4** (the gap). Suppose the system is feasible. Then the largest $x_t - x_s$ over all solutions is $d(s, t)$, and it is
+unbounded when `s` does not reach `t`. The smallest $x_t - x_s$ is $-d(t, s)$, unbounded below when `t` does not reach `s`.
+
+*Proof.* Every path $s = v_0 \to v_1 \to \dots \to v_k = t$ gives, by summing its conditions, $x_t - x_s \le w(P)$; so
+$x_t - x_s \le d(s, t)$. The bound is reached: put $z_i = d(s, i)$ (∞ when `s` does not reach `i`); `z` satisfies
+$z_v \le z_u + c$ on every edge, with ∞ allowed. Take the solution $x^{(q)}$ from the virtual source, shift it up by a constant `K`
+large enough, and let $x_i = \min(z_i, x^{(q)}_i + K)$. By Lemma 3 it is a solution, and for large `K`, $x_s = 0$ and
+$x_t = d(s, t)$. If `s` does not reach `t`, let `R` be the set of vertices `s` reaches. No edge goes from `R` to outside `R`, so
+adding any `K ≥ 0` to every $x_i$ with $i \notin R$ keeps every condition true (an edge into `R` from outside only gets looser),
+and $x_t - x_s$ grows by `K`. The smallest gap is the same argument for $x_s - x_t \le d(t, s)$. ∎
+
+So "the largest gap" is a **shortest** path, and "the smallest gap" is minus a shortest path the other way. On the sample, the
+largest $x_4 - x_1$ is $d(1, 4) = 27$. The shortest path from 4 to 1 is `4 → 3 → 2 → 1` with weight $0 - 3 + 0 = -3$, so the
+smallest $x_4 - x_1$ is $-d(4, 1) = 3$: cow 4 is always at least 3 after cow 1, because cow 3 is at least 3 after cow 2.
+
+### Counterexample: Feasibility From Cow 1 Only
+
+Theorem 4 assumes the system is feasible. A run from `s` alone cannot check that: a negative cycle that `s` does not reach makes the
+system impossible, but the run from `s` never sees it. The kit's edge case 2 is exactly this: $N = 4$, like `2 3 1`, dislike
+`2 3 5` (cows 2 and 3 at most 1 and at least 5 apart). Cow 1 has no outgoing edge at all (the order edges point backwards, into it):
+
+<GraphAlgoFrame def={bellmanFordDef} input={badOne} sel={{ source: 0 }} step="last" lang="en" />
+
+What to notice: from cow 1 everything else stays ∞, so a solution that runs only from cow 1 prints −2 ("unbounded"). The right
+answer is −1. The run from the virtual source finds the cycle `2 → 3 → 2` of weight $1 - 5 = -4$:
+
+<GraphAlgoFrame def={bellmanFordDef} input={badQ} sel={{ source: 4 }} step="last" lang="en" caption={false} />
+
+What to notice: cows 1, 2, 3 end at −∞ (the cycle and everything it reaches), and the run reports a negative cycle. **Feasibility
+and the gap are two runs:** the first from the virtual source, the second from `s`.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/graphs/difference-constraints.cpp" mark="37-39,42-53,55-58,60-65" />
+
+- **Lines 37–39:** the three ways to add a condition. Everything becomes `add_le(u, v, c)`, the edge `u → v` of weight `c`
+  for $x_v - x_u \le c$; `add_ge` flips the direction and the sign.
+- **Lines 42–53:** Bellman-Ford rounds from a given start, with the early stop; `false` when round `n` still improves
+  (Lemma 2). `dist[e.from] < INF` skips variables the start does not reach (only for `max_gap`).
+- **Lines 55–58:** `solve()` starts from all 0 (the virtual source) and leaves the solution in `x[1..n]`: the largest one with
+  every $x_i \le 0$ (Lemma 3).
+- **Lines 60–65:** `max_gap(s, t)` is $d(s, t)$ (Theorem 4), `INF` when unbounded. Call it only after `solve()` returned `true`.
+
+The demo reads Luogu P5960 (conditions $x_a - x_b \le y$, print any solution or `NO`). On its sample, $x_1 - x_2 \le 3$,
+$x_2 - x_3 \le -2$, $x_1 - x_3 \le 1$ give the edges `2 → 1` (3), `3 → 2` (−2), `3 → 1` (1). From `dist = (0, 0, 0)`: `3 → 2`
+lowers $x_2$ to −2, then `2 → 1` offers $-2 + 3 = 1$ and `3 → 1` offers 1, neither below 0. So it prints `0 -2 0`; the judge's
+sample answer $(5, 3, 5)$ is the same solution shifted by 5.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/graphs/shortest-paths/layout.cpp" mark="48,50,52-57,58-61" />
+
+- **Lines 48, 50:** the dislike edge points **back** (`B → A`, `−D`), and the order adds `N − 1` zero edges.
+- **Lines 52–57:** feasibility from the virtual source (`dist` all 0). A negative cycle that cow 1 cannot reach still means −1
+  ([Counterexample](#counterexample-feasibility-from-cow-1-only)).
+- **Lines 58–61:** the largest gap is $d(1, N)$; ∞ means −2.
+
+The solution keeps its own copy of the relaxation loop (`relax_all`), the same as the template's `relax`; with the template it is
+`add_le(a, b, d)`, `add_ge(a, b, d)`, `add_le(i + 1, i, 0)`, `solve()`, then `max_gap(1, N)`.
+
+## Common Mistakes
+
+Each mistake comes with a tiny input that exposes it (most are edge cases of the Layout kit). Mistakes of the variants are next to
+them in [Going Deeper](#going-deeper).
+
+**1. The edge points the wrong way.**
+
+```cpp
+dc.add_le(v, u, c);   // WRONG for x_v - x_u <= c: the edge goes from the subtracted variable, u -> v
+```
+
+$x_v - x_u \le c$ is `u → v`. Reversed, the system is a different one. Test: the Layout sample with the dislike edge forward
+(`A → B`, `−D`) is no longer the same system; the kit's edge case 1 catches it.
+
+**2. Strict inequalities over the reals rewritten as `≤ c − 1`.**
+
+The rewrite $x_v - x_u < c \Rightarrow x_v - x_u \le c - 1$ is only for **integer** variables (and then the shortest distances are
+integers too, so the solution found is an integer solution). Over the reals, "$x_2 - x_1 < 1$ and $x_1 - x_2 < 0$" has the
+solution $x_2 - x_1 = 0.5$, but the rewrite gives $\le 0$ and $\le -1$, a negative cycle. For reals, see
+[Variants](#real-values-strict-conditions-and-ratios).
+
+**3. Implicit conditions forgotten.**
+
+"The cows stand in the order of their numbers" is $x_i \le x_{i+1}$, a 0-edge `i + 1 → i`; "every child gets at least one candy"
+is $x_i \ge 1$. Forgetting them gives answers to an easier system. Test (kit edge case 3): dislike `1 2 5` and like `1 3 1` is
+impossible (−1) only because cow 2 stands before cow 3; without the order edges the code prints 1.
+
+**4. Feasibility decided from `s` alone.**
+
+```cpp
+dist.assign(n + 1, INF); dist[1] = 0;
+if (!relax_all(n, edges, dist)) cout << -1;   // WRONG: misses negative cycles that cow 1 does not reach
+```
+
+Test (kit edge case 2): cows 2, 3 with like `2 3 1` and dislike `2 3 5`, cow 1 tied to nobody; the answer is −1, this code prints
+−2 ([Counterexample](#counterexample-feasibility-from-cow-1-only)).
+
+**5. Only `n − 1` rounds from the virtual source.**
+
+```cpp
+for (int round = 1; round <= n - 1; ++round) { ... }   // WRONG: with q the graph has n + 1 vertices
+```
+
+With the virtual source there are `n + 1` vertices; starting from all 0 already did one round, so `n − 1` more rounds reach every
+shortest path, and the **n-th** round is the check. Stopping at `n − 1` reports "no solution" for a feasible system whose last change
+happens in round `n − 1`. Test (kit edge case 5): $N = 2$, like and dislike both 5 (answer 5); the template test catches it on random
+systems.
+
+**6. A "zero" variable used as the virtual source.**
+
+Absolute bounds $x_i \le c$ and $x_i \ge c$ need a vertex `z` that stands for the value 0: $x_i - x_z \le c$ and
+$x_z - x_i \le -c$. Do not reuse `z` as the virtual source: its 0-edges would add $x_i \le x_z$ for every `i`. Test: one variable
+with $x_1 \ge 5$ becomes impossible. Keep `q` separate (or start from `dist` all 0), then shift the answer so that $x_z = 0$.
+
+## Generate Tests And Compare
+
+The general workflow (kit layout, the three generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to this page.
+
+| Problem | Brute force | Edge cases in the generator |
+| --- | --- | --- |
+| Layout (motivating) | every placement in the box $[0, (N - 1) \max D + 1]$, cow 1 at 0 | 9 |
+| `difference-constraints.cpp` | every assignment in $[-nC, 0]^n$ ($n \le 4$, $C = 3$) | the page's numbers, in the `.test.cpp` |
+
+<CodeFromFile path="solutions/graphs/shortest-paths/layout.gen.cpp" mark="12-21" />
+
+The marked lines are the edge list. Small inputs have $N \le 6$, at most 4 lines of each kind and $D \le 5$; half of them are built
+around a hidden placement, so finite answers are common. Max inputs have $N = 1000$, $M_L = M_D = 10^4$ in four shapes: a hidden
+placement (finite), no like line from cow 1 (−2), a contradiction among cows 2..N (−1, not reachable from cow 1), and a chain listed
+from the far end back (999 000 000, every round needed).
+
+<CodeFromFile path="solutions/graphs/shortest-paths/layout.brute.cpp" mark="1-8" />
+
+Run it: `bash ../../../scripts/stress.sh layout 500` in `solutions/graphs/shortest-paths` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/graphs/difference-constraints.cpp templates/graphs/difference-constraints.test.cpp solutions/graphs/shortest-paths/layout.cpp --max 3`
+from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: no order edges failed edge case 3 ([mistake 3](#common-mistakes));
+feasibility from cow 1 only failed edge case 2 ([mistake 4](#common-mistakes)); `n − 1` rounds failed edge case 5
+([mistake 5](#common-mistakes)); the dislike edge forward failed edge case 1 ([mistake 1](#common-mistakes)). In the template,
+`n − 1` rounds failed the random feasibility check, `add_ge` pointing the wrong way failed the Layout assertion, and starting
+`solve()` from `x_1` only (instead of all zeros) failed the "every $x_i \le 0$" check.
+
+**When a difference-constraints test fails,** print the edge list as `u → v (c)` next to the condition it came from, then the
+`dist` array after each round. A wrong "impossible" points at an edge direction or a missing `+ 1` / `− 1`; a wrong number at a
+missing implicit condition; "unbounded" instead of "impossible" at the feasibility run.
+
+**Edge-case checklist for difference constraints:**
+
+- infeasible because of a cycle that `s` does not reach;
+- unbounded (`t` not reachable from `s`) and bounded below or not;
+- equal conditions in both directions (an equality), parallel lines;
+- the implicit order, ties allowed (several cows at one point);
+- the largest constants (overflow: values reach $n \cdot \max |c|$, so `long long` when that passes $2^{31}$).
+
+The Layout generator covers all of them except overflow, which the limits rule out (at most $999 \cdot 10^6 < 2^{31}$; the code
+uses `long long` anyway).
+
+## Going Deeper
+
+The core decided feasibility, printed a solution and measured the largest gap. This layer covers equalities and the potential DSU,
+real values and ratios, absolute bounds and prefix-sum variables, the longest-path convention, what to do when `n·m` is too large
+(and why SPFA is not the answer), and where the method comes from.
+
+## Variants
+
+### The Longest-Path Convention
+
+A common equivalent: write every condition as $x_v \ge x_u + c$ and take **longest** paths (a positive cycle then means no
+solution); the smallest solution with every $x_i \ge 0$ is the longest distance from the virtual source. "Minimum total" problems
+(*Candy*: every child at least one candy, minimum sum) read naturally this way. Pick one convention per problem and convert every
+condition to it; mixing them is mistake 1 in disguise.
+
+### Equalities: Two Edges, Or A Potential DSU
+
+An equality $x_v - x_u = c$ is two opposite edges, `c` and `−c`, a cycle of weight 0. When **every** condition is an equality, the
+system needs no Bellman-Ford: the [potential DSU](../../data-structures/dsu/#potential-dsu-differences-along-the-path) stores each
+$x_i$ relative to its set's root, checks each new equality in near-constant time, and answers "$x_u - x_v$?" online. As soon as one
+"$\le$" appears, the DSU no longer applies (a set of inequalities does not fix the differences), and the constraint graph is the
+tool.
+
+### Absolute Bounds: A Zero Variable
+
+Conditions like $x_i \le 7$ or $x_i \ge 2$ compare one unknown with a constant. Add a variable $x_0$ that stands for the value 0:
+$x_i - x_0 \le 7$ and $x_0 - x_i \le -2$. Solve as usual and print $x_i - x_0$ (a shift keeps every condition). Keep $x_0$ apart from
+the virtual source ([mistake 6](#common-mistakes)).
+
+### Range Sums: Prefix-Sum Variables
+
+Conditions on sums of a range, "$a_l + \dots + a_r \ge c$", are differences of [prefix sums](../../foundations/patterns/prefix-sums/)
+$P_r - P_{l-1}$: the variables are $P_0, \dots, P_n$, and bounds on single elements such as "$0 \le a_i \le 1$" add the edges
+between $P_{i-1}$ and $P_i$ ($P_i - P_{i-1} \le 1$ and $P_{i-1} - P_i \le 0$). The answer "smallest total" is then $P_n - P_0$
+minimized, a shortest path the other way (Theorem 4). Forgetting the element bounds lets prefix sums go down, which no array of
+nonnegative elements can do.
+
+### Real Values, Strict Conditions And Ratios
+
+- **Real values with `≤` only:** nothing changes; Bellman-Ford works on real weights (compare with a small tolerance if the input
+  is given in decimals).
+- **Strict conditions over the reals:** replace $< c$ by $\le c - \varepsilon$ for a symbolic, arbitrarily small
+  $\varepsilon > 0$. Store each weight as the pair $(c, -s)$, where $s = 1$ for a strict edge and 0 otherwise, add pairs
+  componentwise and compare them lexicographically. A cycle then weighs $(\sum c, -k)$ with `k` strict edges; it is negative for all
+  small enough $\varepsilon$ exactly when $\sum c < 0$, or $\sum c = 0$ and $k \ge 1$, which is the lexicographic test. Bellman-Ford
+  only adds and compares weights, so it runs unchanged on the pairs.
+- **Ratios** $x_v / x_u \le c$ with positive unknowns become differences of logarithms: $\log x_v - \log x_u \le \log c$
+  (OI Wiki's page lists this rewrite). Floating-point logarithms need a tolerance.
+
+### Variant Chooser
+
+| Situation | What to do | Cost |
+| --- | --- | --- |
+| conditions $x_v - x_u \le c$ (or `≥`, `=`, strict integers): any solution | virtual source + Bellman-Ford, print `dist` | `O(n·m)` |
+| the largest / smallest $x_t - x_s$ | feasibility run, then $d(s, t)$ / $-d(t, s)$ | `O(n·m)` each |
+| "minimum total with every value at least 1" | longest-path convention from the virtual source | `O(n·m)` |
+| only equalities, answered online | [potential DSU](../../data-structures/dsu/#potential-dsu-differences-along-the-path) | near `O(1)` each |
+| bounds on range sums | prefix-sum variables $P_0..P_n$ | `O(n·m)` |
+| `n·m` too large, weights 0/1 in the longest-path form | SCCs + DAG pass ([below](#spfa-or-bellman-ford)) | `O(n + m)` |
+
+## Special Cases And Optimizations
+
+### SPFA Or Bellman-Ford?
+
+Difference-constraint problems are where the queue version
+([SPFA](../shortest-paths/#bellman-ford-and-negative-cycles)) is used most, often with a counter for the negative cycle: if the
+shortest path to `v` uses `n + 1` or more edges (with the virtual source, `n + 1` vertices), there is a negative cycle. On random
+inputs SPFA is fast. But its worst case is the same `O(n·m)` as Bellman-Ford, and a setter can build inputs (grids, chains with many
+shortcuts) on which it does close to that much work; Luogu added 21 hack tests to SCOI2011 *Candy* in July 2022. So:
+
+- if `n·m` fits (about $10^8$ simple relaxations in a second; P5960 has $n, m \le 5000$, so $2.5 \cdot 10^7$), plain Bellman-Ford
+  with the early stop is as fast in the worst case and simpler to trust;
+- if `n·m` does not fit, do not hope SPFA is lucky: look for structure. In *Candy* ($N, K \le 10^5$) every weight is 0 or 1 in
+  the longest-path form: a contradiction is a strongly connected component that contains a weight-1 edge, and otherwise the
+  condensation is a DAG and the [DAG pass](../shortest-paths/#dag-shortest-paths) gives the minimum values in `O(n + m)`
+  ([Topological Sort And SCC](../scc-toposort/)).
+
+### Small Things That Save Time
+
+- **Early stop:** a round with no change ends the run (both Lemma 2 and the template use it); on most inputs only a few rounds run.
+- **Edge order:** listing edges in a topological-like order of the conditions (for example along the line) lets one round carry a
+  change far; it does not change the worst case.
+- **Overflow:** values of a solution lie in $[-(n - 1) \max|c|, 0]$ from the virtual source; `int` is enough for P5960
+  ($[-5 \cdot 10^7, 0]$), `long long` is safe always.
+
+## Connections And History
+
+- **Shortest paths.** The whole method is the triangle inequality read backwards; feasibility is "no negative cycle", the same test
+  as [Bellman-Ford](../shortest-paths/#bellman-ford-and-negative-cycles) from all zeros ([Shortest Paths](../shortest-paths/)).
+- **Potentials.** A solution `x` makes every reduced weight $c + x_u - x_v$ nonnegative: it is exactly the potential that
+  [Johnson's reweighting](../shortest-paths/#johnsons-reweighting) computes from a virtual source, and the potentials that keep
+  Dijkstra valid inside [Min-Cost Flow](../min-cost-flow/).
+- **Linear programming.** A system of difference constraints is a linear program whose matrix has one +1 and one −1 per row; CLRS
+  (Section 22.4, 3rd ed. 24.4) introduces it as the special case of linear programming that shortest paths solve.
+- **Potential DSU.** The all-equalities case is a union-find with offsets ([DSU](../../data-structures/dsu/)).
+- **Graph modeling.** Turning a statement without a graph into one is the theme of [Graph Modeling](../graph-modeling/); this page
+  is one of its cleanest examples.
+- **History.** The constraint graph and the virtual-source construction are the standard textbook treatment (CLRS, "Difference
+  constraints and shortest paths"); Layout (USACO 2005 December Gold, POJ 3169) is the classic contest exercise, and *Candy*
+  (SCOI 2011) the classic SPFA trap.
+
+## Check Yourself
+
+1. Find the bug. Conditions "$x_b - x_a \le d$" are read as `a b d`.
+
+```cpp
+for (int i = 0; i < m; ++i) {
+    int a, b; long long d; cin >> a >> b >> d;
+    edges.push_back({b, a, d});
+}
+```
+
+<Hint title="Answer">
+The edge must go from the subtracted variable: $x_b - x_a \le d$ is `a → b` of weight `d`, so `{a, b, d}` ([mistake 1](#common-mistakes)). With `{b, a, d}` the code solves $x_a - x_b \le d$ instead.
+</Hint>
+
+2. The system is feasible and `s` reaches `t`. You add a new condition $x_t - x_s \ge d(s, t) + 1$. Is the system still feasible? Use Theorem 4.
+
+<Hint title="Answer">
+No. The new edge is `t → s` of weight $-d(s, t) - 1$; together with a shortest path from `s` to `t` it closes a cycle of weight $-1$. This is Theorem 4 seen from the other side: no solution has a gap above $d(s, t)$.
+</Hint>
+
+3. Integers $x_1, x_2, x_3$ with $x_2 - x_1 \ge 2$, $x_3 - x_2 > 1$ and $x_3 - x_1 \le 4$. Build the graph, decide whether a solution exists, and give the largest and smallest $x_3 - x_1$.
+
+<Hint title="Answer">
+Edges: `2 → 1` (−2), `3 → 2` (−2, from $x_2 - x_3 \le -2$), `1 → 3` (4). The cycle `1 → 3 → 2 → 1` weighs $4 - 2 - 2 = 0$, not negative, so a solution exists. Largest $x_3 - x_1 = d(1, 3) = 4$; smallest $= -d(3, 1) = -(-2 - 2) = 4$. So $x_3 - x_1 = 4$ exactly, e.g. $x = (0, 2, 4)$. Reading `> 1` as `≥ 1` (forgetting the `+ 1` of the integer rewrite) gives the edge `3 → 2` (−1) and the wrong range $3 \le x_3 - x_1 \le 4$.
+</Hint>
+
+4. Is Lemma 2 still valid if Bellman-Ford starts from `dist` all equal to 100 instead of 0?
+
+<Hint title="Answer">
+Yes. All 100 is the state after round 1 from a virtual source whose edges weigh 100; every distance shifts by 100, the cycles are the same, and the solution found is the old one plus 100 (still a solution: shifts keep every condition).
+</Hint>
+
+5. **Which statement fits this technique?** For each, say whether difference constraints solve it, or name the right tool.
+
+   - (a) Tasks with durations and "B starts after A ends"; earliest finish of all tasks.
+   - (b) $n$ unknowns, conditions $x_u + x_v \le c$.
+   - (c) Camps along a road; "between camp `l` and camp `r` there are at least `c` soldiers", each camp holds at most its capacity; fewest soldiers in all.
+   - (d) Weights of boxes: "box `a` is exactly 3 heavier than box `b`", queries "difference of `a` and `b`?" mixed with new facts.
+   - (e) Positions $x_i$ with "$|x_u - x_v| \le c$" and "$x_u - x_v \ge c$"; is there a line-up?
+
+<Hint title="Answer">
+(a) Difference constraints in the longest-path form work, but the graph is a DAG: one [DAG pass](../shortest-paths/#dag-shortest-paths) in topological order is simpler. (b) Not difference constraints (a sum, not a difference); general LP or problem structure. (c) Difference constraints on prefix sums ([Range Sums](#range-sums-prefix-sum-variables)). (d) All equalities, online: [potential DSU](../../data-structures/dsu/#potential-dsu-differences-along-the-path). (e) Yes: $|x_u - x_v| \le c$ is two conditions, $x_u - x_v \le c$ and $x_v - x_u \le c$.
+</Hint>
+
+6. (Going Deeper) In *Candy* every edge weighs 0 or 1 in the longest-path form. Why is "an SCC containing a weight-1 edge" exactly the contradiction?
+
+<Hint title="Answer">
+Inside an SCC every edge lies on a cycle. A cycle through a weight-1 edge has positive weight (all weights are $\ge 0$), which is a contradiction in the longest-path form. Conversely, if no SCC has a weight-1 edge, every cycle weighs 0, so no positive cycle exists, and the condensation is a DAG on which longest paths are one pass ([SPFA Or Bellman-Ford?](#spfa-or-bellman-ford)).
+</Hint>
+
+## Practice Ladder
+
+Each note names the part of the page it trains.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Luogu', name: 'P5960 【模板】差分约束 (Difference Constraints)', url: 'https://www.luogu.com.cn/problem/P5960', note: 'n, m ≤ 5000, conditions x_c − x_c′ ≤ y: print any solution or NO (special judge): the template demo' },
+		{ judge: 'CSES', name: 'Cycle Finding', url: 'https://cses.fi/problemset/task/1197', note: 'Bellman-Ford from all zeros (the virtual source of this page): print a negative cycle through parent' },
+		{ judge: 'Luogu', name: 'P1993 小 K 的农场 (Farms of Little K)', url: 'https://www.luogu.com.cn/problem/P1993', note: 'n, m ≤ 5000; "at least c more", "at most c more", "equal": Yes or No (conversion table)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Luogu', name: 'P4878 [USACO05DEC] Layout G', url: 'https://www.luogu.com.cn/problem/P4878', note: 'motivating problem, solved in full above: feasibility from the virtual source, then the largest x_N − x_1 from cow 1 (also POJ 3169)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Luogu', name: 'P3275 [SCOI2011] 糖果 (Candy)', url: 'https://www.luogu.com.cn/problem/P3275', note: 'N, K ≤ 10^5, five relation types, every child ≥ 1 candy, minimum total or −1: SCC + DAG longest path (weights 0/1), not SPFA (Special Cases)' },
+	]}
+/>
+
+For *Difference Constraints* (P5960):
+
+<Hint n={1}>
+$x_c - x_{c'} \le y$ is the edge `c' → c` of weight `y`. Start Bellman-Ford with `dist` all 0; a change in round `n` means `NO`, otherwise print `dist`. All values lie in $[-5 \cdot 10^7, 0]$, inside `int`.
+</Hint>
+
+For *Cycle Finding*:
+
+<Hint n={1}>
+Start with `dist` all 0 (as if a virtual source reached every vertex). If round `n` relaxes an edge into `x`, walk `x = parent[x]` `n` times to land on the cycle, then follow `parent` until it comes back.
+</Hint>
+
+For *Farms of Little K*:
+
+<Hint n={1}>
+"`a` has at least `c` more than `b`": $x_b - x_a \le -c$, edge `a → b` (−c). "At most `c` more": $x_a - x_b \le c$, edge `b → a` (c). "Equal": two 0-edges. Only feasibility is asked: virtual source, `n` rounds.
+</Hint>
+
+For *Candy*:
+
+<Hint n={1}>
+Use the longest-path form $x_v \ge x_u + c$ with `c` 0 or 1, plus $x_i \ge 1$ from a source. "Fewer than" is `≥ … + 1` (integers). A relation of type 2 or 4 with `A = B` is already −1.
+</Hint>
+
+<Hint n={2}>
+A cycle through a weight-1 edge is a contradiction: compute SCCs and answer −1 if an edge of weight 1 stays inside one. Otherwise longest paths on the condensation DAG; the sum can reach about $10^{10}$, so `long long`.
+</Hint>
+
+More problems with notes: the [Difference Constraints ladder](../../../practice/ladders/graphs/difference-constraints/).
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Difference constraints: contest checklist">
+
+**Key takeaways:**
+
+- $x_v - x_u \le c$ is the edge `u → v` of weight `c` ([The Idea](#from-brute-force-to-the-idea)).
+- Negative cycle ⇔ no solution; otherwise `dist` from all zeros is a solution ([Theorem 1](#why-it-works)).
+- Largest $x_t - x_s$ = $d(s, t)$, unbounded if `s` does not reach `t`; smallest = $-d(t, s)$ ([Theorem 4](#why-it-works)).
+
+**Recognition cues:** unknown positions or times; "at most / at least `c` apart", "exactly `c` more"; −1 for impossible, −2 for unbounded.
+
+**Core to know by heart:**
+
+```cpp
+vector<long long> x(n + 1, 0);          // virtual source
+for (int r = 1; r <= n; ++r) {          // round n is the check
+    bool ch = false;
+    for (auto [u, v, c] : edges)        // x_v - x_u <= c
+        if (x[u] + c < x[v]) x[v] = x[u] + c, ch = true;
+    if (!ch) break;
+    if (r == n) { /* no solution */ }
+}
+```
+
+**Before submitting:**
+
+- edge from the subtracted variable; `≥` flips direction and sign; strict `<` over integers is `≤ c − 1` ([mistakes 1, 2](#common-mistakes));
+- implicit conditions added (order, "at least 1") ([mistake 3](#common-mistakes));
+- feasibility from the virtual source, gap from `s`: two runs ([mistake 4](#common-mistakes)).
+
+**Limits ↔ complexity:** `n·m ≤ 10⁸`: Bellman-Ford; larger: look for 0/1 structure (SCC + DAG), not SPFA.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Layout sample on the board: bound cow 3, then cow 2, then cow 4 by hand; the chain of bounds is a path.
+2. (10 min) The conversion table: students turn five statements into edges (Check Yourself 5 as a warm-up).
+3. (10 min) Theorem 1 both directions; the telescoping sum around a cycle.
+4. (10 min) The worked example with the Bellman-Ford player: run from 5 (feasible, a solution), then from 1 (the gap 27).
+5. (10 min) The counterexample: why feasibility needs the virtual source; Theorem 4's construction for the bound.
+
+**Homework:** P5960, P1993, Layout (with the kit).
+
+**Board example:** the four-cow sample with the virtual source drawn as a fifth vertex above the line.
+
+**Questions to ask:** "Which variable is subtracted?" "Is there a condition the statement only implies?" "Can the start reach that cycle?"
+
+**Typical mistakes:** 1 (direction) and 3 (implicit order) most often, then 4 (feasibility from cow 1) and 2 (strict over reals).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- CLRS, *Introduction to Algorithms*, Section 22.4 (3rd ed. 24.4) "Difference constraints and shortest paths": the constraint graph, the virtual source and Theorem 1; Lemma 2 follows the Bellman-Ford analysis of the same chapter.
+- [OI Wiki: 差分约束 (Difference constraints)](https://oi-wiki.org/graph/diff-constraints/): the same reduction, the `≥` and `=` rewrites on P1993, and ratios $x_i / x_j \le c$ through logarithms.
+- [CP-Algorithms: Bellman-Ford](https://cp-algorithms.com/graph/bellman_ford.html) and [Finding a negative cycle](https://cp-algorithms.com/graph/finding-negative-cycle-in-graph.html): the rounds, the early stop, and starting from all zeros.
+- [VNOI Wiki: SPFA](https://wiki.vnoi.info/algo/graph-theory/spfa): the queue version and its worst case.
+- Practice: Luogu P5960, P1993, P4878 and P3275 (statements, limits and samples read 2026-12-04).
+
+**Repo anchors:**
+
+- Template: [difference-constraints.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/difference-constraints.cpp) (with a `.test.cpp`); also [bellman-ford.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/bellman-ford.cpp)
+- Notes: [Layout](../../../practice/ladders/graphs/shortest-paths/layout/), [Difference Constraints ladder](../../../practice/ladders/graphs/difference-constraints/)
+- [Shortest Paths hot sheet](../../../notebook/shortest-paths-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Topological Sort And SCC](../scc-toposort/) (the structure behind *Candy*), [Min-Cost Flow](../min-cost-flow/)
+(potentials at work), [Segment Tree Graph](../segment-tree-graph/) (another way to build a graph a statement does not give you).
