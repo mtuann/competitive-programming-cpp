@@ -31,6 +31,30 @@ class SidebarGroupsTests(unittest.TestCase):
         self.assertEqual(slugs(items[0]["items"]), ["topics/a", "topics/a/one", "topics/a/two", "topics/a/deep"])
         self.assertEqual(items[0]["items"][-1]["label"], FURTHER)
 
+    def test_overview_links_are_labeled_overview_not_the_group_name(self) -> None:
+        table = {"order": ["a", "b", "c"], "groups": {"a": {"subgroups": [{"label": "Start", "overview": "topics/b", "routes": ["topics/a/one", "topics/a/two", "topics/a/deep"]}]}}}
+        items, errors = build_learn_items(PAGES, OVERVIEWS, table, ORDER, [])
+        self.assertEqual(errors, [])
+        self.assertEqual(items[0]["items"][0], {"label": "Overview", "slug": "topics/a"})
+        self.assertEqual(items[0]["items"][1]["items"][0], {"label": "Overview", "slug": "topics/b"})
+        self.assertEqual(items[2]["items"][0], {"label": "Overview", "slug": "topics/c"})
+
+    def test_repository_sidebar_never_repeats_a_group_name_in_its_overview_link(self) -> None:
+        import json
+        from scripts.build_sidebar import SIDEBAR
+
+        def walk(items: list[dict]) -> list[str]:
+            out = []
+            for g in items:
+                if "items" in g:
+                    first = g["items"][0] if g["items"] else {}
+                    if first.get("label") == g["label"] and first.get("slug", "").startswith(("topics/", "docs/", "practice/")) and first["slug"] != "topics/graphs/trees":
+                        out.append(g["label"])
+                    out += walk(g["items"])
+            return out
+
+        self.assertEqual(walk(json.loads(SIDEBAR.read_text(encoding="utf-8"))), [])
+
     def test_table_moves_pages_and_falls_back_to_the_area(self) -> None:
         table = {
             "order": ["a", "special", "c"],

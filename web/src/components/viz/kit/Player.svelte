@@ -258,12 +258,31 @@
 		font-size: var(--sl-text-sm);
 		line-height: 1.5;
 	}
+	/* The transport row sticks to the bottom of the screen while the player is on screen (it cannot leave the
+	   player), so the drawing and the step buttons are visible together on phones and short desktop windows.
+	   The negative inline margin lets its background cover the player's padding. */
 	.transport {
+		position: sticky;
+		bottom: 0;
+		z-index: 2;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.4rem;
-		margin: 0;
+		margin: 0 -0.5rem;
+		padding: 0.4rem 0.5rem;
+		border-radius: 0.5rem;
+		background: var(--cp-viz-bg);
+		box-shadow: 0 -1px 0 var(--cp-viz-border);
+	}
+	/* Present mode: stay above the fixed slide control bar (bottom right, about 3rem tall). */
+	:global(html[data-present]) .transport {
+		bottom: 3.75rem;
+	}
+	@media print {
+		.transport {
+			display: none;
+		}
 	}
 	.transport button {
 		min-width: 2.4rem;
@@ -321,6 +340,15 @@
 		/* stacked: lay the variables out in several columns instead of one tall list */
 		.vars {
 			grid-template-columns: repeat(auto-fill, 5.5rem 6.5rem);
+		}
+	}
+	/* Narrow player (phones): the buttons and the share link share one row, the slider, counter and speed the
+	   next one, so the sticky row stays two lines tall instead of three. */
+	@container cpv-player (max-width: 30rem) {
+		.scrub,
+		.counter,
+		.speed {
+			order: 1;
 		}
 	}
 	.panel {

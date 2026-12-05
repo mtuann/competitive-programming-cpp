@@ -5,7 +5,7 @@
 	 * belt, so nothing breaks without JS or without a log. Use it through LadderBelt.astro, which computes `items`.
 	 */
 	import { onMount } from 'svelte';
-	import { LOG_KEY, parseLog } from '../../finder/finder';
+	import { LOG_KEY, PROGRESS_EVENT, parseLog } from '../../finder/progress';
 	import { BELTS, BELT_COLOR, BELT_LINE, BELT_NAME, computeBelt, type BeltMode, type Lang, type LadderItem, type Status } from './belt';
 
 	interface Props {
@@ -37,9 +37,12 @@
 		};
 		const onVisible = () => document.visibilityState === 'visible' && read();
 		window.addEventListener('storage', onStorage);
+		// a ProblemList "Done" box on this page changed the log (the storage event only reaches other tabs)
+		window.addEventListener(PROGRESS_EVENT, read);
 		document.addEventListener('visibilitychange', onVisible);
 		return () => {
 			window.removeEventListener('storage', onStorage);
+			window.removeEventListener(PROGRESS_EVENT, read);
 			document.removeEventListener('visibilitychange', onVisible);
 		};
 	});
@@ -54,8 +57,8 @@
 				attempted: (a: number) => `${a} attempted`,
 				tiers: { easy: 'Easy', medium: 'Medium', hard: 'Hard' },
 				next: (b: string) => `next: ${b}`,
-				finder: 'Mark problems in the Problem Finder',
-				waiting: 'Your belt appears here once you mark problems solved in the Problem Finder (saved only in this browser).',
+				finder: 'All problems in the Problem Finder',
+				waiting: 'Tick “Done” next to a problem in the lists on its topic page, or mark it solved in the Problem Finder, and your belt appears here (saved only in this browser).',
 				thresholds: 'Belts at 20, 40, 60, 80 and 100% solved',
 			},
 			vi: {
@@ -64,8 +67,8 @@
 				attempted: (a: number) => `${a} bài đang thử`,
 				tiers: { easy: 'Dễ', medium: 'Vừa', hard: 'Khó' },
 				next: (b: string) => `tiếp theo: ${b}`,
-				finder: 'Đánh dấu bài trong Problem Finder',
-				waiting: 'Đai của bạn sẽ hiện ở đây khi bạn đánh dấu bài đã giải trong Problem Finder (chỉ lưu trên trình duyệt này).',
+				finder: 'Xem mọi bài trong Problem Finder',
+				waiting: 'Tích ô “Đã làm” cạnh một bài trong danh sách bài tập ở trang chủ đề, hoặc đánh dấu đã giải trong Problem Finder, đai của bạn sẽ hiện ở đây (chỉ lưu trên trình duyệt này).',
 				thresholds: 'Lên đai ở mốc 20, 40, 60, 80 và 100% số bài',
 			},
 		}[lang],

@@ -12,6 +12,8 @@ export interface Strings {
 	topic: string;
 	difficulty: string;
 	source: string;
+	/** Source option that keeps every problem with a Vietnamese statement. */
+	viSource: string;
 	bucket: string;
 	year: string;
 	sort: string;
@@ -84,6 +86,7 @@ const en: Strings = {
 	topic: 'Topic',
 	difficulty: 'Difficulty',
 	source: 'Source',
+	viSource: 'Vietnamese statement (VNOJ, VOI, VNOI Cup)',
 	bucket: 'Practice set',
 	year: 'Contest year',
 	sort: 'Sort',
@@ -198,6 +201,7 @@ const vi: Strings = {
 	topic: 'Chủ đề',
 	difficulty: 'Độ khó',
 	source: 'Nguồn',
+	viSource: 'Đề tiếng Việt (VNOJ, VOI, VNOI Cup)',
 	bucket: 'Nhóm bài',
 	year: 'Năm thi',
 	sort: 'Sắp xếp',

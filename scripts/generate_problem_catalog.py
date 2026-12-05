@@ -533,6 +533,18 @@ def normalize_source(value: object) -> str:
     return SOURCE_ALIASES.get(comparison_key(text), text)
 
 
+VI_STATEMENT_SOURCE_RE = re.compile(r"^(?:VNOJ|VN SPOJ|VNOI|VOI)\b")
+VI_STATEMENT_HOSTS = ("oj.vnoi.info", "vn.spoj.com")
+
+
+def vietnamese_statement(source: object, url: object) -> bool:
+    """A problem from a Vietnamese judge or contest (VNOJ, VN SPOJ, VOI): its statement is in Vietnamese. The Problem
+    Finder's "Vietnamese statement" filter reads this flag ("vi": true in the generated JSON; official contest tasks get
+    it from their series in web/src/components/finder/finder.ts)."""
+    host = urlsplit(clean_value(url)).netloc.lower().removeprefix("www.")
+    return bool(VI_STATEMENT_SOURCE_RE.match(clean_value(source))) or host in VI_STATEMENT_HOSTS
+
+
 def normalize_bucket(value: object) -> str:
     text = clean_value(value).lower()
     if not text or text == "none":
@@ -1936,6 +1948,8 @@ def build_problem_rows() -> list[dict]:
                 "solution_url": extract_url(meta.get("Solution file", "")),
             }
         )
+        if vietnamese_statement(rows[-1]["judge"], rows[-1]["judge_url"]):
+            rows[-1]["vi"] = True
 
     rows.sort(key=lambda row: (row["primary_slug"], row["code"]))
     return rows
@@ -1997,6 +2011,8 @@ def flatten_external_problem_rows(topic_resources: dict[str, dict], external_pro
                     "why_fit": normalized["why_fit"],
                 }
             )
+            if vietnamese_statement(normalized["source"], normalized["url"]):
+                rows[-1]["vi"] = True
     rows.sort(
         key=lambda row: (
             row["slug"],
@@ -2038,6 +2054,7 @@ def write_csv(rows: list[dict]) -> None:
                 "solution_url",
             ],
             lineterminator="\n",
+            extrasaction="ignore",  # the JSON-only "vi" flag
         )
         writer.writeheader()
         for row in rows:
@@ -2072,6 +2089,7 @@ def write_external_csv(rows: list[dict]) -> None:
                 "why_fit",
             ],
             lineterminator="\n",
+            extrasaction="ignore",  # the JSON-only "vi" flag
         )
         writer.writeheader()
         for row in rows:

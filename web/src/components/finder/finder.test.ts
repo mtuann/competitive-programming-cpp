@@ -27,6 +27,7 @@ import {
 	stateToParams,
 	topicOptions,
 	yearOptions,
+	VI_SOURCE,
 	type ExternalRow,
 	type FinderState,
 	type RepoRow,
@@ -303,5 +304,29 @@ describe('empty state', () => {
 		expect(emptyKind(state('todo'), { x: 'solved' })).toBe('no-results');
 		expect(emptyKind(state('logged'), { x: 'todo' })).toBe('no-results');
 		for (const s of ['', 'new', 'solved', 'reviewed'] as const) expect(emptyKind(state(s), {})).toBe('no-results');
+	});
+});
+
+describe('Vietnamese statement filter', () => {
+	const items = buildItems(repo, external, BASE, 'en', CONTEST_ROWS);
+	const state = { ...DEFAULT_STATE, source: VI_SOURCE, size: 'all' };
+
+	it('keeps VNOJ / VN SPOJ notes and pool problems and VOI, VOI TST, VNOI Cup tasks, nothing else', () => {
+		const vi = filterAndSort(items, state, {});
+		expect(vi.length).toBe(items.filter((i) => i.vi).length);
+		expect(vi.length).toBeGreaterThan(50);
+		const groups = new Set(vi.map((i) => i.sourceGroup));
+		for (const g of ['VNOJ', 'VNOI', 'VOI', 'VOI TST', 'VNOI Cup']) expect(groups).toContain(g);
+		for (const g of groups) expect(['VNOJ', 'VNOI', 'VOI', 'VOI TST', 'VNOI Cup']).toContain(g);
+		expect(items.some((i) => i.sourceGroup === 'ICPC VN' && i.vi)).toBe(false);
+	});
+
+	it('flags every catalog row from a Vietnamese judge (generator output)', () => {
+		for (const r of repo) expect(Boolean(r.vi)).toBe(/^(VNOJ|VN SPOJ)/.test(r.judge ?? ''));
+		for (const r of external) expect(Boolean(r.vi)).toBe(/^(VNOJ|VN SPOJ)/.test(r.source ?? ''));
+	});
+
+	it('round-trips through the URL', () => {
+		expect(stateFromParams(stateToParams(state)).source).toBe(VI_SOURCE);
 	});
 });

@@ -39,6 +39,16 @@
 	}
 	.legend svg {
 		flex: none;
-		margin-top: 0.1em;
+		/* all four sides: a page-level rule gave the swatch a 20px bottom margin on phones (one item per tall line) */
+		margin: 0.1em 0 0;
+	}
+	/* Phones: a compact wrapped block, so the legend does not push the transport row further down. */
+	@media (max-width: 600px) {
+		.legend {
+			gap: 0.15rem 0.75rem;
+		}
+		.legend li {
+			line-height: 1.3;
+		}
 	}
 </style>

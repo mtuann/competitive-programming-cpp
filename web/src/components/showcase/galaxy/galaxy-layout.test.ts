@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ancestors, angleDelta, arcPath, isLowerHalf, layoutGalaxy, polar, starSize, waveAt, WAVE_END, WAVE_START, type GalaxyChip } from './galaxy-layout';
+import { ancestors, angleDelta, arcPath, isLowerHalf, layoutGalaxy, nearestPoint, polar, starSize, waveAt, WAVE_END, WAVE_START, type GalaxyChip } from './galaxy-layout';
 
 const chip = (id: string, level: number, area: string, prereqs: string[] = [], depth = 0): GalaxyChip => ({
 	id,
@@ -111,5 +111,22 @@ describe('ancestors', () => {
 		expect([...ancestors('g', pre)].sort()).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
 		expect([...ancestors('c', dep)].sort()).toEqual(['d', 'e', 'g']);
 		expect(ancestors('a', pre).size).toBe(0);
+	});
+});
+
+describe('nearestPoint', () => {
+	const pts: [number, number][] = [
+		[0, 0],
+		[10, 0],
+		[100, 100],
+	];
+	it('picks the closest point within reach', () => {
+		expect(nearestPoint(pts, 7, 1, 24)).toBe(1);
+		expect(nearestPoint(pts, 2, -3, 24)).toBe(0);
+		expect(nearestPoint(pts, 90, 95, 24)).toBe(2);
+	});
+	it('returns -1 when nothing is within reach', () => {
+		expect(nearestPoint(pts, 50, 50, 24)).toBe(-1);
+		expect(nearestPoint([], 0, 0, 24)).toBe(-1);
 	});
 });

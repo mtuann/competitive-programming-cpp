@@ -277,3 +277,20 @@ export function ancestors(id: string, prereqs: (id: string) => string[]): Set<st
 	}
 	return seen;
 }
+
+/**
+ * Index of the point nearest to (x, y) within `max` (same units, e.g. CSS pixels), or -1. Touch taps on the galaxy
+ * pick a star this way: the dots are 5-16 px wide, so a tap selects the closest star within a finger's reach.
+ */
+export function nearestPoint(points: readonly (readonly [number, number])[], x: number, y: number, max: number): number {
+	let best = -1;
+	let bestD = max * max;
+	points.forEach(([px, py], i) => {
+		const d = (px - x) ** 2 + (py - y) ** 2;
+		if (d <= bestD) {
+			best = i;
+			bestD = d;
+		}
+	});
+	return best;
+}

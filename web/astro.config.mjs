@@ -30,6 +30,7 @@ function katexStrict(code, msg) {
  * @type {Record<string, string>}
  */
 const SIDEBAR_VI = {
+	Overview: 'Tổng quan',
 	'C++ From Zero': 'C++ từ con số 0',
 	Learn: 'Học',
 	'Further (Level 4)': 'Đọc thêm (Level 4)',
@@ -81,8 +82,12 @@ const SIDEBAR_VI = {
 	'About And Contribute': 'Giới thiệu và đóng góp',
 };
 
+/** Link labels kept from sidebar.json (translated with SIDEBAR_VI); other links show the page title. */
+const SIDEBAR_LINK_LABELS = new Set(['Overview']);
+
 /**
- * Adds `translations.vi` to group labels; page links get their label from the (translated) page title.
+ * Adds `translations.vi` to group labels; page links get their label from the (translated) page title,
+ * except the generic labels in SIDEBAR_LINK_LABELS (a group's first link is "Overview", not the group name again).
  * @param {any[]} items
  * @returns {any[]}
  */
@@ -90,8 +95,9 @@ function localizeSidebar(items) {
 	return items.map((/** @type {any} */ item) => {
 		const out = { ...item };
 		if (item.items) out.items = localizeSidebar(item.items);
-		if (item.items && SIDEBAR_VI[item.label]) out.translations = { vi: SIDEBAR_VI[item.label] };
-		if (item.slug !== undefined && item.label) delete out.label;
+		const keep = item.slug !== undefined && SIDEBAR_LINK_LABELS.has(item.label);
+		if ((item.items || keep) && SIDEBAR_VI[item.label]) out.translations = { vi: SIDEBAR_VI[item.label] };
+		if (item.slug !== undefined && item.label && !keep) delete out.label;
 		return out;
 	});
 }

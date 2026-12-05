@@ -2,6 +2,7 @@
  * Problem Finder: pure data logic (normalize catalogs, filter, sort, presets, training log, URL state).
  * The Svelte component only renders what these functions return.
  */
+import { externalId, repoId } from './progress';
 
 export type Lang = 'en' | 'vi';
 export type Kind = 'repo' | 'external' | 'contest';
@@ -50,6 +51,8 @@ export interface RepoRow {
 	ladder_path?: string;
 	tutorial_path?: string;
 	solution_url?: string;
+	/** Vietnamese statement (VNOJ, VN SPOJ, VOI source): set by scripts/generate_problem_catalog.py. */
+	vi?: boolean;
 }
 
 export interface ExternalRow {
@@ -65,6 +68,7 @@ export interface ExternalRow {
 	prerequisites?: string[];
 	bucket?: string;
 	why_fit?: string;
+	vi?: boolean;
 }
 
 export interface Link {
@@ -98,7 +102,12 @@ export interface Item {
 	year?: number;
 	topics?: string[];
 	stat?: ContestStat;
+	/** The statement is in Vietnamese (the "Vietnamese statement" source option). */
+	vi?: boolean;
 }
+
+/** Source filter value that keeps every problem with a Vietnamese statement, whatever its source. */
+export const VI_SOURCE = 'vi';
 
 export interface FinderState {
 	q: string;
@@ -198,7 +207,7 @@ export function normalizeRepo(row: RepoRow, base: string, lang: Lang): Item {
 	const source = row.judge ?? '';
 	const topic = topicLabel(row.main_topic, slug);
 	return {
-		id: `r:${row.code}`,
+		id: repoId(row),
 		kind: 'repo',
 		title: row.title,
 		area: slug.split('/')[0],
@@ -212,6 +221,7 @@ export function normalizeRepo(row: RepoRow, base: string, lang: Lang): Item {
 		bucketGroup: '',
 		why: '',
 		tags: row.secondary_topics ?? [],
+		vi: row.vi,
 		href: note || row.judge_url || '',
 		links: [
 			...link('note', note, false),
@@ -240,7 +250,7 @@ export function normalizeExternal(row: ExternalRow): Item {
 	const source = row.source ?? '';
 	const bucket = (row.bucket ?? '').trim().toLowerCase();
 	return {
-		id: `x:${slug}|${row.title}|${row.url ?? ''}`,
+		id: externalId(row),
 		kind: 'external',
 		title: row.title,
 		area: slug.split('/')[0],
@@ -254,6 +264,7 @@ export function normalizeExternal(row: ExternalRow): Item {
 		bucketGroup: bucketGroup(bucket),
 		why: row.why_fit ?? '',
 		tags: row.tags ?? [],
+		vi: row.vi,
 		href: row.url ?? '',
 		links: link('problem', row.url, true),
 		search: buildSearch([
@@ -277,13 +288,14 @@ export function normalizeExternal(row: ExternalRow): Item {
  * The official contest archives (data/contests/<key>.json). Kept here, not imported from src/lib/contests.ts, so the
  * Finder bundle does not pull every archive and the USACO index in eagerly; a test checks it matches SERIES there.
  * USACO is not listed: its problems already reach the Finder through the curated external catalog.
+ * `vi`: the statements are in Vietnamese (ICPC Vietnam is not: its statements are in English).
  */
 export const CONTEST_SERIES = [
 	{ key: 'ioi', short: 'IOI', name: 'International Olympiad in Informatics', page: 'contests/ioi' },
 	{ key: 'apio', short: 'APIO', name: 'Asia-Pacific Informatics Olympiad', page: 'contests/apio' },
-	{ key: 'voi', short: 'VOI', name: 'Vietnam Olympiad in Informatics', page: 'contests/voi' },
-	{ key: 'voi-tst', short: 'VOI TST', name: 'Vietnam Olympiad Team Selection Test', page: 'contests/voi-tst' },
-	{ key: 'vnoi-cup', short: 'VNOI Cup', name: 'VNOI Cup', page: 'contests/vnoi-cup' },
+	{ key: 'voi', short: 'VOI', name: 'Vietnam Olympiad in Informatics', page: 'contests/voi', vi: true },
+	{ key: 'voi-tst', short: 'VOI TST', name: 'Vietnam Olympiad Team Selection Test', page: 'contests/voi-tst', vi: true },
+	{ key: 'vnoi-cup', short: 'VNOI Cup', name: 'VNOI Cup', page: 'contests/vnoi-cup', vi: true },
 	{ key: 'joi', short: 'JOI', name: 'Japanese Olympiad in Informatics (Final Round and Spring Camp)', page: 'contests/joi' },
 	{ key: 'boi', short: 'BOI', name: 'Baltic Olympiad in Informatics', page: 'contests/boi' },
 	{ key: 'ceoi', short: 'CEOI', name: 'Central European Olympiad in Informatics', page: 'contests/ceoi' },
@@ -330,6 +342,8 @@ export interface ContestRow {
 	contestShort?: string;
 	/** Round label when the contest has several (IOI Day 1 / Day 2), else ''. */
 	round: string;
+	/** Statement in Vietnamese (from the series). */
+	vi?: boolean;
 	/** Task letter (ICPC) or number. */
 	num: string;
 	name: string;
@@ -356,6 +370,7 @@ export function flattenContest(series: (typeof CONTEST_SERIES)[number], file: Co
 			year: ed?.season ?? p.year,
 			...(ed?.short ? { contestShort: ed.short } : {}),
 			round,
+			...('vi' in series ? { vi: true } : {}),
 			num: String(p.letter ?? p.number),
 			name: p.name,
 			judge: p.links.judge,
@@ -397,6 +412,7 @@ export function normalizeContest(row: ContestRow, base: string, lang: Lang, labe
 		bucketGroup: '',
 		why: '',
 		tags: [],
+		vi: row.vi,
 		href: row.judge ?? row.statement ?? archive,
 		links: [
 			...link('judge', row.judge, true),
@@ -452,7 +468,7 @@ export function matches(item: Item, state: FinderState, log: StatusLog, terms = 
 		if (!item.slugs.includes(state.topic)) return false;
 	} else if (state.area && item.area !== state.area) return false;
 	if (state.difficulty && item.difficulty !== state.difficulty) return false;
-	if (state.source && item.sourceGroup !== state.source) return false;
+	if (state.source && (state.source === VI_SOURCE ? !item.vi : item.sourceGroup !== state.source)) return false;
 	if (state.bucket && item.bucketGroup !== state.bucket) return false;
 	if (state.year && String(item.year ?? '') !== state.year) return false;
 	if (!matchStatus(state.status, statusOf(item, log))) return false;
@@ -678,22 +694,8 @@ export function emptyKind(state: FinderState, log: StatusLog): 'empty' | 'no-res
 
 // ------------------------------------------------------------------ status log
 
-export const LOG_KEY = 'cp-finder-log-v1';
-
-export function parseLog(raw: string | null): StatusLog {
-	if (!raw) return {};
-	try {
-		const data = JSON.parse(raw) as unknown;
-		if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
-		const out: StatusLog = {};
-		for (const [id, s] of Object.entries(data as Record<string, unknown>)) {
-			if (typeof s === 'string' && (STATUSES as string[]).includes(s)) out[id] = s as Status;
-		}
-		return out;
-	} catch {
-		return {};
-	}
-}
+// LOG_KEY and parseLog live in progress.ts, shared with the ProblemList "Done" boxes and the ladder belt.
+export { LOG_KEY, parseLog } from './progress';
 
 export function setStatus(log: StatusLog, id: string, status: Status | ''): StatusLog {
 	const next = { ...log };

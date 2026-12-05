@@ -1,6 +1,6 @@
 /**
  * Ladder progress belts: which martial-arts belt the reader has earned on one practice ladder, from the statuses
- * the Problem Finder keeps in localStorage (finder.ts: LOG_KEY "cp-finder-log-v1", `{ [itemId]: status }`).
+ * the Problem Finder and the ProblemList "Done" boxes keep in localStorage (finder/progress.ts: LOG_KEY "cp-finder-log-v1", `{ [itemId]: status }`).
  * Pure logic, tested in belt.test.ts; ProgressBelt.svelte draws it.
  *
  * Solved = "solved" or "reviewed". Two ways to earn a belt:

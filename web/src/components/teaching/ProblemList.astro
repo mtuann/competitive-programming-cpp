@@ -4,7 +4,13 @@
  *   <ProblemList problems={[{ judge: 'CSES', name: 'Dynamic Range Sum Queries', url: '…', note: 'warm-up' }]} />
  * Optional per problem: `rating` (e.g. '1400' on Codeforces, 'VOI'), `verified: false` for a problem whose
  * statement was not read yet (shows an "unverified" badge until the teacher confirms tier and note).
+ *
+ * Each problem has a "Done" box. It writes the Problem Finder's status log (finder/progress.ts, LOG_KEY): ticking
+ * marks every Finder item with that URL "solved" (data-ids), or a `u:<url>` id when no catalog has the problem;
+ * the ladder belt and the Finder read the same log, and the PROGRESS_EVENT tells the belt to redraw at once.
  */
+import { urlIndex } from '../finder/url-index';
+import { canonicalUrl } from '../finder/progress';
 interface Problem {
 	judge: string;
 	name: string;
@@ -20,6 +26,13 @@ interface Props {
 const { problems, title } = Astro.props;
 const t = Astro.locals.t;
 const judgeClass = (judge: string) => judge.toLowerCase().replace(/[^a-z]+/g, '-');
+const done = Astro.locals.starlightRoute?.locale === 'vi' ? 'Đã làm' : 'Done';
+const index = urlIndex();
+// Catalog problems carry their Finder ids; for the others the script derives the `u:` id from the link.
+const idsOf = (url: string) => {
+	const ids = index.get(canonicalUrl(url));
+	return ids ? JSON.stringify(ids) : undefined;
+};
 ---
 
 <div class="cp-problems">
@@ -28,6 +41,7 @@ const judgeClass = (judge: string) => judge.toLowerCase().replace(/[^a-z]+/g, '-
 		{
 			problems.map((p) => (
 				<li>
+					<input type="checkbox" class="cp-done" data-ids={idsOf(p.url)} aria-label={`${done}: ${p.name}`} title={done} />
 					<span class={`judge ${judgeClass(p.judge)}`}>{p.judge}</span>
 					<a href={p.url} rel="noopener">
 						{p.name}
@@ -44,6 +58,40 @@ const judgeClass = (judge: string) => judge.toLowerCase().replace(/[^a-z]+/g, '-
 		}
 	</ul>
 </div>
+
+<script>
+	import { LOG_KEY, PROGRESS_EVENT, canonicalUrl, isDone, parseLog, setDone } from '../finder/progress';
+
+	const boxes = () => document.querySelectorAll<HTMLInputElement>('input.cp-done');
+	const ids = (box: HTMLInputElement): string[] =>
+		box.dataset.ids ? JSON.parse(box.dataset.ids) : [`u:${canonicalUrl(box.parentElement?.querySelector('a')?.getAttribute('href') ?? '')}`];
+	const read = () => {
+		try {
+			return parseLog(localStorage.getItem(LOG_KEY));
+		} catch {
+			return {};
+		}
+	};
+	function sync() {
+		const log = read();
+		for (const box of boxes()) box.checked = ids(box).some((id) => isDone(log[id]));
+	}
+	document.addEventListener('change', (e) => {
+		const box = e.target as HTMLInputElement;
+		if (!box.classList?.contains('cp-done')) return;
+		try {
+			localStorage.setItem(LOG_KEY, JSON.stringify(setDone(read(), ids(box), box.checked)));
+		} catch {
+			box.checked = !box.checked; // storage blocked: nothing was saved
+			return;
+		}
+		sync(); // the same problem may be listed twice on a page
+		window.dispatchEvent(new Event(PROGRESS_EVENT));
+	});
+	window.addEventListener('storage', (e) => (e.key === LOG_KEY || e.key === null) && sync());
+	document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && sync());
+	sync();
+</script>
 
 <style>
 	.cp-problems {
@@ -65,6 +113,26 @@ const judgeClass = (judge: string) => judge.toLowerCase().replace(/[^a-z]+/g, '-
 	}
 	li {
 		margin: 0;
+	}
+	.cp-done {
+		width: 1rem;
+		height: 1rem;
+		margin: 0 0.45rem 0 0;
+		vertical-align: -0.15rem;
+		accent-color: var(--cp-mark-done, var(--sl-color-accent));
+		cursor: pointer;
+	}
+	/* 24 px tap target around the 16 px box (WCAG 2.5.8) without moving the text */
+	@media (pointer: coarse) {
+		.cp-done {
+			width: 1.25rem;
+			height: 1.25rem;
+			margin-right: 0.55rem;
+		}
+	}
+	li:has(.cp-done:checked) > a {
+		text-decoration-line: line-through;
+		text-decoration-color: var(--sl-color-gray-4);
 	}
 	.judge {
 		display: inline-block;

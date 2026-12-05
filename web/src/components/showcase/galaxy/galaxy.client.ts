@@ -1,6 +1,8 @@
 /**
  * Client side of the Algorithm Galaxy (the picture itself is static SVG from Galaxy.astro):
  * - hover / focus a star: light up its prerequisite chain and what it unlocks, show a tooltip;
+ * - touch: the first tap selects the nearest star (within TAP_REACH px) and pins its card with an Open link; a second
+ *   tap on the same star, or Open, goes there (a tap away clears it);
  * - hover / focus an area (rim label or legend): light up that area;
  * - the learning wave: one pulse per prerequisite arc, timed by distance from the center (Web Animations API);
  * - a slight 3D tilt and star-dust parallax under a fine pointer.
@@ -9,7 +11,7 @@
  * No motion under prefers-reduced-motion or with fun mode off; paused off-screen or in a hidden tab.
  */
 import { funModeActive, onFunModeChange } from '../../visual/fun-mode/fun-mode';
-import { ancestors, pulseWindow, WAVE_END, WAVE_START } from './galaxy-layout';
+import { ancestors, nearestPoint, pulseWindow, WAVE_END, WAVE_START } from './galaxy-layout';
 
 /** Length of one learning-wave loop. Every looping animation's period divides it (the README GIF relies on that). */
 export const WAVE_MS = 6000;
@@ -18,6 +20,9 @@ export const WAVE_MS = 6000;
  * WAVE_END + 0.08 and a star's flare ends 0.09 after the wave reaches it (at WAVE_END at the latest).
  */
 export const STOP_MS = Math.round((WAVE_END + 0.1) * WAVE_MS);
+
+/** How far from a tap (CSS px) a star still counts as tapped: the dots are 5-16 px, a fingertip about 40. */
+const TAP_REACH = 24;
 
 const ids = (s?: string) => (s ? s.split(' ') : []);
 
@@ -47,7 +52,12 @@ function init(root: HTMLElement) {
 	// ---- highlight ----
 	const lit: Element[] = [];
 	let described: Element | undefined;
+	const openLink = tip.querySelector<HTMLAnchorElement>('.g-tip-open');
+	/** The star picked by a tap; its card stays open until another tap. */
+	let pinned: SVGAElement | null = null;
 	const clear = () => {
+		pinned = null;
+		tip.classList.remove('is-pinned');
 		described?.removeAttribute('aria-describedby');
 		described = undefined;
 		for (const el of lit) el.classList.remove('is-on', 'is-self', 'is-near');
@@ -121,12 +131,15 @@ function init(root: HTMLElement) {
 		}
 	};
 
+	/** pointerType of the last press, set before focus and click ('' after a click, or for keyboard). */
+	let lastPointer = '';
 	const starOf = (t: EventTarget | null) => (t instanceof Element ? t.closest<SVGAElement>('.g-star') : null);
 	const areaOf = (t: EventTarget | null) => (t instanceof Element ? t.closest<HTMLElement>('.g-area, .g-legend a') : null);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const settle = () => {
 		clearTimeout(timer);
 		timer = setTimeout(() => {
+			if (pinned) return pin(pinned); // a tap selection outlives blur and pointerout
 			const f = document.activeElement;
 			if (f instanceof SVGAElement && f.classList.contains('g-star') && root.contains(f)) showStar(f, true);
 			else if (f && areaOf(f) && root.contains(f)) showArea(areaOf(f)!.dataset.area!);
@@ -150,6 +163,7 @@ function init(root: HTMLElement) {
 		if ((starOf(e.target) || areaOf(e.target)) && !starOf(e.relatedTarget) && !areaOf(e.relatedTarget)) settle();
 	});
 	root.addEventListener('focusin', (e) => {
+		if (lastPointer === 'touch') return; // a tap focuses the star too; the click handler below decides
 		const s = starOf(e.target);
 		const a = areaOf(e.target);
 		clearTimeout(timer);
@@ -159,6 +173,48 @@ function init(root: HTMLElement) {
 	root.addEventListener('focusout', (e) => {
 		if (!starOf(e.relatedTarget) && !areaOf(e.relatedTarget)) settle();
 	});
+	// ---- touch: tap to select, tap again to open ----
+	const hoverNone = window.matchMedia('(hover: none)');
+	root.addEventListener('pointerdown', (e) => (lastPointer = e.pointerType), { capture: true });
+	const pin = (star: SVGAElement) => {
+		clearTimeout(timer);
+		showStar(star, true);
+		pinned = star;
+		const href = star.getAttribute('href');
+		if (openLink && href) {
+			openLink.href = href;
+			const lang = star.getAttribute('hreflang');
+			if (lang) openLink.hreflang = lang;
+			else openLink.removeAttribute('hreflang');
+		}
+		tip.classList.add('is-pinned');
+		placeTip(star); // again: the Open link made the card taller
+	};
+	stage.addEventListener('click', (e) => {
+		// Mouse, keyboard (detail 0) and the card itself keep their normal behavior.
+		const touch = lastPointer === 'touch' || (lastPointer !== 'mouse' && hoverNone.matches);
+		lastPointer = '';
+		if (!touch || e.detail === 0 || (e.target instanceof Element && e.target.closest('.g-tip'))) return;
+		const centers = stars.map((s) => {
+			const r = s.querySelector('.g-core')!.getBoundingClientRect();
+			return [r.left + r.width / 2, r.top + r.height / 2] as const;
+		});
+		const star = stars[nearestPoint(centers, e.clientX, e.clientY, TAP_REACH)];
+		if (!star) {
+			if (pinned) {
+				e.preventDefault();
+				clear();
+			}
+			return; // e.g. an area label: opens as before
+		}
+		e.preventDefault();
+		if (star === pinned) location.assign(star.getAttribute('href')!);
+		else pin(star);
+	});
+	document.addEventListener('click', (e) => {
+		if (pinned && !(e.target instanceof Node && root.contains(e.target))) clear();
+	});
+
 	root.addEventListener('keydown', (e) => {
 		if (e.key === 'Escape') {
 			clear();

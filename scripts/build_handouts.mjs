@@ -198,7 +198,9 @@ async function main() {
 		await page.evaluate(async (solutions) => {
 			await document.fonts.ready;
 			// Hints and other collapsed blocks print open (print.css does it too, for browsers with ::details-content).
-			for (const d of document.querySelectorAll('.sl-markdown-content details')) if (solutions || !d.classList.contains('solution')) d.open = true;
+			// Solutions and self-check answers (.solution / .answer, from Hint.astro) open only in the teacher copy.
+			for (const d of document.querySelectorAll('.sl-markdown-content details'))
+				if (solutions || !d.matches('.solution, .answer')) d.open = true;
 		}, job.solutions);
 		const title = await page.title();
 		const out = join(args.out, job.lang, `${job.slug.split('/').filter(Boolean).slice(1).join('--')}.pdf`);

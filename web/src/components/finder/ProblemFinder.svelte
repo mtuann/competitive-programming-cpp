@@ -29,6 +29,7 @@
 		setStatus,
 		sizeLimit,
 		sourceOptions,
+		VI_SOURCE,
 		stateFromParams,
 		stateToParams,
 		statusOf,
@@ -135,6 +136,7 @@
 	const topics = $derived(topicOptions(items, f.area));
 	const difficulties = $derived(difficultyOptions(items));
 	const sources = $derived(sourceOptions(items));
+	const viCount = $derived(items.filter((i) => i.vi).length);
 	const buckets = $derived(bucketOptions(items.filter((i) => i.kind === 'external')));
 	const years = $derived(yearOptions(items));
 
@@ -268,6 +270,7 @@
 				<span>{t.source}</span>
 				<select bind:value={f.source}>
 					<option value="">{t.all}</option>
+					<option value={VI_SOURCE}>{t.viSource} ({viCount})</option>
 					{#each sources as o (o.value)}<option value={o.value}>{o.label} ({o.count})</option>{/each}
 				</select>
 			</label>
