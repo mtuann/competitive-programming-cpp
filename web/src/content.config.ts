@@ -48,7 +48,9 @@ const curriculum = z.object({
 		.object({
 			/** sha256 (first 12 hex chars) of the English source this translation was made from. */
 			sourceHash: z.string(),
-			status: z.enum(['draft', 'reviewed']),
+			/** draft: not checked yet (a notice is shown); checked: compared line by line with the English page by a
+			 *  review pass (glossary, accuracy, formulas, code), no notice; reviewed: read and approved by the teacher. */
+			status: z.enum(['draft', 'checked', 'reviewed']),
 		})
 		.optional(),
 });
@@ -72,6 +74,7 @@ const uiStrings = z.object({
 	'cp.teacherNote': z.string(),
 	'cp.problems': z.string(),
 	'cp.viewOnGitHub': z.string(),
+	'cp.solutionCode': z.string(),
 	'cp.translation.draft': z.string(),
 	'cp.translation.outdated': z.string(),
 	'cp.vizPending': z.string(),
