@@ -111,9 +111,14 @@ A statement is only "saved" when it reads well, so do these steps right after ea
    turns `1 <= N <= 10^5`, `10^9`, `a1, a2, ..., an` into `$...$`.
 2. Run `python3 -I scripts/consistency/statement_math_scan.py --hits | grep <judge>/<id>` and fix every
    remaining plain-text formula with a `texfix.json` (`[{"from": exact text, "to": TeX}]`), then rebuild.
-3. Pictures: write `images.json` (formulas as TeX, figures described).
-4. Run `node scripts/statement_cache/katex_check.mjs statements/<judge>/<id>/`. It must report 0 problems.
-5. Run `python3 -I scripts/statement_cache/build_index.py`.
+3. Pictures: every picture file is in the folder (`fetch_images.py <folder>`, or data URLs + save_imgs.py behind
+   Cloudflare) and has an `images.json` entry (formulas as TeX, figures described with the values you can read; if a
+   label is too small to read, say so instead of guessing). A PDF statement: `statement.pdf` saved + `pdf.md`.
+4. Check the frame of "Common layout of statement.md": limit lines under the title (read them on the judge page and
+   note it in Problem info if the saved page lacks them), `##` sections, `## Problem info`, samples in ``` blocks.
+5. Read the statement once: wrap plain variables, fix source-page errors (both through texfix.json, see the notes).
+6. Run `node scripts/statement_cache/katex_check.mjs statements/<judge>/<id>/`. It must report 0 problems.
+7. Run `python3 -I scripts/statement_cache/build_index.py`.
 
 Notes on the steps:
 - Every saved statement goes through them, including hand copies and Markdown-source judges (Luogu, Library Checker,
