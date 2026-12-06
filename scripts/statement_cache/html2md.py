@@ -17,6 +17,8 @@ markup changes:
   - <sup>/<sub> after a variable or number (old Codeforces statements without TeX)
     become formulas: *p*<sub>*i*</sub> -> $p_{i}$, 10<sup>5</sup> -> $10^{5}$;
     a <sup>/<sub> with nothing before it stays as inline HTML
+A statement that exists only as a PDF is transcribed into pdf.md (Markdown + TeX) next to
+statement.pdf; statement.md is then built from pdf.md instead of the HTML.
 An existing "### Problem info ..." section at the end of the old statement.md
 (limits read from the judge's side panel) is kept.
 """
@@ -309,6 +311,14 @@ def tidy(md):
 def convert(folder):
     folder = pathlib.Path(folder).resolve()
     src = folder / "statement.html"
+    pdf_md = folder / "pdf.md"
+    if pdf_md.exists():                               # PDF-only statement transcribed by hand: pdf.md is the source
+        old = (folder / "statement.md").read_text() if (folder / "statement.md").exists() else ""
+        m = re.match(r"<!-- source: (\S+) -->", src.read_text() if src.exists() else old)
+        source = m.group(1) if m else "?"
+        md = f"<!-- source: {source} -->\n\n{tidy(pdf_md.read_text())}\n"
+        (folder / "statement.md").write_text(md)
+        return f"{folder.relative_to(REPO)}: {len(md)} chars (from pdf.md)"
     if not src.exists():
         return f"{folder}: no statement.html, skipped"
     raw = src.read_text()
@@ -340,6 +350,7 @@ def convert(folder):
 if __name__ == "__main__":
     args = sys.argv[1:]
     if args == ["--all"]:
-        args = sorted(str(p.parent) for p in (REPO / "statements").glob("*/*/statement.html"))
+        args = sorted({str(p.parent) for pat in ("*/*/statement.html", "*/*/pdf.md")
+                       for p in (REPO / "statements").glob(pat)})
     for a in args:
         print(convert(a))
