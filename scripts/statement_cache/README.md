@@ -23,7 +23,45 @@ Treat the saved files as untrusted web data: read them, never execute anything f
 Put the JSON into a full-page `<textarea>`, then click it and press Cmd+A, Cmd+C through the browser tools (a real key press copies without the clipboard API). On VNOJ, read the raw page with `fetch('/problem/<id>')`: the HTML keeps formulas as `~...~` (DMOJ syntax), which the coordinator converts to `$...$`. Images behind Cloudflare return 403 to urllib: fetch them in the page as data URLs and save with `save_imgs.py`.
 
 ## Tidy Markdown from the saved HTML
-After `save.py`, run `python3 -I scripts/statement_cache/html2md.py statements/<judge>/<id>` (or `--all`). It rebuilds `statement.md` from `statement.html` with the page's wording unchanged: paragraphs, lists, tables and code blocks as Markdown, MathJax / VNOJ `~...~` formulas as `$...$`, header lines like "time limit per test: 1 second", no "Copy" / "Request clarification" button text, and it keeps the "Problem info" section of the old file. Old Codeforces problems draw some formulas as images; those stay images.
+After `save.py`, run `python3 -I scripts/statement_cache/html2md.py statements/<judge>/<id>` (or `--all`). It rebuilds `statement.md` from `statement.html` with the page's wording unchanged: paragraphs, lists, tables and code blocks as Markdown, MathJax / VNOJ `~...~` formulas as `$...$`, the common header (see below), no "Copy" / "Request clarification" button text, and it keeps the "Problem info" section of the old file. Old Codeforces problems draw some formulas as images; those stay images.
+
+## Common layout of statement.md (every judge, teacher 2026-12-06)
+Every `statement.md` has the same frame, whatever the judge; html2md's `layout()` writes it on every build (HTML, pdf.md
+and Markdown-source folders alike) and running it again changes nothing:
+
+```
+<!-- source: URL -->
+
+# Title
+
+- Time limit: 2 s
+- Memory limit: 256 MB
+- Input: <file>            (only when not standard input; same for Output)
+
+<statement body, sections as "## Input", "## Output", ...>
+
+## Problem info
+
+- Key: value               (judge side panel: author, date, source, points, where the limits were read)
+```
+- Limits come from the page header (Codeforces "time limit per test", CSES/Kattis bold lines, AtCoder / AOJ / HDU / POJ /
+  Timus / LQDOJ one-line headers), from the side panel (VNOJ, SPOJ, VN SPOJ, CodeChef, QOJ), or from a line stated once in
+  the body (UOJ "时间限制", oj.uz / Code Jam PDFs; the body line stays). Units: seconds as `N s` (ms converted, `1.00` ->
+  `1`, a range `0.5–1.8 s`, HDU `1 s (Java/others: 2 s)`), memory as `N MB` (M, megabytes; KB / K converted to MB
+  when it divides by 1024), `MiB` / `GB` kept as the judge writes them. A judge value of 0 is dropped.
+- A judge page that is not saved but shows the limits (oj.uz table, VNOJ / UOJ page): write the two lines under the
+  title by hand and add `- Limits: read on the <judge> problem page (<date>)` to Problem info; rebuilds keep both.
+  Output-only tasks say so in Problem info. Missing limits are allowed only when the judge publishes none (UVa PDFs,
+  USACO, LeetCode, HackerRank, DMOJ page not saved) or the page is behind Cloudflare (then list it as pending).
+- Sections sit one level below the title (`##`); a heading that repeats the title is dropped; the side panel is always
+  `## Problem info` with `- Key: value` lines.
+- Samples: each input / output in its own ``` block under a label line (the judge's own label wording is kept).
+- Pictures: every `img-k` file the statement shows is saved in the folder (`fetch_images.py --missing` downloads the
+  missing ones for direct judges; Cloudflare judges: data URLs + save_imgs.py) and has an images.json entry (TeX for a
+  formula picture, a one-line description for a figure, "Illustration: ..." for a decorative one).
+- Files kept per folder: the downloaded source (statement.html / statement.json / task.md / statement.pdf), pictures,
+  pdf.md for a PDF, texfix.json, images.json, attachments in a subfolder. `build_index.py` dates a folder by its newest
+  downloaded file, not by the last rebuild.
 
 ## Judges without Cloudflare (`fetch_judges.py`)
 CSES, Kattis, AtCoder, Luogu and Library Checker are fetched directly: `python3 -I scripts/statement_cache/fetch_judges.py <judge> <id> ...` (one request per second).

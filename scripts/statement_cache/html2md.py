@@ -24,8 +24,10 @@ markup changes:
     fixes the rest by hand; it is applied last, so a rebuild gives the same file
 A statement that exists only as a PDF is transcribed into pdf.md (Markdown + TeX) next to
 statement.pdf; statement.md is then built from pdf.md instead of the HTML.
-An existing "### Problem info ..." section at the end of the old statement.md
-(limits read from the judge's side panel) is kept.
+An existing "## Problem info" section at the end of the old statement.md (judge side panel) is kept.
+Every build ends with layout(): the common frame of README "Common layout of statement.md" (title, normalized
+"- Time limit" / "- Memory limit" lines, "##" sections, "## Problem info" list, no HTML comments). --all covers every
+folder (Markdown-source folders are rewritten in place; the pass is idempotent).
 """
 import html
 import json
@@ -59,6 +61,7 @@ class Conv(HTMLParser):
         self.row = None
         self.cell = None
         self.img_n = 0
+        self.img_src = {}                       # img-<k>.<ext> -> src on the page (fetch_images.py)
         self.header = False
 
     # ---- helpers
@@ -116,6 +119,7 @@ class Conv(HTMLParser):
             ext = ext.group(0).lower() if ext else ".png"
             alt = (a.get("alt") or "").replace("\n", " ")
             name = f"img-{self.img_n}{ext}"
+            self.img_src[name] = src
             info = self.images.get(name, {})
             if info.get("tex"):                       # a formula drawn as a picture: write it as TeX
                 tex = info["tex"].strip()
@@ -467,9 +471,9 @@ def spoj_blocks(md):
         body = m.group(1)
         lines = body.split("\n")
         if lines and all(re.match(r"^[^\t:]{1,40}:\t", l) for l in lines if l.strip()) and any(l.strip() for l in lines):
-            return "\n".join(f"- {l.split(chr(9), 1)[0].strip()} {l.split(chr(9), 1)[1].strip()}" for l in lines if l.strip())
+            return "### Problem info\n\n" + "\n".join(f"- {l.split(chr(9), 1)[0].strip()} {l.split(chr(9), 1)[1].strip()}" for l in lines if l.strip())
         heads = [i for i, l in enumerate(lines) if SAMPLE_HEAD.match(l)]
-        if len(heads) < 2 or heads[0] != next(i for i, l in enumerate(lines) if l.strip()):
+        if not heads or heads[0] != next(i for i, l in enumerate(lines) if l.strip()):
             return m.group(0)
         out = []
         for a, b in zip(heads, heads[1:] + [len(lines)]):
@@ -562,6 +566,214 @@ def tidy(md):
     return "".join(parts).strip()
 
 
+# ------------------------------------------------------------------ common layout (all judges)
+_TL = r"(?:cpu\s+)?time\s+limit(?:\s+per\s+test)?|thời gian chạy|时间限制"
+_ML = r"memory\s+limit(?:\s+per\s+test)?|空间限制|内存限制"
+_KEYS = re.compile(rf"(?i)(?<![\w-])(?<!\| )({_TL}|{_ML}|points|input|output)\s*:\s*")
+_NOTE = re.compile(r"\s*\(((?:read on|QOJ problem page)[^)]*)\)\s*$")
+_STD = re.compile(r"(?i)^(standard (input|output)|stdin|stdout)$")
+
+
+def _g(x):
+    return f"{float(x):g}"
+
+
+def _time(v):
+    v = v.strip().rstrip(".,/ ").strip()
+    m = re.fullmatch(r"([\d.]+ s) \(Java/others: ([\d.]+ s)\)", v)   # already in the common form
+    if m:
+        return f"{_time(m[1])} (Java/others: {_time(m[2])})"
+    m = re.fullmatch(r"(\d+)\s*/\s*(\d+)\s*MS\s*\(Java/Others\)", v, re.I)  # HDU: Java / others
+    if m:
+        return f"{_g(int(m[2]) / 1000)} s (Java/others: {_g(int(m[1]) / 1000)} s)"
+    if " / " in v:                                                  # QOJ: 2 sec / 30 sec
+        parts = [_time(p) for p in v.split(" / ")]
+        return " / ".join(parts) if all(parts) else None
+    m = re.fullmatch(r"([\d.]+)\s*(ms|msec|milliseconds?)\b\s*(.*)", v, re.I)
+    if m:
+        return f"{_g(float(m[1]) / 1000)} s" + (f" {m[3]}" if m[3] else "")
+    m = re.fullmatch(r"([\d.]+)(\s*(?:s|secs?|seconds?)\b)?(?:\s*[-–]\s*([\d.]+)\s*(?:s|secs?|seconds?)\b)?\s*(.*)", v, re.I)
+    if m and (m[2] or m[3]) and not re.search(r"\d", m[4]):
+        return f"{_g(m[1])}" + (f"–{_g(m[3])}" if m[3] else "") + " s" + (f" {m[4]}" if m[4] else "")
+    return None
+
+
+def _mb(n, unit):
+    unit = unit.lower()
+    if unit in ("k", "kb", "kilobyte", "kilobytes"):
+        return f"{int(n) // 1024} MB" if float(n) % 1024 == 0 else f"{_g(n)} KB"
+    if unit in ("g", "gb", "gigabyte", "gigabytes"):
+        return f"{_g(n)} GB"
+    if unit in ("gib",):
+        return f"{_g(n)} GiB"
+    if unit in ("mib",):
+        return f"{_g(n)} MiB"
+    return f"{_g(n)} MB"
+
+
+def _mem(v):
+    v = v.strip().rstrip(".,/ ").strip()
+    m = re.fullmatch(r"([\d.]+ \w+) \(Java/others: ([\d.]+ \w+)\)", v)   # already in the common form
+    if m:
+        return f"{_mem(m[1])} (Java/others: {_mem(m[2])})"
+    m = re.fullmatch(r"(\d+)\s*/\s*(\d+)\s*K\s*\(Java/Others\)", v, re.I)
+    if m:
+        return f"{_mb(m[2], 'k')} (Java/others: {_mb(m[1], 'k')})"
+    m = re.fullmatch(r"([\d.]+)\s*(KB|K|kilobytes?|MB|M|megabytes?|MiB|GB|G|GiB|gigabytes?)\b\s*(.*)", v, re.I)
+    if m and not re.search(r"\d", m[3]):
+        return "" if float(m[1]) == 0 else _mb(m[1], m[2]) + (f" {m[3]}" if m[3] else "")
+    return None
+
+
+def _limit_line(line):
+    """{"tl", "ml", "in", "out", "points", "note"} when the line holds only limits / judge header items, else None."""
+    s = re.sub(r"\*\*", "", line).replace("：", ": ").strip()
+    s = re.sub(r"\$([\d.]+)\\texttt\{(\w+)\}\$", r"\1 \2", s)          # UOJ: $1\texttt{s}$
+    s = re.sub(r"^-\s+", "", s).rstrip()
+    note = _NOTE.search(s)
+    if note:
+        s = s[:note.start()]
+    pieces = _KEYS.split(s)
+    if len(pieces) < 3 or pieces[0].strip(" ,./"):
+        return None
+    got = {"note": note.group(1)} if note else {}
+    it = iter(pieces[1:])
+    for k, val in zip(it, it):
+        k = re.sub(r"\s+", " ", k.lower())
+        if re.fullmatch(_TL, k, re.I):
+            t = _time(val)
+            if t is None:
+                return None
+            got["tl"] = t
+        elif re.fullmatch(_ML, k, re.I):
+            t = _mem(val)
+            if t is None:
+                return None
+            got["ml"] = t
+        elif k == "points":
+            got["points"] = val.strip(" ,")
+        else:
+            got["in" if k == "input" else "out"] = val.strip(" ,")
+    return got if ("tl" in got or "ml" in got) else None
+
+
+def layout(md, old=""):
+    """Common layout for every judge: source line, '# Title', then '- Time limit: <n> s' / '- Memory limit: <n> MB'
+    (read from the page header or the side panel, units normalized; a non-standard input / output file kept), the body
+    with its sections at '##' (one level below the title), and a closing '## Problem info' list of '- Key: value'
+    lines. Wording is unchanged. Idempotent."""
+    # notes left in HTML comments (raw page blocks kept by a hand fix, LOJ "Migrated from original HTML table") are
+    # not statement text: only the source line stays
+    md = re.sub(r"(?m)^<!--(?! source:).*?-->[ \t]*\n?", "", md, flags=re.S)
+    parts = re.split(r"(```.*?```)", md, flags=re.S)
+    text = "\x02".join(parts[::2])                   # code blocks are left out of the line work
+    lines = text.split("\n")
+    h1 = next((i for i, l in enumerate(lines) if l.startswith("# ")), None)
+    if h1 is None:
+        return md
+    head = {}
+    # 1. header lines right under the title
+    i = h1 + 1
+    drop = set()
+    while i < len(lines):
+        l = lines[i]
+        if not l.strip():
+            i += 1
+            continue
+        got = _limit_line(l)
+        if got is None:
+            if re.match(r"(?i)^-\s+(input|output):\s*(.+)$", l.strip()) and head:
+                k, v = re.match(r"(?i)^-\s+(input|output):\s*(.+)$", l.strip()).groups()
+                head["in" if k.lower() == "input" else "out"] = v.strip()
+                drop.add(i)
+                i += 1
+                continue
+            break
+        head.update(got)
+        drop.add(i)
+        i += 1
+    # 2. the side-panel section
+    info_at = None
+    for j, l in enumerate(lines):
+        if re.match(r"^#{2,4} Problem info\b", l):
+            info_at = j
+            lines[j] = "## Problem info"
+            continue
+        if info_at is not None and j > info_at:
+            if l.startswith("#"):
+                break
+            got = _limit_line(l)
+            if got:
+                for k, v in got.items():
+                    head.setdefault(k, v)
+                drop.add(j)
+                continue
+            m = re.match(r"^-\s+([^:/\n]{1,40}?)\s*:\s*(?!//)(\S.*)$", l) or re.match(r"^([^:/\t\n]{1,40}):\t+(\S.*)$", l)
+            if m:
+                lines[j] = f"- {m.group(1).strip()}: {m.group(2).strip()}"
+    if "tl" not in head or "ml" not in head:          # limits stated once in the statement text (left in place)
+        found = {}
+        for l in lines[h1 + 1:]:
+            got = _limit_line(l) if "\x02" not in l else None
+            for k in ("tl", "ml"):
+                if got and k in got:
+                    found.setdefault(k, set()).add(got[k])
+        for k, vals in found.items():
+            if len(vals) == 1:
+                head.setdefault(k, vals.pop())
+    if "tl" not in head or "ml" not in head:          # limits read by hand earlier (kept across rebuilds)
+        for l in old.split("\n")[:12]:
+            got = _limit_line(l) if l.startswith("- ") else None
+            if got:
+                for k, v in got.items():
+                    if k in ("tl", "ml"):
+                        head.setdefault(k, v)
+    out = [l for j, l in enumerate(lines) if j not in drop]
+    title = out[h1]
+    # 3. heading levels: sections one level below the title; drop a heading that repeats the title
+    levels = [len(re.match(r"#+", l).group(0)) for l in out[h1 + 1:] if re.match(r"#{2,6} ", l) and l != "## Problem info"]
+    shift = min(levels) - 2 if levels and min(levels) > 2 else 0
+    res = []
+    for j, l in enumerate(out):
+        m = re.match(r"(#{2,6}) (.*)$", l)
+        if m and j > h1:
+            if m.group(2).strip() == title[2:].strip():
+                continue
+            l = "#" * max(2, len(m.group(1)) - shift) + " " + m.group(2)
+            if l.startswith("### Problem info"):
+                l = "## Problem info"
+        res.append(l)
+    # 4. header block
+    hb = []
+    if head.get("tl"):
+        hb.append(f"- Time limit: {head['tl']}")
+    if head.get("ml"):
+        hb.append(f"- Memory limit: {head['ml']}")
+    for k, name in (("in", "Input"), ("out", "Output")):
+        if head.get(k) and not _STD.match(head[k]):
+            hb.append(f"- {name}: {head[k]}")
+    extra = []
+    if head.get("points"):
+        extra.append(f"- Points: {head['points']}")
+    if head.get("note"):
+        extra.append(f"- Limits: {head['note']}")
+    extra = [e for e in extra if e not in res]       # already in the kept side panel (rebuild)
+    k = res.index(title)
+    rest = "\n".join(res[k + 1:]).strip("\n")
+    body = "\n".join(res[:k + 1]) + ("\n\n" + "\n".join(hb) if hb else "") + "\n\n" + rest
+    if extra:
+        if "\n## Problem info" in body:
+            body = re.sub(r"(\n## Problem info\n\n?)", lambda m: m.group(1).rstrip("\n") + "\n\n" + "\n".join(extra) + "\n", body, count=1)
+        else:
+            body = body.rstrip("\n") + "\n\n## Problem info\n\n" + "\n".join(extra)
+    body = re.sub(r"\n## Problem info\s*(?=\x02|$|\n#)", "\n", body)     # an emptied section goes away
+    body = re.sub(r"\n## Problem info\n(?!\n)", "\n## Problem info\n\n", body)
+    body = re.sub(r"\n{3,}", "\n\n", body)
+    segs = body.split("\x02")
+    res = "".join(s + (parts[2 * n + 1] if 2 * n + 1 < len(parts) else "") for n, s in enumerate(segs))
+    return res.rstrip("\n") + "\n"
+
+
 def convert(folder):
     folder = pathlib.Path(folder).resolve()
     src = folder / "statement.html"
@@ -571,22 +783,22 @@ def convert(folder):
         m = re.match(r"<!-- source: (\S+) -->", src.read_text() if src.exists() else old)
         source = m.group(1) if m else "?"
         md = f"<!-- source: {source} -->\n\n{apply_texfix(tidy(pdf_md.read_text()), folder)}\n"
-        info = re.search(r"\n(### Problem info.*)$", old, re.S)
-        if info:
+        info = re.search(r"\n(#{2,3} Problem info.*)$", old, re.S)
+        if info and not re.search(r"^#{2,3} Problem info", md, re.M):
             md += "\n" + info.group(1).strip() + "\n"
+        md = layout(md, old)
         (folder / "statement.md").write_text(md)
         return f"{folder.relative_to(REPO)}: {len(md)} chars (from pdf.md)"
-    if not src.exists():
+    if not src.exists() or folder.parent.name == "hackerrank":
         # Markdown-source statements (Luogu / Library Checker / LOJ / CodeChef JSON, HackerRank API, hand copies):
         # statement.md is the source; only texfix.json is applied (an entry whose "to" is already there is skipped)
         md_path = folder / "statement.md"
         luogu = folder.parent.name == "luogu"
-        if not md_path.exists() or not (luogu or (folder / "texfix.json").exists()):
+        if not md_path.exists():
             return f"{folder}: no statement.html, skipped"
         md = md_path.read_text()
         if luogu:
             md = luogu_math(md)
-            md_path.write_text(md)
         side = folder / "texfix.json"
         # an entry whose "from" is gone was applied by an earlier run (re-running is safe and silent)
         fixes = [fx for fx in (json.loads(side.read_text()) if side.exists() else []) if fx["from"] in md]
@@ -596,7 +808,9 @@ def convert(folder):
                 parts = [q if k % 2 and not fx.get("code") else q.replace(fx["from"], fx["to"]) for k, q in enumerate(parts)]
                 parts = re.split(r"(```.*?```)", "".join(parts), flags=re.S)
             md = "".join(parts)
-            md_path.write_text(md)
+        new = layout(md, md)
+        if new != md_path.read_text():
+            md_path.write_text(new)
         return f"{folder.relative_to(REPO)}: texfix applied to the Markdown source ({len(fixes)} entries)"
     raw = src.read_text()
     m = re.match(r"<!-- source: (\S+) -->", raw)
@@ -616,13 +830,14 @@ def convert(folder):
         body = spoj_blocks(body)
     body = apply_texfix(body, folder)
     old = (folder / "statement.md").read_text() if (folder / "statement.md").exists() else ""
-    info = re.search(r"\n(### Problem info.*)$", old, re.S)
+    info = re.search(r"\n(#{2,3} Problem info.*)$", old, re.S)
     title = re.search(r"^# .+$", old, re.M)
     if not body.startswith("# ") and title:
         body = title.group(0) + "\n\n" + body
     md = f"<!-- source: {source} -->\n\n{body}\n"
-    if info and "### Problem info" not in body:    # the page's own info section wins (SPOJ / VN SPOJ)
+    if info and not re.search(r"^#{2,3} Problem info", body, re.M):   # the page's own info section wins (SPOJ / VN SPOJ)
         md += "\n" + info.group(1).strip() + "\n"
+    md = layout(md, old)
     (folder / "statement.md").write_text(md)
     return f"{folder.relative_to(REPO)}: {len(md)} chars, {c.img_n} images"
 
@@ -630,9 +845,8 @@ def convert(folder):
 if __name__ == "__main__":
     args = sys.argv[1:]
     if args == ["--all"]:
-        args = sorted({str(p.parent) for pat in ("*/*/statement.html", "*/*/pdf.md", "*/*/texfix.json", "luogu/*/statement.md")
-                       for p in (REPO / "statements").glob(pat)})
-        # HackerRank: statement.md comes from the API's Markdown (fetch_more.py); its HTML has math as SVG only
-        args = [a for a in args if "/hackerrank/" not in a]
+        # every folder; HackerRank's statement.md comes from the API's Markdown (fetch_more.py), its HTML has math as
+        # SVG only, so it is handled as a Markdown source
+        args = sorted({str(p.parent) for p in (REPO / "statements").glob("*/*/statement.md") if "vnoj-saved" not in str(p)})
     for a in args:
         print(convert(a))

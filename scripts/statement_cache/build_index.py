@@ -114,7 +114,9 @@ def main():
             how += "; pictures transcribed in images.json"
         if judge == "vnoj-saved":
             how = "saved by the teacher"
-        when = datetime.datetime.fromtimestamp(max(f.stat().st_mtime for f in d.rglob("*"))).strftime("%Y-%m-%d")
+        # the download date: the newest downloaded file (a rebuild of statement.md or a texfix / images.json edit does not count)
+        got = [f for f in d.rglob("*") if f.is_file() and f.name not in ("statement.md", "texfix.json", "images.json", "pdf.md", ".DS_Store")]
+        when = datetime.datetime.fromtimestamp(max(f.stat().st_mtime for f in (got or d.rglob("*")))).strftime("%Y-%m-%d")
         pages = used.get((judge, pid.lower()), set())
         k = pid_of(src.group(1)) if src else None
         pages = sorted(pages | (by_problem.get(k, set()) if k else set()))

@@ -67,10 +67,10 @@ def prose_lines(text):
             elif s.startswith("\\[") and "\\]" not in s:
                 disp = "\\["
             continue
+        if re.match(r"#{2,3} Problem info", line):
+            break                                      # judge side panel (limits), not statement text
         if s.startswith(("<!--", "#", "*Figure:", "*Hình:")):   # source line, headings, figure notes from images.json
             continue
-        if line.startswith("### Problem info"):
-            break                                      # judge side panel (limits), not statement text
         line = re.sub(r"`[^`\n]+`", CODE, line)
         line = re.sub(r"!?\[[^\]\n]*\]\([^)\s]*\)", CODE, line)
         line = re.sub(r"https?://\S+", CODE, line)
