@@ -106,7 +106,7 @@ def main():
             how = "fetch_more.py aoj (old AOJ description page, TeX in $...$); limits read on the AOJ problem page in Chrome"
         if (d / "pdf.md").exists():
             how += "; PDF transcribed by hand into pdf.md"
-        if not any((d / n).exists() for n in ("statement.html", "statement.pdf", "statement.json")):
+        if not any((d / n).exists() for n in ("statement.html", "statement.pdf", "statement.json", "task.md")):
             how = "page text copied from Claude in Chrome into statement.md by hand"
         if any(s.is_dir() for s in d.iterdir()):
             how += "; judge attachments kept in a subfolder (read as text only, never run)"
