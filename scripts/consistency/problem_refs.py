@@ -87,6 +87,9 @@ def problem_links(pages):
 
 
 def main():
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        print(__doc__)
+        return
     smap = statement_map()
     for page, line, url, k in problem_links(sys.argv[1:]):
         print(f"{page}:{line}\t{k[0]} {k[1]}\t{smap.get(k, 'NO STATEMENT')}\t{url}")
