@@ -302,7 +302,9 @@ def tidy(md):
         p = re.sub(r"\$\$\$(.+?)\$\$\$", r"$\1$", p, flags=re.S)                   # Codeforces raw inline TeX
         p = re.sub(r"~([^~\n]+)~", r"$\1$", p)
         p = subsup_to_tex(p)
-        p = re.sub(r"\*\*\s*\*\*|(?<!\*)\*\s*\*(?!\*)|``", "", p)   # empty emphasis / code
+        p = p.replace("``", "")
+        p = "".join(q if q[:1] in "`$" and len(q) > 2 else re.sub(r"(?<!\S)(?:\*\*\s*\*\*|\*\s*\*)(?!\S)", "", q)
+                    for q in re.split(r"(`[^`\n]+`|\$[^$\n]+\$)", p))   # empty emphasis / code, never the ends of **bold** or inside `code`
         p = re.sub(r"\n{3,}", "\n\n", p)
         parts[i] = p
     return "".join(parts).strip()

@@ -24,3 +24,13 @@ Put the JSON into a full-page `<textarea>`, then click it and press Cmd+A, Cmd+C
 
 ## Tidy Markdown from the saved HTML
 After `save.py`, run `python3 -I scripts/statement_cache/html2md.py statements/<judge>/<id>` (or `--all`). It rebuilds `statement.md` from `statement.html` with the page's wording unchanged: paragraphs, lists, tables and code blocks as Markdown, MathJax / VNOJ `~...~` formulas as `$...$`, header lines like "time limit per test: 1 second", no "Copy" / "Request clarification" button text, and it keeps the "Problem info" section of the old file. Old Codeforces problems draw some formulas as images; those stay images.
+
+## Judges without Cloudflare (`fetch_judges.py`)
+CSES, Kattis, AtCoder, Luogu and Library Checker are fetched directly: `python3 -I scripts/statement_cache/fetch_judges.py <judge> <id> ...` (one request per second).
+- CSES, Kattis and AtCoder are HTML judges: their statement element is saved as `statement.html` and turned into `statement.md` by html2md. KaTeX spans, Kattis `$...$` and AtCoder `<var>` become TeX. Kattis sample tables become "Sample Input k" / "Sample Output k" blocks. AtCoder keeps the English half when the task has one.
+- Luogu and Library Checker are Markdown judges: the raw source is kept (`statement.json` from the page's `lentille-context` JSON, or `task.md` + `info.toml` from the library-checker-problems repository), and `statement.md` is written from it. Library Checker parameters are filled in, and only the English text is kept. The repository stores sample inputs but not sample outputs.
+- AtCoder task ids are mapped to URLs through `statements/atcoder_urls.json`.
+
+## PDF-only statements and pictures
+- When a judge serves only a PDF, it is saved as `statement.pdf` and transcribed by hand into `pdf.md`. html2md then copies `pdf.md` into `statement.md` under the source line.
+- `images.json` in a folder gives the TeX for pictures that are formulas, or a one-line description for figures. html2md writes these in place of the picture.
