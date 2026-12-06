@@ -52,7 +52,9 @@ and Markdown-source folders alike) and running it again changes nothing:
 - A judge page that is not saved but shows the limits (oj.uz table, VNOJ / UOJ page): write the two lines under the
   title by hand and add `- Limits: read on the <judge> problem page (<date>)` to Problem info; rebuilds keep both.
   Output-only tasks say so in Problem info. Missing limits are allowed only when the judge publishes none (UVa PDFs,
-  USACO, LeetCode, HackerRank, DMOJ page not saved) or the page is behind Cloudflare (then list it as pending).
+  USACO, LeetCode, HackerRank, DMOJ page not saved). A Cloudflare judge (SPOJ, Codeforces, VNOJ) is read in Claude in
+  Chrome: open the page and wait; the "Just a moment..." check passes by itself after a few seconds (never click it),
+  then `fetch()` the problem pages from that tab (SPOJ side panel: `#problem-meta`).
 - Sections sit one level below the title (`##`); a heading that repeats the title is dropped; the side panel is always
   `## Problem info` with `- Key: value` lines.
 - Samples: each input / output in its own ``` block under a label line (the judge's own label wording is kept).
