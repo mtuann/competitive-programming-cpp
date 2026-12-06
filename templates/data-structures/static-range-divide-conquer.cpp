@@ -15,7 +15,7 @@
 // Demo: 0/1 knapsack on a range (Luogu P6240 shape): items (h, w), query (l, r, t) = best total w with total
 // h <= t using items l..r; on the first sample of P6240 it prints 566 484 489 495 202.
 // Links:
-//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/offline-tricks/
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/divide-and-conquer-over-array/
 
 #include <algorithm>
 #include <iostream>

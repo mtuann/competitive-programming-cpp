@@ -11,7 +11,7 @@
 // Demo input: n, then the n - 2 code values (CSES 1134 format).
 // Demo output: the n - 1 edges "a b" of the tree, one per line.
 // Links:
-//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/trees/
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/combinatorics/prufer-code/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/trees/prufercode/
 
 #include <functional>

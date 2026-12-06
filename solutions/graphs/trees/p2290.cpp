@@ -17,14 +17,14 @@ using namespace std;
 int main() {
     int n;
     cin >> n;
-    vector<int> d(n);
-    for (int& x : d) cin >> x;
+    vector<long long> d(n);  // the statement gives no bound on d_i
+    for (long long& x : d) cin >> x;
     if (n == 1) {
         cout << (d[0] == 0 ? 1 : 0) << '\n';
         return 0;
     }
-    long long total = 0;  // degrees are not bounded by the statement
-    for (int x : d) {
+    long long total = 0;
+    for (long long x : d) {
         if (x < 1) {
             cout << 0 << '\n';
             return 0;
@@ -48,7 +48,7 @@ int main() {
             if (p % q == 0) prime = false;
         if (!prime) continue;
         int e = legendre(n - 2, p);
-        for (int x : d) e -= legendre(x - 1, p);
+        for (long long x : d) e -= legendre(static_cast<int>(x - 1), p);  // here 1 <= x <= n - 1
         while (e-- > 0) ans *= p;
     }
     cout << ans << '\n';

@@ -10,7 +10,7 @@
 // Demo input: n m, then m directed edges "a b w" (1 <= a, b <= n).
 // Demo output: "num/den", then k and the k vertices of an optimal cycle; or "NO CYCLE".
 // Links:
-//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/shortest-paths/
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/minimum-mean-cycle/
 
 #include <algorithm>
 #include <iostream>

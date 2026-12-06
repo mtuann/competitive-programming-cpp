@@ -17,6 +17,10 @@ int main() {
         for (int c = 0; c < m; ++c)
             if (buf[c] == '.') id[r][c] = ++rooms;
     }
+    if (rooms == 0) {  // no rooms: opening no wall is the one plan (the statement leaves this case open)
+        puts("1");
+        return 0;
+    }
     vector<pair<int, int>> walls;
     for (int r = 0; r < n; ++r)
         for (int c = 0; c < m; ++c) {
