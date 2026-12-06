@@ -13,7 +13,7 @@ for key, val in json.loads(sys.stdin.read()).items():
     pid, name = key.split("/", 1)
     pid = re.sub(r"[^A-Za-z0-9_.-]", "_", pid)
     name = re.sub(r"[^A-Za-z0-9_.-]", "_", name)
-    m = re.match(r"data:(?:image/(?:png|jpeg|gif|webp|svg\+xml)|application/(pdf));base64,(.*)$", val, re.S)
+    m = re.match(r"data:(?:image/(?:png|jpeg|gif|webp|svg\+xml)|application/(pdf))(?:;[a-z-]+=[^;,]*)*;base64,(.*)$", val, re.S)
     if not m:
         print(f"{pid}/{name}: skipped ({val[:30]})")
         continue

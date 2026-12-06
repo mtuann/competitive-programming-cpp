@@ -11,7 +11,9 @@ markup changes:
     wraps of the source HTML disappear
   - Codeforces header lines read "time limit per test: 1 second"
   - images point at the local copies img-<k>.<ext> (same numbering as extract.js)
-  - <sup>/<sub> outside formulas stay as inline HTML (Markdown renders them)
+  - <sup>/<sub> after a variable or number (old Codeforces statements without TeX)
+    become formulas: *p*<sub>*i*</sub> -> $p_{i}$, 10<sup>5</sup> -> $10^{5}$;
+    a <sup>/<sub> with nothing before it stays as inline HTML
 An existing "### Problem info ..." section at the end of the old statement.md
 (limits read from the judge's side panel) is kept.
 """
@@ -226,6 +228,55 @@ class Conv(HTMLParser):
             self.emit(data)
 
 
+_SCRIPT = re.compile(r"<(sub|sup)>((?:(?!</?su[bp]>).){1,80}?)</\1>")
+_SUBSUP = re.compile(
+    r"([)}]|\*{1,2}[^*\s<>$]{1,20}\*{1,2}'?|\$[^$\n]{1,40}\$'?|(?<![\w$*])[A-Za-z0-9][A-Za-z0-9.]{0,19}'?)"   # base
+    r" ?((?:<(?:sub|sup)>(?:(?!</?su[bp]>).){1,80}?</(?:sub|sup)>)+)")
+_ITALIC_VAR = re.compile(r"(?<![\w*$\\])\*([A-Za-z][A-Za-z0-9]?)\*('*)(?![\w*])")
+
+
+def _tex(s):
+    """Text inside a sub/sup (or a base) -> TeX; formulas already inside it are kept as they are."""
+    out = []
+    for k, part in enumerate(re.split(r"\$([^$]*)\$", s)):
+        if k % 2:
+            out.append(part)
+            continue
+        part = re.sub(r"\*+", "", part)
+        part = re.sub(r"([#%&_{}])", r"\\\1", part)
+        out.append(part.replace("≤", r"\le ").replace("≥", r"\ge ").replace("·", r"\cdot ")
+                   .replace("×", r"\times ").replace("−", "-"))
+    return "".join(out).strip()
+
+
+def subsup_to_tex(p):
+    def one(m):
+        base = m.group(1)
+        if base in ")}":                              # (...)<sup>2</sup>: the power goes after the bracket
+            return base + "$" + "".join(("_" if k == "sub" else "^") + "{" + ("*" if x.strip() == "*" else _tex(x)) + "}"
+                                  for k, x in _SCRIPT.findall(m.group(2))) + "$"
+        if re.fullmatch(r"[A-Za-z]{2,}", base):      # a plain word with a footnote mark: not a variable
+            return m.group(0)
+        out, used = _tex(base), set()
+        for kind, body in _SCRIPT.findall(m.group(2)):
+            body = "*" if body.strip() == "*" else _tex(body)
+            if not body:                              # e.g. a footnote star
+                return m.group(0)
+            if kind in used:                          # a second sub (or sup) needs a new empty base
+                out, used = out + "{}", set()
+            used.add(kind)
+            out += ("_" if kind == "sub" else "^") + "{" + body + "}"
+        return "$" + out + "$"
+    for _ in range(4):                                # nested <sub> inside <sub>: innermost first
+        q = _SUBSUP.sub(one, _ITALIC_VAR.sub(r"$\1\2$", p))
+        if q == p:
+            break
+        p = q
+    # two inline formulas that touch ("$a$$b$") would read as a display delimiter: merge them
+    return "\n".join(l if l.lstrip().startswith("$$") else re.sub(r"(?<=[^\s$])\$\$(?=[^\s$])", " ", l)
+                     for l in p.split("\n"))
+
+
 def tidy(md):
     # raw TeX delimiters -> $...$ (VNOJ/DMOJ ~...~, Codeforces $$$...$$$), outside code blocks
     parts = re.split(r"(```.*?```)", md, flags=re.S)
@@ -233,6 +284,7 @@ def tidy(md):
         p = re.sub(r"\$\$\$\$\$\$(.+?)\$\$\$\$\$\$", r"\n$$\1$$\n", parts[i], flags=re.S)  # Codeforces raw display TeX
         p = re.sub(r"\$\$\$(.+?)\$\$\$", r"$\1$", p, flags=re.S)                   # Codeforces raw inline TeX
         p = re.sub(r"~([^~\n]+)~", r"$\1$", p)
+        p = subsup_to_tex(p)
         p = re.sub(r"\*\*\s*\*\*|(?<!\*)\*\s*\*(?!\*)|``", "", p)   # empty emphasis / code
         p = re.sub(r"\n{3,}", "\n\n", p)
         parts[i] = p
