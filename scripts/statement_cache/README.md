@@ -33,6 +33,7 @@ CSES, Kattis, AtCoder, Luogu and Library Checker are fetched directly: `python3 
 
 ## PDF-only statements and pictures
 - When a judge serves only a PDF, it is saved as `statement.pdf` and transcribed by hand into `pdf.md`. html2md then copies `pdf.md` into `statement.md` under the source line.
+- A mirror page whose statement is only a PDF link (Luogu remote problems such as UVA1184, whose body is `[PDF](...)`) is not saved until it has text: save the PDF as `statement.pdf` in the mirror folder too (and in the original judge's folder, e.g. `uva/1184`), transcribe it, and put the text into the mirror's statement.md through texfix.json (the PDF link line -> "Original statement: [PDF](...), transcribed below." + the text). `build_index.py` lists the files of each folder, so a missing PDF shows.
 - `images.json` in a folder gives the TeX for pictures that are formulas, or a one-line description for figures. html2md writes these in place of the picture.
 - `texfix.json` in a folder (`[{"from": "exact text in statement.md", "to": "replacement"}]`) fixes formulas that html2md's plain-math pass leaves as text (it rewrites only unambiguous shapes: `1 <= N <= 10^9`, `10^9+7`, `a1, a2, ..., an`). Applied last, outside code blocks, so a rebuild gives the same file. `scripts/consistency/statement_math_scan.py` lists what is still plain text.
 - A judge attachment (for example the oj.uz grader zip of APIO17_rainbow) is kept in an `attachment/` subfolder of the
@@ -80,5 +81,11 @@ Notes on the steps:
   Re-run html2md after a re-fetch with fetch_judges.py / fetch_more.py, which rewrites statement.md.
 - The plain_math pass also joins a formula with plain arithmetic next to it (`$n$ - 1` -> `$n - 1$`,
   `3·$10^5$` -> `$3 \cdot 10^5$`) and turns `\(...\)` (LQDOJ, MathJax) into `$...$`.
+- Luogu statements also go through `luogu_math` (spaces inside a formula, `<=`/`>=`/`!=` -> `\le`/`\ge`/`\ne`,
+  `...` -> `\dots`, comma spacing, formulas split around an operator merged). SPOJ / VN SPOJ samples are split by
+  `spoj_blocks` into one ``` block per Input / Output part, with explanation lines moved out as text.
+- Errors of the source page itself (typos, a duplicated phrase, a wrong sample label, a stray line) are fixed too,
+  through texfix.json; an entry with `"code": true` may change text inside ``` blocks (sample labels, split samples).
+  A wrong worked example is fixed only after recomputing it.
 - The scan does not see plain single-letter variables in prose ("N bạn nữ", "ai và bi"): read the statement once and
   wrap them in `$...$` through texfix.json (or pdf.md), wording unchanged. Samples go in ``` blocks.

@@ -426,19 +426,81 @@ def plain_math(md):
     return "\n".join(out)
 
 
+def luogu_math(md):
+    """Luogu Markdown (often a copy of a Codeforces statement): "$ a_{1},a_{2},...,a_{n} $ ." -> "$a_{1}, a_{2}, \\dots, a_{n}$.",
+    "<=" / ">=" / "!=" / "·" inside a formula -> \\le / \\ge / \\ne / \\cdot. Outside code blocks; idempotent."""
+    def one(m):
+        x = m.group(1).strip()
+        if re.fullmatch(r"[.…]+", x):                  # a dotted pause in a dialogue is text, not math
+            return "……"
+        x = re.sub(r"\s*<=\s*", r" \\le ", x)
+        x = re.sub(r"\s*>=\s*", r" \\ge ", x)
+        x = re.sub(r"\s*!=\s*", r" \\ne ", x)
+        x = re.sub(r"\s*·\s*", r" \\cdot ", x)
+        x = re.sub(r",\s*(?:\.\.\.|\\dots)\s*,", r", \\dots,", x)
+        x = re.sub(r"(?<=[\w}])\s*\.\.\.\s*(?=\\le|\\ge|<|>)", r" \\dots ", x)
+        x = x.replace("...", r"\dots")
+        x = re.sub(r"(?<![\d{]),(?=[^\s\\}])|(?<=\d),(?=[^\s\\\d])|(?<=\d),(?=\d(?!\d\d(?!\d)))", ", ", x)              # "a_{1},a_{2}" -> "a_{1}, a_{2}"
+        x = re.sub(r"\s{2,}", " ", x).strip()
+        return f"${x}$"
+    parts = re.split(r"(```.*?```)", md, flags=re.S)
+    for i in range(0, len(parts), 2):
+        q = re.sub(r"(?<![$\\])\$(?!\$)([^$\n]+?)(?<!\\)\$(?!\$)", one, parts[i])
+        q = re.sub(r"(\$[^$\n]+\$) +([.,;:)])", r"\1\2", q)    # "$x$ ." -> "$x$."
+        op = r"(?:\\le|\\ge|\\ne|\\cdot|\\times|[-+=<>×])"
+        for _ in range(4):                             # "$2 \le$ $n$ $\cdot$ $m$" -> "$2 \le n \cdot m$"
+            q = re.sub(rf"\$([^$\n]*?{op})\$ \$([^$\n]+)\$", r"$\1 \2$", q)
+            q = re.sub(rf"\$([^$\n]+)\$ \$({op}[^$\n]*)\$", r"$\1 \2$", q)
+        q = re.sub(r"\( +(\$[^$\n]+\$)", r"(\1", q)             # "( $x$" -> "($x$"
+        parts[i] = q
+    return "".join(parts)
+
+
+SAMPLE_HEAD = re.compile(r"^\s*((?:Sample\s+)?(?:Input|Output|Dữ liệu(?: vào)?|Kết quả(?: ra)?)(?:\s*(?:#\s*)?\d+)?)\s*:?\s*$", re.I)
+
+
+def spoj_blocks(md):
+    """SPOJ / VN SPOJ layout: one ``` block holding "Input: ... Output: ..." becomes one labeled block per part, with
+    "(Giải thích ...)" / "Giải thích:" / "Explanation" lines moved out as text; a side-table block of "Name:<tab>value"
+    lines (Được gửi lên bởi, Ngày, ...) becomes a list."""
+    def split(m):
+        body = m.group(1)
+        lines = body.split("\n")
+        if lines and all(re.match(r"^[^\t:]{1,40}:\t", l) for l in lines if l.strip()) and any(l.strip() for l in lines):
+            return "\n".join(f"- {l.split(chr(9), 1)[0].strip()} {l.split(chr(9), 1)[1].strip()}" for l in lines if l.strip())
+        heads = [i for i, l in enumerate(lines) if SAMPLE_HEAD.match(l)]
+        if len(heads) < 2 or heads[0] != next(i for i, l in enumerate(lines) if l.strip()):
+            return m.group(0)
+        out = []
+        for a, b in zip(heads, heads[1:] + [len(lines)]):
+            seg, note = [], []
+            for l in lines[a + 1:b]:
+                (note if note or re.match(r"^\s*\(?\s*(Giải thích|Explanation|Note)\b", l, re.I) else seg).append(l)
+            while seg and not seg[-1].strip():
+                seg.pop()
+            while seg and not seg[0].strip():
+                seg.pop(0)
+            out.append(f"{SAMPLE_HEAD.match(lines[a]).group(1).strip()}:\n\n```\n" + "\n".join(seg) + "\n```")
+            if any(x.strip() for x in note):
+                out.append("\n".join(x.strip() for x in note if x.strip()))
+        return "\n\n".join(out)
+    return re.sub(r"```(?:text)?\n(.*?)\n```", split, md, flags=re.S)
+
+
 def apply_texfix(md, folder):
     """texfix.json next to the statement: [{"from": exact text in statement.md, "to": replacement}, ...] for formulas the
-    automatic pass cannot read safely. Applied last, in order, to every occurrence outside code blocks; a "from" that
-    is not found is reported on stderr, not ignored."""
+    automatic pass cannot read safely. Applied last, in order, to every occurrence outside code blocks (also inside them
+    when the entry has "code": true, e.g. to split a sample block); a "from" that is not found is reported on stderr."""
     side = folder / "texfix.json"
     if not side.exists():
         return md
     parts = re.split(r"(```.*?```)", md, flags=re.S)  # never inside code blocks (sample input / output)
     for fx in json.loads(side.read_text()):
-        if not any(fx["from"] in q for q in parts[::2]):
+        if not any(fx["from"] in q for q in (parts if fx.get("code") else parts[::2])):
             print(f"  texfix: not found in {folder.name}: {fx['from'][:60]!r}", file=sys.stderr)
             continue
-        parts = [q if k % 2 else q.replace(fx["from"], fx["to"]) for k, q in enumerate(parts)]
+        parts = [q if k % 2 and not fx.get("code") else q.replace(fx["from"], fx["to"]) for k, q in enumerate(parts)]
+        parts = re.split(r"(```.*?```)", "".join(parts), flags=re.S)
     return "".join(parts)
 
 
@@ -518,17 +580,21 @@ def convert(folder):
         # Markdown-source statements (Luogu / Library Checker / LOJ / CodeChef JSON, HackerRank API, hand copies):
         # statement.md is the source; only texfix.json is applied (an entry whose "to" is already there is skipped)
         md_path = folder / "statement.md"
-        if not md_path.exists() or not (folder / "texfix.json").exists():
+        luogu = folder.parent.name == "luogu"
+        if not md_path.exists() or not (luogu or (folder / "texfix.json").exists()):
             return f"{folder}: no statement.html, skipped"
         md = md_path.read_text()
-        fixes = [fx for fx in json.loads((folder / "texfix.json").read_text()) if fx["from"] in md or fx["to"] not in md]
+        if luogu:
+            md = luogu_math(md)
+            md_path.write_text(md)
+        side = folder / "texfix.json"
+        # an entry whose "from" is gone was applied by an earlier run (re-running is safe and silent)
+        fixes = [fx for fx in (json.loads(side.read_text()) if side.exists() else []) if fx["from"] in md]
         if fixes:
             parts = re.split(r"(```.*?```)", md, flags=re.S)
             for fx in fixes:
-                if not any(fx["from"] in q for q in parts[::2]):
-                    print(f"  texfix: not found in {folder.name}: {fx['from'][:60]!r}", file=sys.stderr)
-                    continue
-                parts = [q if k % 2 else q.replace(fx["from"], fx["to"]) for k, q in enumerate(parts)]
+                parts = [q if k % 2 and not fx.get("code") else q.replace(fx["from"], fx["to"]) for k, q in enumerate(parts)]
+                parts = re.split(r"(```.*?```)", "".join(parts), flags=re.S)
             md = "".join(parts)
             md_path.write_text(md)
         return f"{folder.relative_to(REPO)}: texfix applied to the Markdown source ({len(fixes)} entries)"
@@ -545,7 +611,10 @@ def convert(folder):
     for i, blk in enumerate(c.out):
         tight = blk.startswith(LI) and i > 0 and c.out[i - 1].startswith(LI)
         joined += ("\n" if tight else "\n\n" if joined else "") + blk.lstrip(LI)
-    body = apply_texfix(tidy(joined), folder)
+    body = tidy(joined)
+    if folder.parent.name in ("spoj", "vnspoj"):
+        body = spoj_blocks(body)
+    body = apply_texfix(body, folder)
     old = (folder / "statement.md").read_text() if (folder / "statement.md").exists() else ""
     info = re.search(r"\n(### Problem info.*)$", old, re.S)
     title = re.search(r"^# .+$", old, re.M)
@@ -561,7 +630,7 @@ def convert(folder):
 if __name__ == "__main__":
     args = sys.argv[1:]
     if args == ["--all"]:
-        args = sorted({str(p.parent) for pat in ("*/*/statement.html", "*/*/pdf.md", "*/*/texfix.json")
+        args = sorted({str(p.parent) for pat in ("*/*/statement.html", "*/*/pdf.md", "*/*/texfix.json", "luogu/*/statement.md")
                        for p in (REPO / "statements").glob(pat)})
         # HackerRank: statement.md comes from the API's Markdown (fetch_more.py); its HTML has math as SVG only
         args = [a for a in args if "/hackerrank/" not in a]
