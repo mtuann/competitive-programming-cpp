@@ -34,6 +34,7 @@ CSES, Kattis, AtCoder, Luogu and Library Checker are fetched directly: `python3 
 ## PDF-only statements and pictures
 - When a judge serves only a PDF, it is saved as `statement.pdf` and transcribed by hand into `pdf.md`. html2md then copies `pdf.md` into `statement.md` under the source line.
 - `images.json` in a folder gives the TeX for pictures that are formulas, or a one-line description for figures. html2md writes these in place of the picture.
+- `texfix.json` in a folder (`[{"from": "exact text in statement.md", "to": "replacement"}]`) fixes formulas that html2md's plain-math pass leaves as text (it rewrites only unambiguous shapes: `1 <= N <= 10^9`, `10^9+7`, `a1, a2, ..., an`). Applied last, outside code blocks, so a rebuild gives the same file. `scripts/consistency/statement_math_scan.py` lists what is still plain text.
 - A judge attachment (for example the oj.uz grader zip of APIO17_rainbow) is kept in an `attachment/` subfolder of the
   problem; it is read as text only (zip listing, header and grader source), never extracted into the repo or run.
 - A statement copied from the page text by hand (no statement.html / .pdf / .json) is marked as such in index.json.

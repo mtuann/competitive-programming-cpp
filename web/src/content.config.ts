@@ -61,6 +61,7 @@ const uiStrings = z.object({
 	'cp.meta.minutes': z.string(),
 	'cp.meta.minutesCore': z.string(),
 	'cp.meta.minutesFull': z.string(),
+	'cp.problem.summary': z.string(),
 	'cp.problem.unverified': z.string(),
 	'cp.problem.unverifiedTitle': z.string(),
 	'cp.meta.prerequisites': z.string(),

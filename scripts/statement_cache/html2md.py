@@ -1,4 +1,4 @@
-"""Rebuild statement.md from the saved statement.html (Codeforces, VNOJ, SPOJ).
+r"""Rebuild statement.md from the saved statement.html (Codeforces, VNOJ, SPOJ).
 
 Usage: python3 -I scripts/statement_cache/html2md.py statements/<judge>/<id> [...]
        python3 -I scripts/statement_cache/html2md.py --all
@@ -17,6 +17,11 @@ markup changes:
   - <sup>/<sub> after a variable or number (old Codeforces statements without TeX)
     become formulas: *p*<sub>*i*</sub> -> $p_{i}$, 10<sup>5</sup> -> $10^{5}$;
     a <sup>/<sub> with nothing before it stays as inline HTML
+  - plain-text formulas in unambiguous shapes become TeX (plain_math): comparison chains
+    "1 <= N <= 10^9" / "1 ≤ $n$ ≤ $10^{5}$" -> $1 \le N \le 10^{9}$, powers "10^9+7" -> $10^{9}+7$,
+    sequences "a1, a2, ..., an" -> $a_1, a_2, \dots, a_n$
+  - an optional texfix.json next to the statement ([{"from": text in statement.md, "to": ...}])
+    fixes the rest by hand; it is applied last, so a rebuild gives the same file
 A statement that exists only as a PDF is transcribed into pdf.md (Markdown + TeX) next to
 statement.pdf; statement.md is then built from pdf.md instead of the HTML.
 An existing "### Problem info ..." section at the end of the old statement.md
@@ -310,13 +315,164 @@ def subsup_to_tex(p):
                      for l in p.split("\n"))
 
 
+# ---- plain-text formulas (old SPOJ / VN SPOJ / HDU / POJ pages type "1 <= N <= 10^9", "a1, a2, ..., an")
+# Only unambiguous shapes are rewritten; everything else is left for a texfix.json (see apply_texfix).
+_F0, _O0 = 0xF0000, 0x100000                         # private-use placeholders: formula k / protected text k
+_F = "[\U000F0000-\U000FFFFD]"
+_PROTECT = re.compile(r"`[^`\n]+`|!\[[^\]\n]*\]\([^)\n]*\)|\]\([^)\s]*\)|https?://[^\s)]+|<!--.*?-->|\\\[.*?\\\]|\\\(.*?\\\)"
+                      r"|\$\$[^$\n]+\$\$|(?<!\\)\$[^$\n]+?(?<!\\)\$")
+_NUM = r"(?:\d{1,3}(?:,\d{3})+(?![\d,])|\d{1,3}(?: \d{3})+(?!\d|[.,]\d)|\d+(?:\.\d+)?(?!\.\d))(?:\^(?:\d+|\{\d+\}))?"
+_NAME = (r"(?:[A-Za-z](?:\[[a-z0-9+\-]{1,5}\]){1,2}|[A-Za-z]_\{?[A-Za-z0-9]{1,3}\}?|[A-Z]{2}|[A-Za-z]\d{1,2}"
+         r"|[A-Za-z][ijk]|[A-Za-z])(?:\^\d+)?'{0,2}(?![\w\['])")
+_ATOM = rf"(?:[-−]?(?:{_F}\[(?:{_F}|\d+)\]|{_F}|{_NUM}|\*\*{_NAME}\*\*|\*{_NAME}\*|{_NAME}|\|{_NAME}\||\|{_F}\|))"
+_EXPR = rf"{_ATOM}(?:[-+/×·]{_ATOM}| [+×·] {_ATOM}| [-−] (?:{_F}|{_NUM}))*"
+_LIST = rf"{_EXPR}(?: ?, ?(?:{_F}|\*\*{_NAME}\*\*|{_NAME}))*"
+_OP = r"(?:<=|>=|≤|≥|≠|!=|(?<![<=\-])<(?![<=\-])|(?<![>=\-])>(?![>=]))"
+_CHAIN = re.compile(rf"(?<![\w\\.^/\-−$|]){_EXPR}(?: {{0,2}}{_OP} {{0,2}}(?:{_LIST}|\.{{2,3}}|…)(?= {{0,2}}{_OP}))* {{0,2}}{_OP} {{0,2}}{_EXPR}"
+                    r"(?![\w(\[^|]|\.\d)")
+_SEQ = re.compile(r"(?<![\w$\\.])([A-Za-z])(\d) ?(, ?| )\1(\d)(?:, ?| )(\.{2,3}|…)(?:,? ?| )\1(\d{1,2}|[A-Za-z]|[A-Za-z][-+]\d)(?![\w\[(])")
+_POW = re.compile(r"(?<![\w$\\^.])(?:(\d+(?:\.\d+)?) ?([*×·]) ?)?(\d+|[A-Za-z])\^(\d+)([-+]\d+)?(?![\w^]|\.\d)")
+_TOK = re.compile(rf"({_F})|(\d{{1,3}}(?:,\d{{3}})+|\d{{1,3}}(?: \d{{3}})+(?!\d|[.,]\d)|\d+(?:\.\d+)?)|([A-Za-z])(\d{{1,2}}|[ijk])(?![\w\[_])|(<=|>=|≤|≥|≠|!=)"
+                  r"|\^(\d+)(?!\})|(\*+)|(×)|(·)|(−)|(\.{2,3}|…)|( +)|(.)", re.S)
+
+
+def _chain_tex(s, forms):
+    out = []
+    for m in _TOK.finditer(s):
+        f, num, base, idx, op, pw, star, times, cdot, minus, dots, sp, ch = m.groups()
+        if f:
+            out.append(forms[ord(f) - _F0].strip())
+        elif num:
+            out.append(num.replace(",", "{,}").replace(" ", r"\,"))
+        elif base:
+            out.append(f"{base}_{{{idx}}}" if len(idx) > 1 else f"{base}_{idx}")
+        elif op:
+            out.append({"<=": r" \le ", "≤": r" \le ", ">=": r" \ge ", "≥": r" \ge ", "≠": r" \ne ", "!=": r" \ne "}[op])
+        elif pw:
+            out.append(f"^{{{pw}}}")
+        elif star:
+            pass                                       # **bold** / *italic* around a name
+        elif times or cdot:
+            out.append(r" \times " if times else r" \cdot ")
+        elif minus:
+            out.append("-")
+        elif dots:
+            out.append(r" \dots ")
+        elif sp:
+            out.append(" ")
+        else:
+            out.append(f" {ch} " if ch in "<>" else ch)
+    return re.sub(r" {2,}", " ", "".join(out)).strip()
+
+
+def _plain_line(line):
+    forms, prot = [], []
+
+    def keep(m):
+        s = m.group(0)
+        if s.startswith("$") and not s.startswith("$$"):
+            forms.append(s[1:-1])
+            return chr(_F0 + len(forms) - 1)
+        prot.append(s)
+        return chr(_O0 + len(prot) - 1)
+
+    def form(tex):
+        forms.append(tex)
+        return chr(_F0 + len(forms) - 1)
+
+    t = _PROTECT.sub(keep, line)
+    if re.search(r"\\[A-Za-z]", t):                 # raw TeX outside $...$ (e.g. inside \begin{...}): leave the line alone
+        return line
+    t = _SEQ.sub(lambda m: m.group(0) if int(m.group(4)) != int(m.group(2)) + 1 else form(
+        (", " if "," in m.group(3) else r"\ ").join(
+            [f"{m.group(1)}_{m.group(2)}", f"{m.group(1)}_{m.group(4)}", r"\dots",
+             f"{m.group(1)}_{{{m.group(6)}}}" if len(m.group(6)) > 1 else f"{m.group(1)}_{m.group(6)}"])), t)
+    t = _POW.sub(lambda m: form((m.group(1) + (r" \times " if m.group(2) == "×" else r" \cdot ") if m.group(1) else "")
+                                + f"{m.group(3)}^{{{m.group(4)}}}" + (m.group(5) or "")), t)
+    t = _CHAIN.sub(lambda m: form(_chain_tex(m.group(0), forms)), t)
+    t = re.sub(_F, lambda m: "$" + forms[ord(m.group(0)) - _F0] + "$", t)
+    return re.sub("[\U00100000-\U0010FFFD]", lambda m: prot[ord(m.group(0)) - _O0], t)
+
+
+def plain_math(md):
+    """Rewrite plain-text formulas outside code, math, headings and display blocks:
+    "1 <= N <= 10^9" -> "$1 \\le N \\le 10^{9}$", "1 ≤ $n$ ≤ $10^{5}$" -> "$1 \\le n \\le 10^{5}$",
+    "10^9+7" -> "$10^{9}+7$", "a1, a2, ..., an" -> "$a_1, a_2, \\dots, a_n$"."""
+    out, disp = [], None                              # disp: "$$" or "\\[" while inside a display block
+    for line in md.split("\n"):
+        s = line.strip()
+        if disp:
+            out.append(line)
+            if (disp == "$$" and s.count("$$") % 2) or (disp == "\\[" and "\\]" in s):
+                disp = None
+        elif s.startswith("$$") or s.startswith("\\["):
+            out.append(line)
+            if s.startswith("$$") and s.count("$$") % 2:
+                disp = "$$"
+            elif s.startswith("\\[") and "\\]" not in s:
+                disp = "\\["
+        elif s.startswith("#"):
+            out.append(line)
+        else:
+            out.append(_plain_line(line))
+    return "\n".join(out)
+
+
+def apply_texfix(md, folder):
+    """texfix.json next to the statement: [{"from": exact text in statement.md, "to": replacement}, ...] for formulas the
+    automatic pass cannot read safely. Applied last, in order, to every occurrence outside code blocks; a "from" that
+    is not found is reported on stderr, not ignored."""
+    side = folder / "texfix.json"
+    if not side.exists():
+        return md
+    parts = re.split(r"(```.*?```)", md, flags=re.S)  # never inside code blocks (sample input / output)
+    for fx in json.loads(side.read_text()):
+        if not any(fx["from"] in q for q in parts[::2]):
+            print(f"  texfix: not found in {folder.name}: {fx['from'][:60]!r}", file=sys.stderr)
+            continue
+        parts = [q if k % 2 else q.replace(fx["from"], fx["to"]) for k, q in enumerate(parts)]
+    return "".join(parts)
+
+
+def _emphasis(line):
+    """Drop empty emphasis ("**", "* *" from <i></i>, <b> </b>) and stray ** next to `code` / $formula$ spans.
+    A ** touching a span is kept when it is a real delimiter: an opener just before the span (**$a_i$) or a closer just
+    after it ($a_i$**). "**most recent **`n`** digits**" (bold closed and reopened around a span, with the space on the
+    wrong side) becomes one bold over the span; other ** with a space towards the span (italic remnants like
+    "$a_n$** *(") are dropped."""
+    parts = re.split(r"(`[^`\n]+`|\$[^$\n]+\$)", line)
+    seen, drop_lead = 0, False                         # ** kept so far in the text parts (odd = a bold is open)
+    for i in range(0, len(parts), 2):
+        q = parts[i]
+        lead = i > 0 and re.match(r"\*\*(?!\*)(?=\s|$)", q) is not None
+        trail = i + 1 < len(parts) and re.search(r"(?<![^\s])(?<!\*)\*\*$", q) is not None and not (lead and len(q) <= 2)
+        head = q[:2] if lead else ""
+        body = q[2 if lead else 0:len(q) - 2 if trail else len(q)]
+        if lead and (drop_lead or seen % 2 == 0):      # an opener followed by a space, or the reopening of a split bold
+            head = ""
+        seen += bool(head)
+        drop_lead = False
+        body = re.sub(r"(?<!\S)(?:\*\*\s*\*\*|\*\s*\*)(?!\S)", "", body)
+        seen += len(re.findall(r"\*\*", body))
+        tail = ""
+        if trail:
+            if seen % 2 == 0:                          # opener right before the span: **$a_i$
+                tail = "**"
+                seen += 1
+            elif i + 2 < len(parts) and re.match(r"\*\*(?!\*)(?=\s|$)", parts[i + 2]):
+                drop_lead = True                       # "**bold **`code`** bold**": one bold over the span
+                body = body.rstrip() + " " if body.strip() else body
+        parts[i] = head + body + tail
+    return "".join(parts)
+
+
 def tidy(md):
     # raw TeX delimiters -> $...$ (VNOJ/DMOJ ~...~, Codeforces $$$...$$$), outside code blocks
     parts = re.split(r"(```.*?```)", md, flags=re.S)
     for i in range(0, len(parts), 2):
         p = re.sub(r"\$\$\$\$\$\$(.+?)\$\$\$\$\$\$", r"\n$$\1$$\n", parts[i], flags=re.S)  # Codeforces raw display TeX
         p = re.sub(r"\$\$\$(.+?)\$\$\$", r"$\1$", p, flags=re.S)                   # Codeforces raw inline TeX
-        p = re.sub(r"~([^~\n]+)~", r"$\1$", p)
+        p = re.sub(r"(\$[^$\n]+\$)|~([^~\n]+)~", lambda m: m.group(1) or f"${m.group(2)}$", p)   # ~ inside TeX is a space
         # text-mode macros: a bare _ is fine for MathJax but an error for KaTeX (USACO \texttt{gen_string})
         p = re.sub(r"\\(texttt|text|textrm|textbf|textit)\{([^{}]*)\}",
                    lambda m: "\\" + m.group(1) + "{" + re.sub(r"(?<!\\)_", r"\\_", m.group(2)) + "}", p)
@@ -328,8 +484,8 @@ def tidy(md):
         p = re.sub(r"([A-Za-z])\xad<sub>(\w+)\s*</sub>", r"$\1_{\2}$", p)  # soft hyphen before a mark (KINGDOMS)
         p = subsup_to_tex(p)
         p = p.replace("``", "")
-        p = "".join(q if q[:1] in "`$" and len(q) > 2 else re.sub(r"(?<!\S)(?:\*\*\s*\*\*|\*\s*\*)(?!\S)", "", q)
-                    for q in re.split(r"(`[^`\n]+`|\$[^$\n]+\$)", p))   # empty emphasis / code, never the ends of **bold** or inside `code`
+        p = "\n".join(_emphasis(l) for l in p.split("\n"))
+        p = plain_math(p)
         p = re.sub(r"\n{3,}", "\n\n", p)
         parts[i] = p
     return "".join(parts).strip()
@@ -343,7 +499,7 @@ def convert(folder):
         old = (folder / "statement.md").read_text() if (folder / "statement.md").exists() else ""
         m = re.match(r"<!-- source: (\S+) -->", src.read_text() if src.exists() else old)
         source = m.group(1) if m else "?"
-        md = f"<!-- source: {source} -->\n\n{tidy(pdf_md.read_text())}\n"
+        md = f"<!-- source: {source} -->\n\n{apply_texfix(tidy(pdf_md.read_text()), folder)}\n"
         info = re.search(r"\n(### Problem info.*)$", old, re.S)
         if info:
             md += "\n" + info.group(1).strip() + "\n"
@@ -364,7 +520,7 @@ def convert(folder):
     for i, blk in enumerate(c.out):
         tight = blk.startswith(LI) and i > 0 and c.out[i - 1].startswith(LI)
         joined += ("\n" if tight else "\n\n" if joined else "") + blk.lstrip(LI)
-    body = tidy(joined)
+    body = apply_texfix(tidy(joined), folder)
     old = (folder / "statement.md").read_text() if (folder / "statement.md").exists() else ""
     info = re.search(r"\n(### Problem info.*)$", old, re.S)
     title = re.search(r"^# .+$", old, re.M)
