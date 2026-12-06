@@ -21,6 +21,7 @@ export const HOOK_ICONS = [
 	'mirror',
 	'venn',
 	'cube',
+	'split',
 ] as const;
 
 export type HookIcon = (typeof HOOK_ICONS)[number];
