@@ -12,7 +12,7 @@
 //   6  "abcdefghij"             only single letters, every k > 1 is zero
 //   7  a^256 as a prefix of 300 letters, then random: deep k next to shallow k
 //   8  Fibonacci word, 233      many nested palindromes, almost no high k
-//   9  Thue-Morse, 256          square-free: no 2-palindrome longer than 2
+//   9  Thue-Morse, 256          overlap-free, 2-palindromes up to length 128
 //   10 u + reverse(u) doubled to 256: every half is itself a palindrome, so k keeps growing
 #include <iostream>
 #include <random>

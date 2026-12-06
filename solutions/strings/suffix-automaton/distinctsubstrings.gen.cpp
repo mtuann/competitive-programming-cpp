@@ -4,7 +4,7 @@
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
 //   max    |s| = 10^5; by seed % 6: random over 26 letters, random over 2 letters, all equal,
 //          periodic with a small period, the Fibonacci word (few distinct substrings, many clones),
-//          the Thue-Morse word (square-free, the opposite shape)
+//          the Thue-Morse word (overlap-free, the opposite shape)
 // Edge cases (all small enough for the set-of-substrings brute force):
 //   1. |s| = 1 ("a")
 //   2. the statement sample "abaa" (answer 8)

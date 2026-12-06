@@ -3,7 +3,7 @@
 // Assumes: positions 1..n (1-based, as judges give l and r); values below 2^(B + 1), B = max_bit;
 // queries need 1 <= l <= r <= n after all n values are added in order.
 // Exposes: PrefixXorBasis(n, max_bit): add(x) appends a[i] (i = 1, 2, ...), max_xor(l, r), can_make(l, r, x).
-// Complexity: O(B) per add and per query; memory (n + 1) * (B + 1) * (8 + 4) bytes (12 MB for n = 5e5, B = 19).
+// Complexity: O(B) per add and per query; memory (n + 1) * (B + 1) * (8 + 4) bytes (about 120 MB for n = 5e5, B = 19).
 // Main trap: keeping the OLDEST vector for a pivot (as a plain basis does) instead of the newest: then
 // "pos >= l" throws away vectors that a[l..r] could still make.
 // Links:

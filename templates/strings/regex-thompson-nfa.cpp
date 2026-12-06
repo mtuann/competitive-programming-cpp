@@ -5,7 +5,7 @@
 //          every operand is non-empty (no "()", "a|", "|a"); matches(text) is FULL-string membership.
 // Exposes: RegexNFA(re) with states / start / accept, closure(), matches(text), to_dfa(alphabet);
 //          DFA with accepts(text) and minimize() (Moore partition refinement).
-// Complexity: build O(m) with at most m + 1 states; matches O(m * n); to_dfa O(D * sigma * m) for D DFA
+// Complexity: build O(m log m) time (exit lists merged small into large), at most m + 1 states; matches O(m * n); to_dfa O(D * sigma * m) for D DFA
 //             states (D can be 2^m in the worst case); minimize O(D * sigma * log D) per round, at most D rounds.
 // Main trap: forgetting the epsilon closure (at the start and after every character) loses matches.
 // Links:

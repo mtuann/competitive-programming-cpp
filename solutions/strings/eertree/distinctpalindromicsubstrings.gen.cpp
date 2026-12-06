@@ -12,7 +12,7 @@
 //   6  "abcdefghij"             only single letters are palindromes
 //   7  alternating ababab...    every prefix adds exactly one palindrome
 //   8  Fibonacci word, 233      many nested palindromes
-//   9  Thue-Morse, 256          square-free, very few long palindromes
+//   9  Thue-Morse, 256          overlap-free, the whole word is a palindrome
 //   10 random over {a,b} 300 with a single 'z' in the middle (splits the string)
 #include <iostream>
 #include <random>
