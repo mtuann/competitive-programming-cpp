@@ -5,7 +5,7 @@
 //   parallel edges add up, self-loops are ignored; n >= 2 for a cut to exist (n < 2 returns {0, {}}).
 // Exposes: StoerWagner with add_edge(u, v, w); min_cut() -> {value, side}: side lists the vertices of one side of a
 //   minimum cut (sorted). A disconnected graph gives value 0. min_cut() may be called again (it works on a copy).
-// Complexity: O(n^3) time (n - 1 phases, each O(n^2) with the adjacency matrix), O(n^2) memory: 2 MB for n = 500.
+// Complexity: O(n^3) time (n - 1 phases, each O(n^2) with the adjacency matrix), O(n^2) memory: w + copy, 4 MB at n = 500.
 // Main trap: growing the phase in any order other than "most tightly connected first"; reading the cut of the phase
 //   before the last vertex is added; forgetting to sum parallel edges; int overflow of the key sums.
 // Links:
