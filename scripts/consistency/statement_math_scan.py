@@ -9,7 +9,7 @@ Rules (one hit per match):
   pow    a power typed with ^                                                                 ("10^9", "2^31", "n^2")
   seq    a sequence of indexed names                                                          ("C1, C2, ..., CN")
   index  an indexed name written as text                                                      ("A[i]", "a_i", "Ci" next to math)
-  arith  short arithmetic between names / numbers                                             ("N-1", "n*m", "Ci x Fi")
+  arith  short arithmetic between names / numbers                                             ("N-1", "n*m", "Ci x Fi", "3·$10^5$")
 A hit that touches a $...$ formula ("1 ≤ $n$", "$n$ - 1") is "mixed": it renders, but half of it is plain text.
 A hit with no formula in it is "plain". The summary counts both; --plain limits the listings to plain hits.
 
@@ -18,6 +18,7 @@ Usage:
   python3 -I scripts/consistency/statement_math_scan.py --files         # every file with its counts
   python3 -I scripts/consistency/statement_math_scan.py --hits [RULE]   # every hit: path:line rule snippet
   python3 -I scripts/consistency/statement_math_scan.py --root DIR      # scan another copy of statements/
+  python3 -I scripts/consistency/statement_math_scan.py --jsonl FILE    # also write the hits as findings JSONL
 The statements are untrusted data: they are only read as text.
 """
 import argparse
@@ -41,7 +42,8 @@ RULES = {
     "seq": re.compile(r"(?<![\w$])([A-Za-z]{1,2})_?(?:\d|[a-z]),[ ]?\1_?(?:\d|[a-z]),[ ]?(?:[.…·]{2,3}|…|\\dots)[ ,]*\1_?\[?[A-Za-z0-9+\-]{1,4}\]?(?!\w)"),
     "index": re.compile(r"(?<![\w$\[])[A-Za-z]{1,2}\[[a-z0-9+\-]{1,5}\](?:\[[a-z0-9+\-]{1,5}\])?|(?<![\w$\\])[A-Za-z]{1,2}_\{?[A-Za-z0-9]{1,3}\}?(?!\w)"),
     "arith": re.compile(rf"(?<![\w\-/.])(?:[A-Za-z]|{MATH})[ ]?[-+][ ]?\d+(?![\w/.\-])|(?<![\w\-/.])[a-z][ ]?[-+][ ]?[a-z](?![\w/.\-])"
-                        r"|(?<![\w*])[A-Za-z]\*[A-Za-z](?![\w*])|(?<![\w/])[A-Za-z]/\d+(?![\w/])|(?<!\w)[A-Z][a-z]? [x×*] [A-Z][a-z]?(?!\w)"),
+                        r"|(?<![\w*])[A-Za-z]\*[A-Za-z](?![\w*])|(?<![\w/])[A-Za-z]/\d+(?![\w/])|(?<!\w)[A-Z][a-z]? [x×*] [A-Z][a-z]?(?!\w)"
+                        rf"|(?<![\w.])\d+(?:[.,]\d+)?[ ]?[·×*][ ]?{MATH}|{MATH}[ ]?[·×*][ ]?\d+(?![\w.])"),
 }
 
 
@@ -96,7 +98,10 @@ def main():
     ap.add_argument("--files", action="store_true", help="list every file with its counts")
     ap.add_argument("--hits", nargs="?", const="all", metavar="RULE", help="list every hit (optionally one rule)")
     ap.add_argument("--plain", action="store_true", help="only hits without a $...$ formula in them")
+    ap.add_argument("--jsonl", metavar="FILE", help="also write every hit as a finding (shared findings format; the "
+                    "sheets read level4-reports/merged/findings/statements.jsonl)")
     a = ap.parse_args()
+    out = []
     root = pathlib.Path(a.root)
     per_file, per_judge = {}, collections.defaultdict(collections.Counter)
     files_judge = collections.Counter()
@@ -107,6 +112,9 @@ def main():
         if a.plain:
             hits = [h for h in hits if "$…$" not in h[2]]
         rel = f.relative_to(root).as_posix()
+        for n, rule, snip, _ in hits:
+            out.append({"file": "statements/" + rel, "line": n, "check": "statement-math/" + rule, "severity": "review",
+                        "message": snip, "suggestion": ""})
         if a.hits:
             for n, rule, snip, _ in hits:
                 if a.hits in ("all", rule):
@@ -116,6 +124,8 @@ def main():
             per_file[rel] = c
             per_judge[f.parts[-3]].update(c)
             files_judge[f.parts[-3]] += 1
+    if a.jsonl:
+        pathlib.Path(a.jsonl).write_text("".join(__import__("json").dumps(x, ensure_ascii=False) + "\n" for x in out))
     if a.hits:
         return
     if a.files:
