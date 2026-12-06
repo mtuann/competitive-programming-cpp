@@ -27,6 +27,9 @@ HOW = {
     "atcoder": "fetch_judges.py (direct HTTP)",
     "luogu": "fetch_judges.py (lentille-context JSON)",
     "librarychecker": "fetch_judges.py (library-checker-problems repository)",
+    "aoj": "Claude in Chrome rendered page (MathJax output removed; the AOJ judge API was unreachable)",
+    "eolymp": "Claude in Chrome page fetch (Next.js document tree), samples from eolympusercontent",
+    "loj": "LOJ API getProblem (direct HTTP), raw answer kept in statement.json",
 }
 
 # url patterns -> (judge, id) so site pages can be matched to folders
@@ -78,15 +81,20 @@ def main():
         head = md.read_text(errors="replace")[:4000] if md.exists() else ""
         src = re.match(r"<!-- source: (\S+) -->", head)
         title = re.search(r"^# (.+)$", head, re.M)
-        files = sorted(f.name for f in d.iterdir() if f.is_file())
+        files = sorted(f.name for f in d.iterdir() if f.is_file()) + sorted(
+            f"{s.name}/ ({sum(1 for x in s.rglob('*') if x.is_file())} files)" for s in d.iterdir() if s.is_dir())
         how = HOW.get(judge, "fetch_more (direct HTTP)" if judge in ("uva", "usaco", "hdu", "poj", "timus", "uoj", "leetcode") else "?")
         if (d / "pdf.md").exists():
             how += "; PDF transcribed by hand into pdf.md"
+        if not any((d / n).exists() for n in ("statement.html", "statement.pdf", "statement.json")):
+            how = "page text copied from Claude in Chrome into statement.md by hand"
+        if any(s.is_dir() for s in d.iterdir()):
+            how += "; judge attachments kept in a subfolder (read as text only, never run)"
         if (d / "images.json").exists():
             how += "; pictures transcribed in images.json"
         if judge == "vnoj-saved":
             how = "saved by the teacher"
-        when = datetime.datetime.fromtimestamp(max(f.stat().st_mtime for f in d.iterdir())).strftime("%Y-%m-%d")
+        when = datetime.datetime.fromtimestamp(max(f.stat().st_mtime for f in d.rglob("*"))).strftime("%Y-%m-%d")
         pages = sorted(used.get((judge, pid.lower()), set()))
         entries.append({"judge": judge, "id": pid, "title": title.group(1).strip() if title else "",
                         "source": src.group(1) if src else "", "path": str(d.relative_to(REPO)), "files": files,

@@ -34,6 +34,9 @@ CSES, Kattis, AtCoder, Luogu and Library Checker are fetched directly: `python3 
 ## PDF-only statements and pictures
 - When a judge serves only a PDF, it is saved as `statement.pdf` and transcribed by hand into `pdf.md`. html2md then copies `pdf.md` into `statement.md` under the source line.
 - `images.json` in a folder gives the TeX for pictures that are formulas, or a one-line description for figures. html2md writes these in place of the picture.
+- A judge attachment (for example the oj.uz grader zip of APIO17_rainbow) is kept in an `attachment/` subfolder of the
+  problem; it is read as text only (zip listing, header and grader source), never extracted into the repo or run.
+- A statement copied from the page text by hand (no statement.html / .pdf / .json) is marked as such in index.json.
 
 ## Other judges (`fetch_more.py`) and the index (`build_index.py`)
 - UVa (the PDF from onlinejudge.org/external), USACO, HDU (GBK page), POJ, Timus, UOJ and LeetCode (GraphQL) are fetched with `python3 -I scripts/statement_cache/fetch_more.py <judge>:<id> ...`.
