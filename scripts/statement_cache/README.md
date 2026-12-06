@@ -62,3 +62,14 @@ Every problem a page links should have a saved statement. Before reading a probl
    `node scripts/statement_cache/katex_check.mjs statements/<judge>/<id>` (0 problems) and
    `python3 -I scripts/statement_cache/build_index.py`.
 Known unavailable: CodeChef CHSQARR (problem page returns an error), Library Checker gomory_hu_tree (no such problem).
+
+### Normalize every statement you save (teacher, 2026-12-06)
+
+A statement is only "saved" when it reads well, so do these steps right after each download:
+1. Build `statement.md` with `python3 -I scripts/statement_cache/html2md.py statements/<judge>/<id>`. The plain_math pass
+   turns `1 <= N <= 10^5`, `10^9`, `a1, a2, ..., an` into `$...$`.
+2. Run `python3 -I scripts/consistency/statement_math_scan.py --hits | grep <judge>/<id>` and fix every
+   remaining plain-text formula with a `texfix.json` (`[{"from": exact text, "to": TeX}]`), then rebuild.
+3. Pictures: write `images.json` (formulas as TeX, figures described).
+4. Run `node scripts/statement_cache/katex_check.mjs statements/<judge>/<id>/`. It must report 0 problems.
+5. Run `python3 -I scripts/statement_cache/build_index.py`.
