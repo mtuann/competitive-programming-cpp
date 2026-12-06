@@ -10,8 +10,8 @@
 //   3. n = 3, r = 1 1 100: the best door is the last room, so its walk wraps around to room 1 (answer 3)
 //   4. n = 10, all 1 except the last room 100: wrap-around again, from the last index
 //   5. n = 50, all 100: every door gives the same total (ties)
-//   6. n = 50, r_i = i (increasing): the best door is the first one
-//   7. n = 50, r_i = 51 - i (decreasing)
+//   6. n = 50, r_i = i (increasing): the best door is in the middle, index 25 (answer 26 025)
+//   7. n = 50, r_i = 51 - i (decreasing): the best door is the first one (answer 20 825)
 //   8. n = 41, alternating 1 and 100 (odd n, so the pattern breaks at the wrap)
 //   9. n = 60, all 100: the largest total the brute force checks (100 * (0 + ... + 59) = 177 000)
 #include <cstdlib>

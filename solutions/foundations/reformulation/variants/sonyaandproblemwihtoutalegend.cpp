@@ -1,13 +1,13 @@
 // Codeforces 713C - Sonya and Problem Without a Legend: one operation adds or subtracts 1 from one
 // element (values may become 0 or negative). Minimum operations to make a[1..n] strictly increasing.
 // Assumes: a[1..n] read directly (1-based); n <= 3000, 1 <= a_i <= 1e9.
-// Rewrite 1: c strictly increasing integers  <=>  b_i = c_i - i non-decreasing, and
-//            |c_i - a_i| = |b_i - (a_i - i)|. So fit a non-decreasing b to the shifted values a_i - i.
-// Rewrite 2: some optimal b takes only values that occur among the shifted values (the cost of a block
-//            of equal b's is linear between two consecutive shifted values), so b_i ranges over the
-//            sorted distinct shifted values v_1 < ... < v_m.
-// DP: dp[k] = least cost of the processed prefix with its last b equal to v_k;
-//     new dp[k] = min(dp[1..k]) + |shifted_i - v_k|  (a running prefix minimum).
+// Rewrite 1: with b_i = a_i - i and d_i = c_i - i, the target c is strictly increasing  <=>  d is
+//            non-decreasing, and |a_i - c_i| = |b_i - d_i|. So fit a non-decreasing d to b.
+// Rewrite 2: some optimal d takes only values that occur in b (the cost of a block of equal d's is
+//            linear between two consecutive values of b), so d_i ranges over the sorted distinct
+//            values v_1 < ... < v_m of b.
+// DP: dp[k] = least cost of the processed prefix with its last d equal to v_k;
+//     new dp[k] = min(dp[1..k]) + |b_i - v_k|  (a running prefix minimum).
 // Complexity: O(n^2) time, O(n) memory. The cost exceeds 32 bits (1e9 three times, then 1 three
 // times costs 3000000006), so long long.
 // Topic: https://mtuann.github.io/competitive-programming-cpp/topics/foundations/thinking/reformulation/
@@ -29,7 +29,7 @@ int main() {
     for (int i = 1; i <= n; ++i) {
         long long a;
         cin >> a;
-        b[i] = a - i;  // rewrite 1: strictly increasing c  ->  non-decreasing b
+        b[i] = a - i;  // rewrite 1: strictly increasing c for a  ->  non-decreasing d for b
     }
 
     vector<long long> v(b.begin() + 1, b.end());  // rewrite 2: candidate values
