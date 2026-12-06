@@ -53,7 +53,8 @@ def save_html(judge, pid, url, title, frag, base):
     out.mkdir(parents=True, exist_ok=True)
     frag = re.sub(r"<script(?![^>]*math/tex)[^>]*>.*?</script>|<link[^>]*>|<style.*?</style>", "", frag, flags=re.S)
     frag = re.sub(r'(<script type="math/tex[^"]*">)(.*?)(</script>)',
-                  lambda m: m.group(1) + m.group(2).replace("~", "\\ ") + m.group(3), frag, flags=re.S)
+                  lambda m: m.group(1) + H.unescape(m.group(2)).replace("~", "\\ ").replace("\\mbox", "\\text")
+                  + m.group(3), frag, flags=re.S)   # script bodies are not entity-decoded by html2md
     (out / "statement.html").write_text(f"<!-- source: {url} -->\n{frag}\n")
     (out / "statement.md").write_text(f"<!-- source: {url} -->\n\n# {title}\n")
     got = []
@@ -143,6 +144,8 @@ def luogu(pid):
         md += [f"### 输入 #{i}", "", "```", si.rstrip("\n"), "```", "", f"### 输出 #{i}", "", "```", so.rstrip("\n"), "```", ""]
     if (c.get("hint") or "").strip():
         md += ["## 说明/提示", "", c["hint"].strip(), ""]
+    if "$$" not in "\n".join(md):   # inline formulas broken over two source lines: join them
+        md = re.sub(r"\$[^$]+\$", lambda m: m.group(0).replace("\n", " "), "\n".join(md)).split("\n")
     keep = {k: p.get(k) for k in ("pid", "name", "content", "samples", "limits")}
     write_md("luogu", pid, url, "\n".join(md), "statement.json", json.dumps(keep, ensure_ascii=False, indent=1))
 
@@ -186,6 +189,7 @@ def librarychecker(pid):
         exs.append(name)
         return f"### Sample input ({name})\n\n```\n{body.rstrip()}\n```\n\n(The expected output is produced by the reference solution and is not stored in the repository.)\n"
     md = re.sub(r"@\{example\.(\w+)\}", ex, md)
+    md = md.replace("\\relmiddle", "\\middle")
     md = md.replace("\n~~~", "\n```").replace("~~~\n", "```\n")
     head = f"# {conf.get('title', pid)}\n\n- Time limit: {conf.get('timelimit', '?')} s\n\n"
     url = f"https://judge.yosupo.jp/problem/{pid}"
