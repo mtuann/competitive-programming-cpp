@@ -30,6 +30,11 @@ HOW = {
     "aoj": "Claude in Chrome rendered page (MathJax output removed; the AOJ judge API was unreachable)",
     "eolymp": "Claude in Chrome page fetch (Next.js document tree), samples from eolympusercontent",
     "loj": "LOJ API getProblem (direct HTTP), raw answer kept in statement.json",
+    "codechef": "fetch_more.py codechef (CodeChef API, Markdown components), raw answer kept in statement.json",
+    "hackerrank": "fetch_more.py hackerrank (REST API problem_statement Markdown)",
+    "qoj": "statement PDF read through Claude in Chrome (QOJ blocks scripts), transcribed into pdf.md",
+    "codejam": "statement PDF from google/coding-competitions-archive, transcribed into pdf.md",
+    "icpc": "problem-set PDF (Wayback Machine copy), the one problem transcribed into pdf.md",
 }
 
 # url patterns -> (judge, id) so site pages can be matched to folders
@@ -55,6 +60,9 @@ PATS = [
     ("leetcode", r"leetcode\.com/problems/([a-z0-9-]+)"),
     ("aoj", r"u-aizu\.ac\.jp/(?:onlinejudge/description\.jsp\?id=|problems/)([A-Za-z0-9_]+)"),
     ("eolymp", r"eolymp\.com/(?:en/)?problems/(\d+)"),
+    ("codechef", r"codechef\.com/problems/([A-Z0-9]+)"),
+    ("hackerrank", r"hackerrank\.com/challenges/([a-z0-9-]+)"),
+    ("qoj", r"qoj\.ac/(?:contest/\d+/)?problem/(\d+)"),
 ]
 
 
@@ -83,7 +91,9 @@ def main():
         title = re.search(r"^# (.+)$", head, re.M)
         files = sorted(f.name for f in d.iterdir() if f.is_file()) + sorted(
             f"{s.name}/ ({sum(1 for x in s.rglob('*') if x.is_file())} files)" for s in d.iterdir() if s.is_dir())
-        how = HOW.get(judge, "fetch_more (direct HTTP)" if judge in ("uva", "usaco", "hdu", "poj", "timus", "uoj", "leetcode") else "?")
+        how = HOW.get(judge, "fetch_more.py (direct HTTP)" if judge in ("uva", "usaco", "hdu", "poj", "timus", "uoj", "leetcode") else "?")
+        if judge == "aoj" and (d / "statement.html").exists() and "Time Limit :" not in (d / "statement.html").read_text(errors="replace")[:400]:
+            how = "fetch_more.py aoj (old AOJ description page, TeX in $...$); limits read on the AOJ problem page in Chrome"
         if (d / "pdf.md").exists():
             how += "; PDF transcribed by hand into pdf.md"
         if not any((d / n).exists() for n in ("statement.html", "statement.pdf", "statement.json")):

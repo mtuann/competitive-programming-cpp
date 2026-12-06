@@ -91,6 +91,69 @@ def uoj(pid):
     frag = block(t, r'<article class="uoj-article') or block(t, r'<div class="uoj-article', "div")
     save_html("uoj", pid, url, title, frag)
 
+
+def loj(pid):
+    """LOJ API getProblem: statement sections (Markdown with $TeX$), samples and limits; raw answer kept as statement.json."""
+    q = {"displayId": int(pid), "localizedContentsOfLocale": "zh_CN", "samples": True, "judgeInfo": True}
+    d = json.loads(get("https://api.loj.ac/api/problem/getProblem", json.dumps(q).encode(), {"Content-Type": "application/json"}))
+    out = REPO / "statements" / "loj" / pid; out.mkdir(parents=True, exist_ok=True)
+    (out / "statement.json").write_text(json.dumps(d, ensure_ascii=False, indent=1))
+    lc, ji = d["localizedContentsOfLocale"], d.get("judgeInfo") or {}
+    md = [f"<!-- source: https://loj.ac/p/{pid} -->", "", f"# #{pid}. {lc['title']}", "",
+          f"- Time limit: {ji.get('timeLimit')} ms", f"- Memory limit: {ji.get('memoryLimit')} MiB", ""]
+    for s in lc["contentSections"]:
+        md += [f"## {s['sectionTitle']}", ""]
+        if s["type"] == "Text":
+            md += [s["text"], ""]
+        else:
+            smp = d["samples"][s["sampleId"]]
+            md += ["Input:", "```", smp["inputData"].rstrip(), "```", "Output:", "```", smp["outputData"].rstrip(), "```", s.get("text", ""), ""]
+    (out / "statement.md").write_text("\n".join(md) + "\n")
+    print(f"statements/loj/{pid}: {lc['title']}")
+
+
+def aoj(pid):
+    """Old AOJ description page (server-rendered, TeX in $...$). The time and memory limits on that page are filled in
+    by JavaScript from the AOJ API, which is often unreachable, so they are missing here."""
+    url = f"https://judge.u-aizu.ac.jp/onlinejudge/description.jsp?id={pid}&lang=en"
+    t = get(url)
+    frag = block(t, r'<div class="description"')
+    frag = re.sub(r'<div class="dat".*$', "", frag, flags=re.S)
+    frag = re.sub(r'<h1 class="title"[^>]*></h1>|<span class="text-red3">.*?</span></span>', "", frag, flags=re.S)
+    title = re.search(r"<H1>(.*?)</H1>", frag, re.S | re.I)
+    save_html("aoj", pid, f"https://onlinejudge.u-aizu.ac.jp/problems/{pid}",
+              f"{pid}: " + (H.unescape(title.group(1)).strip() if title else pid), frag)
+
+
+def hackerrank(slug):
+    """HackerRank REST API: problem_statement is Markdown with $TeX$ (body_html only has MathJax SVG), kept as is."""
+    url = f"https://www.hackerrank.com/challenges/{slug}/problem"
+    m = json.loads(get(f"https://www.hackerrank.com/rest/contests/master/challenges/{slug}"))["model"]
+    out = REPO / "statements" / "hackerrank" / slug; out.mkdir(parents=True, exist_ok=True)
+    (out / "statement.html").write_text(f"<!-- source: {url} -->\n{m['body_html']}\n")
+    (out / "statement.md").write_text(f"<!-- source: {url} -->\n\n# {m['name']}\n\n{m['problem_statement'].strip()}\n")
+    print(f"statements/hackerrank/{slug}: {m['name']}")
+
+
+def codechef(pid, contest="PRACTICE"):
+    """CodeChef API: the problem components are Markdown with $TeX$; raw answer kept as statement.json."""
+    url = f"https://www.codechef.com/problems/{pid}"
+    d = json.loads(get(f"https://www.codechef.com/api/contests/{contest}/problems/{pid}"))
+    pc = d["problemComponents"]
+    md = [f"<!-- source: {url} -->", "", f"# {pid} - {d['problem_name']}", "", pc["statement"].strip(), "",
+          "### Input", "", pc["inputFormat"].strip(), "", "### Output", "", pc["outputFormat"].strip(), "",
+          "### Constraints", "", pc["constraints"].strip(), ""]
+    if pc.get("subtasks"):
+        md += ["### Subtasks", "", pc["subtasks"].strip(), ""]
+    for k, s in enumerate(pc.get("sampleTestCases") or [], 1):
+        md += [f"### Sample {k}", "", "Input:", "```", s["input"].strip(), "```", "Output:", "```", s["output"].strip(), "```",
+               (s.get("explanation") or "").strip(), ""]
+    md += ["### Problem info", "", f"- Time limit: {d.get('max_timelimit')} s", f"- Contest: {d.get('intended_contest_code')}"]
+    out = REPO / "statements" / "codechef" / pid; out.mkdir(parents=True, exist_ok=True)
+    (out / "statement.json").write_text(json.dumps(d, ensure_ascii=False, indent=1))
+    (out / "statement.md").write_text("\n".join(md) + "\n")
+    print(f"statements/codechef/{pid}: {d['problem_name']}")
+
 def leetcode(slug):
     url = f"https://leetcode.com/problems/{slug}/"
     q = {"query": "query q($s:String!){question(titleSlug:$s){questionFrontendId title content}}", "variables": {"s": slug}}

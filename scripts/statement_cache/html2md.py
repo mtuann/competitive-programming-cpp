@@ -48,6 +48,7 @@ class Conv(HTMLParser):
         self.skip = 0          # depth inside skipped subtree
         self.math = None       # collecting TeX from a script
         self.pre = None        # collecting <pre> text
+        self.pre_imgs = []     # pictures met inside a <pre>: written after the code block
         self.lists = []        # ["ul"/"ol", counter]
         self.table = None      # list of rows
         self.row = None
@@ -96,6 +97,8 @@ class Conv(HTMLParser):
                 self.pre.append("\n")
             elif tag == "div" and self.pre and not self.pre[-1].endswith("\n"):
                 self.pre.append("\n")
+            elif tag == "img":
+                self.pre_imgs.append(attrs)
             return
         if tag == "pre":
             self.flush()
@@ -175,6 +178,10 @@ class Conv(HTMLParser):
             body = "".join(self.pre).strip("\n")
             self.out.append("```\n" + body + "\n```")
             self.pre = None
+            for attrs in self.pre_imgs:
+                self.handle_starttag("img", attrs)
+                self.flush()
+            self.pre_imgs = []
             return
         if self.pre is not None or tag in VOID:
             return
@@ -247,7 +254,7 @@ class Conv(HTMLParser):
 
 _SCRIPT = re.compile(r"<(sub|sup)>((?:(?!</?su[bp]>).){1,80}?)</\1>")
 _SUBSUP = re.compile(
-    r"([)}]|\*{1,2}[^*\s<>$]{1,20}\*{1,2}'?|\$[^$\n]{1,40}\$'?|(?<![\w$*])[A-Za-z0-9][A-Za-z0-9.]{0,19}'?)"   # base
+    r"([)}]|\*{1,2}[^*\s<>$]{1,20}\*{1,2}'?|\$[^$\n]{1,40}\$'?|(?<![\w$])(?:(?<=\*\*)|(?<!\*))[A-Za-z0-9][A-Za-z0-9.]{0,19}'?)"   # base
     r" ?((?:<(?:sub|sup)>(?:(?!</?su[bp]>).){1,80}?</(?:sub|sup)>)+)")
 _ITALIC_VAR = re.compile(r"(?<![\w*$\\])\*([A-Za-z][A-Za-z0-9]?)\*('*)(?![\w*])")
 
@@ -284,11 +291,20 @@ def subsup_to_tex(p):
             used.add(kind)
             out += ("_" if kind == "sub" else "^") + "{" + body + "}"
         return "$" + out + "$"
+    # *L<sub>i</sub>* (italic around the whole variable, POJ / Timus) -> $L_{i}$
+    p = re.sub(r"(?<![\w*])\*([A-Za-z][A-Za-z0-9]?)((?:<su[bp]>[^<*]{1,20}</su[bp]>)+)\*(?![\w*])",
+               lambda m: "$" + _tex(m.group(1)) + "".join(("_" if k == "sub" else "^") + "{" + _tex(x) + "}"
+                                                        for k, x in _SCRIPT.findall(m.group(2))) + "$", p)
+    # inside `code` (LeetCode): duration<sub>i</sub> -> duration_i, n<sup>2</sup> -> n^2
+    p = re.sub(r"`[^`*\n]+`", lambda m: re.sub(r"<(sub|sup)>([^<]{1,20})</\1>",
+               lambda s: ("_" if s.group(1) == "sub" else "^") + s.group(2), m.group(0)), p)
     for _ in range(4):                                # nested <sub> inside <sub>: innermost first
         q = _SUBSUP.sub(one, _ITALIC_VAR.sub(r"$\1\2$", p))
         if q == p:
             break
         p = q
+    # a name with a mark (HC<sup>2</sup>): keep the word, the mark becomes a formula
+    p = re.sub(r"(?<=[A-Za-z])<(sub|sup)>([^<]{1,10})</\1>", lambda m: "$" + ("_" if m.group(1) == "sub" else "^") + "{" + _tex(m.group(2)) + "}$", p)
     # two inline formulas that touch ("$a$$b$") would read as a display delimiter: merge them
     return "\n".join(l if l.lstrip().startswith("$$") else re.sub(r"(?<=[^\s$])\$\$(?=[^\s$])", " ", l)
                      for l in p.split("\n"))
@@ -301,6 +317,15 @@ def tidy(md):
         p = re.sub(r"\$\$\$\$\$\$(.+?)\$\$\$\$\$\$", r"\n$$\1$$\n", parts[i], flags=re.S)  # Codeforces raw display TeX
         p = re.sub(r"\$\$\$(.+?)\$\$\$", r"$\1$", p, flags=re.S)                   # Codeforces raw inline TeX
         p = re.sub(r"~([^~\n]+)~", r"$\1$", p)
+        # text-mode macros: a bare _ is fine for MathJax but an error for KaTeX (USACO \texttt{gen_string})
+        p = re.sub(r"\\(texttt|text|textrm|textbf|textit)\{([^{}]*)\}",
+                   lambda m: "\\" + m.group(1) + "{" + re.sub(r"(?<!\\)_", r"\\_", m.group(2)) + "}", p)
+        p = re.sub(r"<(sub|sup)>\s*</\1>", " ", p)                  # empty marks (VN SPOJ VOTELPH)
+        p = re.sub(r"\$_\{\}\$", "", p)
+        # punctuation typed inside a mark (VN SPOJ VMWTREE: u<sub>2, </sub>, <sub>, </sub>) goes back outside it
+        p = re.sub(r"<(sub|sup)>([^<]*?)([\s\xa0]*[,.][,.\s\xa0]*)</\1>", r"<\1>\2</\1>\3", p)
+        p = re.sub(r"<(sub|sup)></\1>", "", p)
+        p = re.sub(r"([A-Za-z])\xad<sub>(\w+)\s*</sub>", r"$\1_{\2}$", p)  # soft hyphen before a mark (KINGDOMS)
         p = subsup_to_tex(p)
         p = p.replace("``", "")
         p = "".join(q if q[:1] in "`$" and len(q) > 2 else re.sub(r"(?<!\S)(?:\*\*\s*\*\*|\*\s*\*)(?!\S)", "", q)
@@ -346,7 +371,7 @@ def convert(folder):
     if not body.startswith("# ") and title:
         body = title.group(0) + "\n\n" + body
     md = f"<!-- source: {source} -->\n\n{body}\n"
-    if info:
+    if info and "### Problem info" not in body:    # the page's own info section wins (SPOJ / VN SPOJ)
         md += "\n" + info.group(1).strip() + "\n"
     (folder / "statement.md").write_text(md)
     return f"{folder.relative_to(REPO)}: {len(md)} chars, {c.img_n} images"
@@ -357,5 +382,7 @@ if __name__ == "__main__":
     if args == ["--all"]:
         args = sorted({str(p.parent) for pat in ("*/*/statement.html", "*/*/pdf.md")
                        for p in (REPO / "statements").glob(pat)})
+        # HackerRank: statement.md comes from the API's Markdown (fetch_more.py); its HTML has math as SVG only
+        args = [a for a in args if "/hackerrank/" not in a]
     for a in args:
         print(convert(a))

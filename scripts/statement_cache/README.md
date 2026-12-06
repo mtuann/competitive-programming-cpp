@@ -42,3 +42,22 @@ CSES, Kattis, AtCoder, Luogu and Library Checker are fetched directly: `python3 
 - UVa (the PDF from onlinejudge.org/external), USACO, HDU (GBK page), POJ, Timus, UOJ and LeetCode (GraphQL) are fetched with `python3 -I scripts/statement_cache/fetch_more.py <judge>:<id> ...`.
 - AOJ, LOJ, eolymp and VN SPOJ are read in Chrome.
 - `python3 -I scripts/statement_cache/build_index.py` writes `statements/INDEX.md` and `statements/index.json`. They list one row per saved statement: judge, id, title, source URL, files, how the copy was made, date saved, and the site pages that link the problem. Run it after saving new statements.
+
+## Rule for agents: saved copy first, otherwise fetch it (teacher, 2026-12-06)
+
+Every problem a page links should have a saved statement. Before reading a problem:
+1. Look in `statements/INDEX.md` (or `ls statements/<judge>/`). If the folder exists, read `statement.md` there.
+2. If it is missing, fetch it and save it in the standard layout (`statements/<judge>/<id>/statement.md` with the
+   `<!-- source: URL -->` first line, plus statement.html / .json / .pdf and pictures):
+   - direct HTTP judges: `python3 -I scripts/statement_cache/fetch_judges.py <judge> <ids>` (CSES, Kattis, AtCoder,
+     Luogu, Library Checker) or `python3 -I scripts/statement_cache/fetch_more.py <judge>:<id> ...` (UVa, USACO, HDU,
+     POJ, Timus, UOJ, LOJ, AOJ, LeetCode, HackerRank, CodeChef);
+   - Cloudflare judges (Codeforces, VNOJ, SPOJ, VN SPOJ, QOJ): Claude in Chrome, page JS builds `{id: {md, html, imgs}}`,
+     then `pbpaste | python3 -I scripts/statement_cache/save.py <judge>`; an agent without browser tools lists the
+     problem under "no statement" for the coordinator;
+   - a PDF-only statement: save `statement.pdf`, transcribe it into `pdf.md` (Markdown + TeX), run html2md;
+   - pictures: describe them in `images.json` (TeX for formula pictures, one line for figures).
+3. Then `python3 -I scripts/statement_cache/html2md.py statements/<judge>/<id>`,
+   `node scripts/statement_cache/katex_check.mjs statements/<judge>/<id>` (0 problems) and
+   `python3 -I scripts/statement_cache/build_index.py`.
+Known unavailable: CodeChef CHSQARR (problem page returns an error), Library Checker gomory_hu_tree (no such problem).
