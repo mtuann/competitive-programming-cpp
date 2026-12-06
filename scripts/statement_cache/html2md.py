@@ -111,7 +111,9 @@ class Conv(HTMLParser):
                 tex = info["tex"].strip()
                 self.emit(f"{BR}$${tex}$${BR}" if info.get("display") else f"${tex}$")
             elif info.get("desc"):                    # a figure: keep it and say what it shows
-                self.emit(f"![{alt or 'figure'}]({name}){BR}*Figure: {info['desc'].strip()}*{BR}")
+                desc = info["desc"].strip()
+                label = "Hình" if re.search(r"[\u0110\u0111\u1ea0-\u1ef9]", desc) else "Figure"   # Vietnamese text
+                self.emit(f"![{alt or label.lower()}]({name}){BR}*{label}: {desc}*{BR}")
             else:
                 self.emit(f"![{alt}]({name})")
             return
@@ -211,7 +213,7 @@ class Conv(HTMLParser):
             if self.lists:
                 self.lists.pop()
         elif kind == "cell":
-            txt = re.sub(r"\s+", " ", "".join(self.cell)).strip().replace("|", "\\|")
+            txt = re.sub(r"\s+", " ", "".join(self.cell).replace(BR, " ")).strip().replace("|", "\\|")
             self.row.append(txt)
             self.cell = None
         elif kind == "tr":
