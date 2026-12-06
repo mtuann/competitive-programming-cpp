@@ -1,0 +1,295 @@
+---
+/**
+ * Every solved problem note, from data/problem-catalog.json, grouped like the "Learn" sidebar (area, then topic in
+ * sidebar order), so a reader finds a note where the topic sits in the course.
+ * Usage in MDX (the area headings are written in the page so they show in the table of contents):
+ *   <NotesIndex />                 counts per area, each area linked to its heading
+ *   <NotesIndex area="Graphs" />   one table for that area: a row per topic, then its notes, easy -> hard
+ * The language follows the page locale; topic and note titles come from the Vietnamese pages when they exist.
+ */
+import { getCollection } from 'astro:content';
+import GithubSlugger from 'github-slugger';
+import catalog from '../../../../data/problem-catalog.json';
+import sidebar from '../../sidebar.json';
+
+interface Props {
+	area?: string;
+}
+interface Note {
+	code: string;
+	title: string;
+	judge: string;
+	judge_url: string;
+	difficulty: 'easy' | 'medium' | 'hard';
+	note_path: string;
+	ladder_path: string;
+	tutorial_path: string;
+}
+interface Item {
+	label?: string;
+	slug?: string;
+	items?: Item[];
+}
+
+const { area } = Astro.props;
+const lang = Astro.locals.starlightRoute?.locale === 'vi' ? 'vi' : 'en';
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const prefix = lang === 'vi' ? 'vi/' : '';
+const href = (route: string) => `${base}${prefix}${route}/`;
+
+// Same Vietnamese labels as SIDEBAR_VI in astro.config.mjs (the area headings of the page use them too).
+const AREA_VI: Record<string, string> = {
+	Foundations: 'Nền tảng',
+	'Data Structures': 'Cấu trúc dữ liệu',
+	Graphs: 'Đồ thị',
+	'Dynamic Programming': 'Quy hoạch động',
+	Greedy: 'Tham lam',
+	Math: 'Toán',
+	Strings: 'Xâu',
+	'Contest Techniques': 'Kỹ thuật thi đấu',
+	Geometry: 'Hình học',
+	'Theory And Breadth': 'Lý thuyết và mở rộng',
+};
+const S = {
+	en: {
+		area: 'Area',
+		notes: 'Notes',
+		topics: 'Topics',
+		total: 'Total',
+		note: 'Problem note',
+		source: 'Judge',
+		tier: 'Tier',
+		ladder: 'ladder',
+		easy: 'Easy',
+		medium: 'Medium',
+		hard: 'Hard',
+		open: 'Open the statement on',
+	},
+	vi: {
+		area: 'Lĩnh vực',
+		notes: 'Bài ghi chú',
+		topics: 'Chủ đề',
+		total: 'Tổng',
+		note: 'Bài ghi chú',
+		source: 'Trang chấm',
+		tier: 'Mức',
+		ladder: 'thang bài',
+		easy: 'Dễ',
+		medium: 'Trung bình',
+		hard: 'Khó',
+		open: 'Mở đề trên',
+	},
+}[lang];
+const tiers = ['easy', 'medium', 'hard'] as const;
+
+// Learn areas in sidebar order, each with its topic pages in sidebar order.
+const learn = (sidebar as Item[]).find((i) => i.label === 'Learn')?.items ?? [];
+const areas: { label: string; topics: string[] }[] = [];
+const walk = (items: Item[], out: string[]) => {
+	for (const i of items) {
+		if (i.slug?.startsWith('topics/') && !out.includes(i.slug)) out.push(i.slug);
+		if (i.items) walk(i.items, out);
+	}
+};
+for (const group of learn) {
+	if (!group.items || !group.label) continue;
+	const topics: string[] = [];
+	walk(group.items, topics);
+	areas.push({ label: group.label, topics });
+}
+
+const notes = catalog as Note[];
+const byTopic = new Map<string, Note[]>();
+for (const n of notes) byTopic.set(n.tutorial_path, [...(byTopic.get(n.tutorial_path) ?? []), n]);
+const rank = (n: Note) => tiers.indexOf(n.difficulty);
+for (const list of byTopic.values()) list.sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title));
+
+const titles = new Map<string, string>();
+for (const e of await getCollection('docs', (e) => /^(vi\/)?(topics|practice\/ladders)\//.test(e.id))) {
+	titles.set(e.id, e.data.title);
+}
+const pageTitle = (id: string, fallback: string) => (lang === 'vi' && titles.get(`vi/${id}`)) || titles.get(id) || fallback;
+const areaLabel = (label: string) => (lang === 'vi' && AREA_VI[label]) || label;
+const notesOf = (a: { topics: string[] }) => a.topics.flatMap((t) => byTopic.get(t) ?? []);
+const slugger = new GithubSlugger();
+const anchor = (label: string) => {
+	slugger.reset();
+	return slugger.slug(areaLabel(label));
+};
+const judgeClass = (judge: string) => judge.toLowerCase().replace(/[^a-z]+/g, '-');
+
+const shown = area ? areas.filter((a) => a.label === area) : [];
+---
+
+{
+	!area && (
+		<table class="notes-counts">
+			<thead>
+				<tr>
+					<th>{S.area}</th>
+					<th>{S.topics}</th>
+					<th>{S.notes}</th>
+					{tiers.map((t) => <th>{S[t]}</th>)}
+				</tr>
+			</thead>
+			<tbody>
+				{areas
+					.filter((a) => notesOf(a).length > 0)
+					.map((a) => {
+						const list = notesOf(a);
+						return (
+							<tr>
+								<td>
+									<a href={`#${anchor(a.label)}`}>{areaLabel(a.label)}</a>
+								</td>
+								<td>{a.topics.filter((t) => byTopic.has(t)).length}</td>
+								<td>{list.length}</td>
+								{tiers.map((t) => <td>{list.filter((n) => n.difficulty === t).length}</td>)}
+							</tr>
+						);
+					})}
+				<tr class="total">
+					<td>{S.total}</td>
+					<td>{byTopic.size}</td>
+					<td>{notes.length}</td>
+					{tiers.map((t) => <td>{notes.filter((n) => n.difficulty === t).length}</td>)}
+				</tr>
+			</tbody>
+		</table>
+	)
+}
+{
+	shown.map((a) => (
+		<table class="notes-area">
+			<thead>
+				<tr>
+					<th>{S.note}</th>
+					<th>{S.source}</th>
+					<th>{S.tier}</th>
+				</tr>
+			</thead>
+			{a.topics
+				.filter((t) => byTopic.has(t))
+				.map((t) => {
+					const list = byTopic.get(t)!;
+					return (
+						<tbody>
+							<tr class="topic">
+								<th colspan="3" scope="colgroup">
+									<a href={href(t)}>{pageTitle(t, t)}</a>
+									<span class="meta">
+										{' · '}
+										<a href={href(list[0].ladder_path)}>{S.ladder}</a>
+										{' · '}
+										{list.length}
+									</span>
+								</th>
+							</tr>
+							{list.map((n) => (
+								<tr>
+									<td>
+										<a href={href(n.note_path)}>{pageTitle(n.note_path, n.title)}</a>
+									</td>
+									<td>
+										<a
+											class={`judge ${judgeClass(n.judge)}`}
+											href={n.judge_url}
+											rel="noopener"
+											title={`${S.open} ${n.judge}`}
+										>
+											{n.judge}
+										</a>
+									</td>
+									<td>
+										<span class={`tier ${n.difficulty}`}>{S[n.difficulty]}</span>
+									</td>
+								</tr>
+							))}
+						</tbody>
+					);
+				})}
+		</table>
+	))
+}
+
+<style>
+	table {
+		font-size: var(--sl-text-sm);
+	}
+	.notes-counts td:not(:first-child),
+	.notes-counts th:not(:first-child) {
+		text-align: right;
+	}
+	.notes-counts .total td {
+		font-weight: 600;
+	}
+	.notes-area td:nth-child(2),
+	.notes-area td:nth-child(3),
+	.notes-area th:nth-child(2),
+	.notes-area th:nth-child(3) {
+		width: 1%;
+		white-space: nowrap;
+	}
+	.topic th {
+		background: var(--sl-color-gray-6);
+		font-weight: 600;
+		text-align: left;
+	}
+	.topic .meta {
+		font-weight: 400;
+		color: var(--sl-color-gray-3);
+	}
+	.judge {
+		display: inline-block;
+		min-width: 4.5rem;
+		text-align: center;
+		font-size: var(--sl-text-xs);
+		font-weight: 600;
+		border-radius: 0.3rem;
+		padding: 0.05rem 0.4rem;
+		background: var(--sl-color-gray-5);
+		color: var(--sl-color-white);
+		text-decoration: none;
+	}
+	.judge:hover {
+		text-decoration: underline;
+	}
+	/* same judge colors as ProblemList */
+	.judge.cses {
+		background: #2f6fb3;
+		color: #fff;
+	}
+	.judge.vnoj,
+	.judge.vn-spoj,
+	.judge.vnoi {
+		background: #c0392b;
+		color: #fff;
+	}
+	.judge.codeforces {
+		background: #1873ad;
+		color: #fff;
+	}
+	.judge.atcoder {
+		background: #222;
+		color: #fff;
+	}
+	.judge.library-checker {
+		background: #5b6b7f;
+		color: #fff;
+	}
+	.tier {
+		display: inline-block;
+		font-size: var(--sl-text-xs);
+		border-radius: 0.3rem;
+		padding: 0 0.4rem;
+		border: 1px solid var(--sl-color-gray-4);
+		color: var(--sl-color-gray-2);
+	}
+	.tier.medium {
+		border-style: dashed;
+	}
+	.tier.hard {
+		border-width: 2px;
+		font-weight: 600;
+	}
+</style>
