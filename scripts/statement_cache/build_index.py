@@ -10,6 +10,7 @@ import datetime
 import json
 import pathlib
 import re
+import sys
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 S = REPO / "statements"
@@ -35,6 +36,9 @@ HOW = {
     "qoj": "statement PDF read through Claude in Chrome (QOJ blocks scripts), transcribed into pdf.md",
     "codejam": "statement PDF from google/coding-competitions-archive, transcribed into pdf.md",
     "icpc": "problem-set PDF (Wayback Machine copy), the one problem transcribed into pdf.md",
+    "dmoj": "Claude in Chrome, raw page via fetch() (~...~ TeX), save.py (urllib gets 403)",
+    "lqdoj": "Claude in Chrome, raw page via fetch() (\\(...\\) TeX), save.py (urllib gets 403)",
+    "lightoj": "direct HTTP (urllib), statement element without page chrome, samples as <pre>",
 }
 
 # url patterns -> (judge, id) so site pages can be matched to folders
@@ -82,12 +86,18 @@ def refs():
 
 def main():
     used = refs()
+    # pages by (judge, id) through scripts/consistency/problem_refs.py (covers URL forms refs() misses, e.g. UVa problem=)
+    sys.path.insert(0, str(REPO / "scripts/consistency"))
+    from problem_refs import DOCS as _D, pid as pid_of, problem_links
+    by_problem = {}
+    for page, _l, _u, k in problem_links([p for p in _D.rglob("*.mdx") if "/vi/" not in str(p)]):
+        by_problem.setdefault(k, set()).add(page.split("web/src/content/docs/", 1)[1])
     entries = []
     for d in sorted(x for x in S.glob("*/*") if x.is_dir()):
         judge, pid = d.parent.name, d.name
         md = d / "statement.md"
         head = md.read_text(errors="replace")[:4000] if md.exists() else ""
-        src = re.match(r"<!-- source: (\S+) -->", head)
+        src = re.match(r"<!-- source: (\S+)", head)
         title = re.search(r"^# (.+)$", head, re.M)
         files = sorted(f.name for f in d.iterdir() if f.is_file()) + sorted(
             f"{s.name}/ ({sum(1 for x in s.rglob('*') if x.is_file())} files)" for s in d.iterdir() if s.is_dir())
@@ -105,7 +115,9 @@ def main():
         if judge == "vnoj-saved":
             how = "saved by the teacher"
         when = datetime.datetime.fromtimestamp(max(f.stat().st_mtime for f in d.rglob("*"))).strftime("%Y-%m-%d")
-        pages = sorted(used.get((judge, pid.lower()), set()))
+        pages = used.get((judge, pid.lower()), set())
+        k = pid_of(src.group(1)) if src else None
+        pages = sorted(pages | (by_problem.get(k, set()) if k else set()))
         entries.append({"judge": judge, "id": pid, "title": title.group(1).strip() if title else "",
                         "source": src.group(1) if src else "", "path": str(d.relative_to(REPO)), "files": files,
                         "how": how, "saved": when, "pages": pages})

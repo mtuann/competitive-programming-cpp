@@ -73,3 +73,12 @@ A statement is only "saved" when it reads well, so do these steps right after ea
 3. Pictures: write `images.json` (formulas as TeX, figures described).
 4. Run `node scripts/statement_cache/katex_check.mjs statements/<judge>/<id>/`. It must report 0 problems.
 5. Run `python3 -I scripts/statement_cache/build_index.py`.
+
+Notes on the steps:
+- Every saved statement goes through them, including hand copies and Markdown-source judges (Luogu, Library Checker,
+  LOJ, CodeChef, HackerRank): html2md applies their texfix.json to statement.md (an entry already applied is skipped).
+  Re-run html2md after a re-fetch with fetch_judges.py / fetch_more.py, which rewrites statement.md.
+- The plain_math pass also joins a formula with plain arithmetic next to it (`$n$ - 1` -> `$n - 1$`,
+  `3·$10^5$` -> `$3 \cdot 10^5$`) and turns `\(...\)` (LQDOJ, MathJax) into `$...$`.
+- The scan does not see plain single-letter variables in prose ("N bạn nữ", "ai và bi"): read the statement once and
+  wrap them in `$...$` through texfix.json (or pdf.md), wording unchanged. Samples go in ``` blocks.

@@ -6,7 +6,7 @@ Usage: python3 -I scripts/statement_cache/html2md.py statements/<judge>/<id> [..
 The HTML is untrusted web data: it is only parsed (stdlib html.parser) and
 written back as text, never executed. Wording is kept as on the page; only the
 markup changes:
-  - MathJax <script type="math/tex"> and VNOJ ~...~ become $...$ / $$...$$
+  - MathJax <script type="math/tex">, VNOJ ~...~ and \\(...\\) become $...$ / $$...$$
   - paragraphs, lists, tables and headings become Markdown blocks, so line
     wraps of the source HTML disappear
   - Codeforces header lines read "time limit per test: 1 second"
@@ -390,6 +390,14 @@ def _plain_line(line):
     t = _POW.sub(lambda m: form((m.group(1) + (r" \times " if m.group(2) == "×" else r" \cdot ") if m.group(1) else "")
                                 + f"{m.group(3)}^{{{m.group(4)}}}" + (m.group(5) or "")), t)
     t = _CHAIN.sub(lambda m: form(_chain_tex(m.group(0), forms)), t)
+    # a formula glued to plain arithmetic: "$n$ - 1" -> "$n - 1$", "($i$ + 1)" -> "($i + 1$)", "3·$10^5$" -> "$3 \cdot 10^5$"
+    for _ in range(2):
+        t = re.sub(rf"({_F})[ ]?([-+])[ ]?(\d+)(?![\w.,]\d|\w)",
+                   lambda m: form(f"{forms[ord(m.group(1)) - _F0]} {m.group(2)} {m.group(3)}"), t)
+        t = re.sub(rf"(?<![\w.,])(\d+(?:\.\d+)?)[ ]?([·×])[ ]?({_F})",
+                   lambda m: form(f"{m.group(1)} {'\\times' if m.group(2) == '×' else '\\cdot'} {forms[ord(m.group(3)) - _F0]}"), t)
+        t = re.sub(rf"({_F})[ ]?([·×])[ ]?(\d+)(?![\w.,]\d|\w)",
+                   lambda m: form(f"{forms[ord(m.group(1)) - _F0]} {'\\times' if m.group(2) == '×' else '\\cdot'} {m.group(3)}"), t)
     t = re.sub(_F, lambda m: "$" + forms[ord(m.group(0)) - _F0] + "$", t)
     return re.sub("[\U00100000-\U0010FFFD]", lambda m: prot[ord(m.group(0)) - _O0], t)
 
@@ -473,6 +481,7 @@ def tidy(md):
         p = re.sub(r"\$\$\$\$\$\$(.+?)\$\$\$\$\$\$", r"\n$$\1$$\n", parts[i], flags=re.S)  # Codeforces raw display TeX
         p = re.sub(r"\$\$\$(.+?)\$\$\$", r"$\1$", p, flags=re.S)                   # Codeforces raw inline TeX
         p = re.sub(r"(\$[^$\n]+\$)|~([^~\n]+)~", lambda m: m.group(1) or f"${m.group(2)}$", p)   # ~ inside TeX is a space
+        p = re.sub(r"\\\((.+?)\\\)", lambda m: f"${m.group(1).strip()}$", p)    # LQDOJ / MathJax \(...\) inline TeX
         # text-mode macros: a bare _ is fine for MathJax but an error for KaTeX (USACO \texttt{gen_string})
         p = re.sub(r"\\(texttt|text|textrm|textbf|textit)\{([^{}]*)\}",
                    lambda m: "\\" + m.group(1) + "{" + re.sub(r"(?<!\\)_", r"\\_", m.group(2)) + "}", p)
@@ -506,7 +515,23 @@ def convert(folder):
         (folder / "statement.md").write_text(md)
         return f"{folder.relative_to(REPO)}: {len(md)} chars (from pdf.md)"
     if not src.exists():
-        return f"{folder}: no statement.html, skipped"
+        # Markdown-source statements (Luogu / Library Checker / LOJ / CodeChef JSON, HackerRank API, hand copies):
+        # statement.md is the source; only texfix.json is applied (an entry whose "to" is already there is skipped)
+        md_path = folder / "statement.md"
+        if not md_path.exists() or not (folder / "texfix.json").exists():
+            return f"{folder}: no statement.html, skipped"
+        md = md_path.read_text()
+        fixes = [fx for fx in json.loads((folder / "texfix.json").read_text()) if fx["from"] in md or fx["to"] not in md]
+        if fixes:
+            parts = re.split(r"(```.*?```)", md, flags=re.S)
+            for fx in fixes:
+                if not any(fx["from"] in q for q in parts[::2]):
+                    print(f"  texfix: not found in {folder.name}: {fx['from'][:60]!r}", file=sys.stderr)
+                    continue
+                parts = [q if k % 2 else q.replace(fx["from"], fx["to"]) for k, q in enumerate(parts)]
+            md = "".join(parts)
+            md_path.write_text(md)
+        return f"{folder.relative_to(REPO)}: texfix applied to the Markdown source ({len(fixes)} entries)"
     raw = src.read_text()
     m = re.match(r"<!-- source: (\S+) -->", raw)
     source = m.group(1) if m else "?"
@@ -536,7 +561,7 @@ def convert(folder):
 if __name__ == "__main__":
     args = sys.argv[1:]
     if args == ["--all"]:
-        args = sorted({str(p.parent) for pat in ("*/*/statement.html", "*/*/pdf.md")
+        args = sorted({str(p.parent) for pat in ("*/*/statement.html", "*/*/pdf.md", "*/*/texfix.json")
                        for p in (REPO / "statements").glob(pat)})
         # HackerRank: statement.md comes from the API's Markdown (fetch_more.py); its HTML has math as SVG only
         args = [a for a in args if "/hackerrank/" not in a]
