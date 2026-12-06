@@ -1,7 +1,7 @@
 // Problem: Minimum Cost Pairs
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/3402
-// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/heaps-and-ordered-sets/minimumcostpairs/
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/greedy/greedy-foundations/minimumcostpairs/
 // n numbers; a pair (a, b) costs |a - b|; for every k = 1..floor(n/2) print the minimum total cost of k disjoint pairs.
 // Limits: 2 <= n <= 2e5, 1 <= x_i <= 1e9.
 // Sort: some optimal k pairs are k neighbors in sorted order (uncross and shrink pairs), so the answer is the minimum sum

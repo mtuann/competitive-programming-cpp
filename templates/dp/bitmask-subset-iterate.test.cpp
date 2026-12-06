@@ -96,7 +96,7 @@ int main() {
     // CSES 1690 sample: 2 routes.
     {
         vector<vector<int>> cnt(4, vector<int>(4, 0));
-        int edges[][2] = {{1, 2}, {1, 2}, {2, 3}, {3, 4}, {1, 3}, {1, 4}};
+        int edges[][2] = {{1, 2}, {1, 3}, {2, 3}, {3, 2}, {2, 4}, {3, 4}};
         for (auto &e : edges) cnt[e[0] - 1][e[1] - 1]++;
         assert(hamiltonian_paths(cnt, 0)[15][3] == 2);
     }

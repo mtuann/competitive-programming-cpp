@@ -1,7 +1,7 @@
 // Problem: New Roads Queries
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/2101
-// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/offline-tricks/newroadsqueries/
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/parallel-binary-search/newroadsqueries/
 // Idea: parallel binary search. "a and b are connected after day t" is monotone in t, so every query has a
 // first good day in [0, m] or never (m + 1). All queries keep an interval (lo, hi] and are binary-searched
 // together: each round sorts the open queries by mid (counting sort), rebuilds the DSU from day 0, adds the roads

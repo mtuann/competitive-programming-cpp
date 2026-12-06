@@ -9,8 +9,8 @@
 //          string spelled from the root to the bottom of v), order (preorder, children in alphabetical
 //          order, terminator first), leaves[v] (suffixes of the text below v), first[v] (smallest start
 //          below v); locate(p), first_position(p), count(p), distinct_substrings(), suffix_array().
-// Complexity: build O(n * SIGMA) time and memory (the fixed child array), at most 2n nodes for the
-//             n + 1 characters of text + '{'; locate O(|p|).
+// Complexity: build O(n * SIGMA) time and memory (the fixed child array), at most 2n + 1 nodes (root
+//             included) for the n + 1 characters of text + '{'; locate O(|p|).
 // Main trap: a pattern can end in the middle of an edge; the answer is the node BELOW that point.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/strings/suffix-tree/

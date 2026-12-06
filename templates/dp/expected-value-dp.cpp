@@ -12,7 +12,7 @@
 // Main trap: taking the min over actions before solving each action's self-loop, or dropping the self-loop term.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/expected-value-dp/
-//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/probability/roulettes/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/expected-value-dp/roulettes/
 
 #include <algorithm>
 #include <iomanip>

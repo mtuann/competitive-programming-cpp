@@ -33,7 +33,7 @@ int main(int argc, char **argv) {
         switch (seed) {
             case 1: print(2, {{1, 2}}); break;                                        // 1: the direct flight
             case 2: print(2, {{2, 1}}); break;                                        // 0: wrong direction
-            case 3: print(4, {{1, 2}, {1, 2}, {2, 3}, {3, 4}, {1, 3}, {1, 4}}); break; // CSES sample: 2
+            case 3: print(4, {{1, 2}, {1, 3}, {2, 3}, {3, 2}, {2, 4}, {3, 4}}); break; // CSES sample: 2
             case 4: print(4, {{1, 2}, {1, 2}, {1, 3}, {2, 3}, {3, 2}, {2, 4}, {3, 4}, {1, 4}, {4, 3}}); break;  // page: 3
             case 5: print(8, complete(8, 1)); break;                                  // every order: 6! = 720
             case 6: { Edges e = complete(5, 1); for (auto x : complete(5, 1)) e.push_back(x); print(5, e); break; }  // 3! * 2^4 = 96

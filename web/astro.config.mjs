@@ -172,6 +172,13 @@ const MOVED_PAGES = {
 	'practice/ladders/graphs/matching/qbflower': 'practice/ladders/graphs/general-matching/qbflower',
 	'practice/ladders/graphs/trees/vmwtree': 'practice/ladders/graphs/hld/vmwtree',
 	'practice/ladders/graphs/flow/mincost': 'practice/ladders/graphs/min-cost-flow/mincost',
+	// Notes moved to the topic whose ladder lists them after the page splits (notes recheck, 2026-12-06).
+	'practice/ladders/graphs/trees/p2290': 'practice/ladders/combinatorics/prufer-code/p2290',
+	'practice/ladders/graphs/trees/prufercode': 'practice/ladders/combinatorics/prufer-code/prufercode',
+	'practice/ladders/graphs/shortest-paths/layout': 'practice/ladders/graphs/difference-constraints/layout',
+	'practice/ladders/math/probability/roulettes': 'practice/ladders/dp/expected-value-dp/roulettes',
+	'practice/ladders/data-structures/heaps-and-ordered-sets/minimumcostpairs': 'practice/ladders/greedy/greedy-foundations/minimumcostpairs',
+	'practice/ladders/data-structures/offline-tricks/newroadsqueries': 'practice/ladders/data-structures/parallel-binary-search/newroadsqueries',
 	// The Sliding Window And Window DP ladder was merged into the Two Pointers ladder; TFIELD moved with it.
 	'practice/ladders/dp/sliding-window': 'practice/ladders/foundations/two-pointers',
 	'docs/topic-maps/dp/sliding-window': finderTopic('foundations/two-pointers'),

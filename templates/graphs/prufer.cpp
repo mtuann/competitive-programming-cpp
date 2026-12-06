@@ -12,7 +12,7 @@
 // Demo output: the n - 1 edges "a b" of the tree, one per line.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/combinatorics/prufer-code/
-//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/trees/prufercode/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/combinatorics/prufer-code/prufercode/
 
 #include <functional>
 #include <iostream>

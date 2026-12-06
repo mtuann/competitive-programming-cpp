@@ -1,7 +1,7 @@
 // Problem: Roulettes (ABC314 E)
 // Judge: AtCoder
 // Source URL: https://atcoder.jp/contests/abc314/tasks/abc314_e
-// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/probability/roulettes/
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/expected-value-dp/roulettes/
 // Idea: E[x] = minimum expected payment with x points (x = M means done, E[M] = 0). Every play adds a non-negative
 //       number of points, so the states form a DAG plus self-loops (the zero outcomes). For wheel i with z_i zero
 //       outcomes, E[x] = C_i + (z_i E[x] + sum of E[x + S] over S > 0) / P_i; move the z_i term to the left:

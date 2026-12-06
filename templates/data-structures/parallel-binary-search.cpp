@@ -14,7 +14,7 @@
 // Demo: CSES 2101 New Roads Queries on its sample (prints 2 -1 4).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/parallel-binary-search/
-//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/offline-tricks/newroadsqueries/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/parallel-binary-search/newroadsqueries/
 
 #include <algorithm>
 #include <iostream>

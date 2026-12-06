@@ -1,7 +1,7 @@
 // Problem: New Roads Queries
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/2101
-// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/offline-tricks/newroadsqueries/
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/parallel-binary-search/newroadsqueries/
 // Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/kruskal-reconstruction-tree/
 // Idea: Kruskal reconstruction tree, answered online. Road t gets weight t, so the roads already come sorted by
 // weight. A road that joins two components creates a new node with value t whose children are the two roots.

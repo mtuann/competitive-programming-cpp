@@ -14,7 +14,7 @@
 // Demo output: one solution x_1 .. x_n (any solution is accepted), or NO.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/difference-constraints/
-//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/shortest-paths/layout/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/difference-constraints/layout/
 
 #include <iostream>
 #include <limits>
