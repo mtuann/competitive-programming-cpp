@@ -703,7 +703,7 @@ export const trees: Record<string, DecisionTreeSpec> = {
 							},
 							{
 								a: t('A numeric budget or total is moderate', 'Một ngân sách hay tổng số có giá trị vừa phải'),
-								to: { topics: ['advanced/complexity-and-hardness'], note: t('Pseudo-polynomial DP over the budget.', 'QHĐ giả đa thức theo ngân sách.') },
+								to: { topics: ['advanced/complexity-and-hardness'], note: t('Pseudo-polynomial DP over the budget.', 'DP giả đa thức theo ngân sách.') },
 							},
 							{
 								a: t('Nothing is small', 'Không có gì nhỏ'),

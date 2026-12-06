@@ -1,9 +1,9 @@
-// Test generator for VNOJ MTREECOL / POJ 2054 Color a Tree (1 <= n <= 1000, 1 <= C_i <= 1000).
+// Test generator for VNOJ MTREECOL / POJ 2054 Color a Tree (1 <= n <= 1000, 1 <= C_i <= 500).
 // Input: several test cases "n root", the n weights, n - 1 lines "u v" (u is the parent of v), then "0 0".
 // Usage: ./gen <seed> [small|edge|max]   (default small).
 //   small  1 to 3 test cases, n <= 9, random labels and root, weights 1..10 (many ties)
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
-//   max    3 test cases of n = 1000, weights up to 1000; shape by seed % 3: 0 random tree,
+//   max    3 test cases of n = 1000, weights up to 500; shape by seed % 3: 0 random tree,
 //          1 a chain (one order only), 2 a star around the root
 // Edge cases:
 //   1. n = 1
@@ -12,7 +12,7 @@
 //   4. a star with distinct weights (sort the leaves by weight, largest first)
 //   5. a light child hiding a heavy grandchild (beats "heaviest available node first")
 //   6. all weights equal
-//   7. maximal weights 1000 on a chain of 15 (largest small answer)
+//   7. maximal weights 500 on a chain of 15 (largest small answer)
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
@@ -55,7 +55,7 @@ bool edge(int c) {
         case 5: print_case(4, 1, {0, 1, 1, 2, 100}, {0, 0, 1, 1, 2}); break;
         case 6: print_case(6, 2, {0, 5, 5, 5, 5, 5, 5}, {0, 2, 0, 2, 1, 1, 4}); break;
         case 7: {
-            vector<int> w(16, 1000), par(16, 0);
+            vector<int> w(16, 500), par(16, 0);
             for (int v = 2; v <= 15; ++v) par[v] = v - 1;
             print_case(15, 1, w, par);
             break;
@@ -73,7 +73,7 @@ int main(int argc, char **argv) {
     ios::sync_with_stdio(false);
     if (mode == "edge") return edge((int)seed) ? 0 : 3;
     if (mode == "max") {
-        for (int t = 0; t < 3; ++t) random_case(1000, 1000, seed % 3);
+        for (int t = 0; t < 3; ++t) random_case(1000, 500, seed % 3);
     } else {
         int tests = rnd(1, 3);
         for (int t = 0; t < tests; ++t) random_case(rnd(1, 9), 10, 0);

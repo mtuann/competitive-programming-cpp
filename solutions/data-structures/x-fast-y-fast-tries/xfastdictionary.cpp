@@ -1,6 +1,6 @@
 // Problem: X-Fast Dictionary
 // Judge: Repo benchmark
-// Source URL: https://opendatastructures.org/ods-cpp/13_2_Searching_in_Doubly_Lo.html
+// Source URL: https://opendatastructures.org/newhtml/ods/latex/integers.html
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/x-fast-y-fast-tries/xfastdictionary/
 // Input: q (1 <= q <= 2e5), then q lines "op x" with 0 <= x < 2^31: "+ x" insert, "- x" erase,
 // "? x" print 1 / 0 for membership, "< x" largest key < x, "> x" smallest key > x (-1 if none).

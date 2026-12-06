@@ -3,7 +3,7 @@
 // Usage: ./gen <seed> [small|edge|max]   (default small).
 //   small  T <= 3, n <= 5, a_i <= 36, k <= 72 (half of the k are taken from products/gcds of inputs)
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
-//   max    T = 3, n = 5e4, a_i and k near 1e12 with shared prime powers (answers YES and NO)
+//   max    T = 5, n = 5e4, a_i and k near 1e12 with shared prime powers (answers YES and NO)
 // Edge cases:
 //   1. k = 1 with gcd of all = 1 (YES) and with gcd of all = 2 (NO)
 //   2. k equals an input value (YES with no operation)
@@ -56,7 +56,7 @@ int main(int argc, char **argv) {
     vector<Test> ts;
     if (mode == "max") {
         const long long base[] = {2LL * 2 * 3 * 5 * 7 * 11 * 13, 999983LL, 1000003LL};
-        for (int t = 0; t < 3; ++t) {
+        for (int t = 0; t < 5; ++t) {
             Test x;
             for (int i = 0; i < 50000; ++i) x.a.push_back(base[t % 3] * rnd(1, 900000));
             x.k = t == 0 ? x.a[0] : base[t % 3] * rnd(1, 900000);

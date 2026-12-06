@@ -440,7 +440,7 @@ export const messages: Messages = {
 		set: 'Cập nhật: w[{v}] = {old} thành {x}. Chỉ M_{v} thay đổi trực tiếp: g1[{v}] = {a} thành {b}.',
 		chain: 'Chuỗi {chain} (đỉnh đầu {h}): cập nhật lá của {v} trong cây phân đoạn rồi nhân lại cả chuỗi: f({h}) từ ({o0}, {o1}) thành ({n0}, {n1}).',
 		patch: '{h} là con nhẹ của {p}: sửa tổng nhẹ của {p} theo phần chênh lệch, g0 += {d0} ({a0} → {b0}), g1 += {d1} ({a1} → {b1}). Rồi đi tiếp lên chuỗi chứa {p}.',
-		answer: 'Đã tới chuỗi gốc: đáp án sau khi đặt w[{v}] = {x} là {ans} (QHĐ thường tính lại từ đầu cũng cho {brute}).',
+		answer: 'Đã tới chuỗi gốc: đáp án sau khi đặt w[{v}] = {x} là {ans} (DP thường tính lại từ đầu cũng cho {brute}).',
 	},
 };
 

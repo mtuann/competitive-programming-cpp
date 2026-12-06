@@ -24,7 +24,7 @@ export function overview(lang: Lang, target = 3): ApFrame {
 		],
 		legend: [
 			{ mark: 'range', label: lang === 'en' ? 'the block of the answer: 2! = 2 ranks' : 'khối chứa đáp án: 2! = 2 hạng' },
-			{ mark: 'done', label: lang === 'en' ? 'rank 3 = 2·2! + 1·1!' : 'hạng 3 = 2·2! + 1·1!' },
+			{ mark: 'done', label: lang === 'en' ? 'rank 3 = 1·2! + 1·1!' : 'hạng 3 = 1·2! + 1·1!' },
 		],
 	};
 }

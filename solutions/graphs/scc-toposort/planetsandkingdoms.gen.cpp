@@ -1,4 +1,5 @@
-// Test generator for CSES 1683 Planets and Kingdoms (1 <= n <= 10^5, 1 <= m <= 2 * 10^5, a != b).
+// Test generator for CSES 1683 Planets and Kingdoms (1 <= n <= 10^5, 1 <= m <= 2 * 10^5; random tests use
+// a != b, edge case 9 has self-loops, which the statement does not exclude).
 // Usage: ./gen <seed> [small|edge|max]   (default small). Prints n m, then m teleporters "a b" (a -> b).
 //   small  n <= 9, m <= 14, random edges
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
@@ -13,6 +14,7 @@
 //   6. two cycles joined one way, ids interleaved: 1 -> 3 -> 1, 2 -> 4 -> 2, 3 -> 2
 //   7. a figure eight: 1 -> 2 -> 3 -> 1 and 3 -> 4 -> 5 -> 3 (one kingdom through a shared planet)
 //   8. no edges, n = 4 (four kingdoms)
+//   9. self-loops 1 -> 1 and 3 -> 3 (not excluded by the statement) next to the 2-cycle 1 <-> 2: two kingdoms
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
@@ -41,6 +43,7 @@ bool edge(int c) {
         case 6: print(4, {{1, 3}, {3, 1}, {2, 4}, {4, 2}, {3, 2}}); return true;
         case 7: print(5, {{1, 2}, {2, 3}, {3, 1}, {3, 4}, {4, 5}, {5, 3}}); return true;
         case 8: print(4, {}); return true;
+        case 9: print(3, {{1, 1}, {1, 2}, {2, 1}, {3, 3}}); return true;
     }
     return false;
 }

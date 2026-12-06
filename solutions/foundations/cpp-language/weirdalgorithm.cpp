@@ -1,3 +1,10 @@
+// Problem: Weird Algorithm
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1068
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/cpp-language/weirdalgorithm/
+// Idea: simulate the rule (halve an even n, replace an odd n by 3n + 1) and print every value up to 1.
+// Values reach about 5.7e10 for n <= 1e6 (n = 704511): long long.
+
 #include <iostream>
 
 using namespace std;

@@ -1,4 +1,4 @@
-// Problem: Sonya and Problem Wihtout a Legend
+// Problem: Sonya and Problem Without a Legend
 // Judge: Codeforces 713C
 // Source URL: https://codeforces.com/problemset/problem/713/C
 // Topic: slope trick, prefix minimum + |x - a| (isotonic regression)

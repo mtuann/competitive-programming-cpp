@@ -6,7 +6,7 @@
 //          3 disjoint alphabets except one shared letter (LCS length 1; the empty answer is edge case 1)
 // Edge cases:
 //   1. a z (empty LCS, the answer line is empty)   2. a a (1)
-//   3. sample axyb abyxb (axb or ayb)              4. sample aa xayaa (aa)
+//   3. sample axyb abyxb (axb or ayb)              4. like sample 2, aa xayaa (aa)
 //   5. sample abracadabra avadakedavra (7)         6. equal strings abcabc abcabc
 //   7. reversed abcd dcba (any single letter)      8. one letter vs ten: b aaaaaaaaab
 #include <cstdlib>

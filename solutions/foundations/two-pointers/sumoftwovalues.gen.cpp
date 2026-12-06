@@ -1,7 +1,7 @@
 // Test generator for CSES 1640 Sum of Two Values (n <= 2e5, 1 <= x, a_i <= 1e9).
 // Usage: ./gen <seed> [small|edge|max]   (default small). Prints "n x", then a_1 .. a_n.
 //   small  n <= 8 with values 1..10 (duplicates: x = 2v with v once must be IMPOSSIBLE, twice must be
-//          found); one test in five mixes values near 1e9 (a_i + a_j overflows int) with x near 1e9
+//          found); one test in five mixes values near 1e9 (a_i + a_j up to 2e9, just below INT_MAX) with x near 1e9
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
 //   max    n = 2e5; shape by seed % 3: 0 random values and x, 1 even values with odd x (IMPOSSIBLE,
 //          the full scan), 2 the only pair is the two middle values of the sorted order
@@ -9,7 +9,7 @@
 //   1. n = 1 (IMPOSSIBLE)
 //   2. n = 2, x = 2v with v twice (1 2)
 //   3. x = 2v with v only once (IMPOSSIBLE)
-//   4. values near 1e9 plus one pair summing to x = 1e9: a_i + a_j = 2e9 overflows int
+//   4. values near 1e9 plus one pair summing to x = 1e9: a_i + a_j up to 2e9, just below INT_MAX = 2147483647
 //   5. the answer uses the first and the last position
 //   6. no pair at all (IMPOSSIBLE)
 //   7. x smaller than every value (IMPOSSIBLE)

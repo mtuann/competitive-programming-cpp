@@ -3,7 +3,7 @@
 // opt 2 "p" (erase position p), opt 3 "l r" (reverse), opt 4 "l r" (sum); every argument is XORed with the last answer.
 // |x| < 1e6, n <= 2e5. The generator writes the real operations, simulating the answers to encode them.
 // Edge cases (./gen k edge, k = 1..9; exit code 3 after the last):
-//   1  the sample (as remembered; see the note)          2  n = 2: insert into the empty version, then a sum
+//   1  the official sample (matches Luogu, 2026-12-05)      2  n = 2: insert into the empty version, then a sum
 //   3  negative values: negative answers XORed in       4  inserts at the front (p = 0) and at the end (p = size)
 //   5  reverse the whole sequence, length-1 ranges, the same range twice
 //   6  branching: reversals of OLD versions, then sums on the old versions (they must not change)

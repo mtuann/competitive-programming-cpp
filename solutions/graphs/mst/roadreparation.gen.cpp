@@ -1,5 +1,5 @@
 // Test generator for CSES 1675 Road Reparation (1 <= n <= 1e5, 1 <= m <= 2e5, two-way roads a b c, 1 <= c <= 1e9;
-// self-loops and parallel roads are not excluded by the statement, so the generator uses them too).
+// the statement promises no self-loops and at most one road per pair; the generator still adds some, a harmless superset).
 // Usage: ./gen <seed> [small|edge|max]   (default small). Prints "n m" and m lines "a b c".
 //   small  n <= 7, m <= 12; a random spanning tree plus random roads (or, one time in four, random roads only, often
 //          disconnected); costs 1..5 (many ties) or 1..1e9

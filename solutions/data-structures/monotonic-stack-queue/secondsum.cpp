@@ -1,12 +1,14 @@
 // Problem: Second Sum (ABC140 E)
 // Judge: AtCoder
 // Source URL: https://atcoder.jp/contests/abc140/tasks/abc140_e
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/monotonic-stack-queue/secondsum/
 // Topic: contribution counting with a doubly linked list (the k-th neighbor generalization, k = 2)
 // Idea: visit the values from
 // the smallest up and delete each position after it is counted. When value v is visited, the positions
 // still in the list hold exactly the values larger than v, so its two nearest neighbors on each side
 // (l1, l2 to the left, r1, r2 to the right) are read in O(1). v is the second largest of [L, R] exactly
 // when the range contains one larger value: L in (l2, l1] and R in [p, r1), or L in (l1, p] and R in [r1, r2).
+// Complexity: O(N) time and memory.
 #include <iostream>
 #include <vector>
 

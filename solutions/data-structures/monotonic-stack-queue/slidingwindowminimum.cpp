@@ -1,9 +1,11 @@
 // Problem: Sliding Window Minimum
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/3221
-// Topic: monotonic deque, sliding window, generated stream
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/monotonic-stack-queue/slidingwindowminimum/
+// Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/monotonic-stack-queue/
 // Idea: generate the sequence online, maintain a deque of increasing candidates,
 // and xor the minimum of each full window.
+// Complexity: O(n) time, O(k) memory (the array is never stored).
 
 #include <deque>
 #include <iostream>

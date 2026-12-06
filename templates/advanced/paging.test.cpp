@@ -55,7 +55,7 @@ int main() {
     assert(belady_faults(classic, 3) == 7 && lru_faults(classic, 3) == 10);
     assert(belady_faults(classic, 4) == 6 && lru_faults(classic, 4) == 8);
     assert(belady_faults({}, 2) == 0 && lru_faults({7}, 1) == 1);
-    assert(belady_faults({1, 2, 2, 1}, 1) == 3 && belady_faults({1, 2, 3, 1}, 2) == 3);  // Codeforces 802A samples
+    assert(belady_faults({1, 2, 2, 1}, 1) == 3 && belady_faults({1, 2, 3, 1}, 2) == 3);  // Codeforces 802A1 samples
 
     // 1-2. random sequences against the exhaustive optimum
     for (int it = 0; it < 6000; ++it) {

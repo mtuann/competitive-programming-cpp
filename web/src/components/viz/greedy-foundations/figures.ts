@@ -212,7 +212,7 @@ export const chooser: DecisionTreeSpec = {
 			},
 			{
 				a: { en: 'A small counterexample breaks every rule you try', vi: 'Một phản ví dụ nhỏ phá mọi quy tắc bạn thử' },
-				to: { topics: ['dp/foundations', 'dp/knapsack-family'], note: { en: 'the greedy choice fails: DP', vi: 'lựa chọn tham lam thất bại: QHĐ' } },
+				to: { topics: ['dp/foundations', 'dp/knapsack-family'], note: { en: 'the greedy choice fails: DP', vi: 'lựa chọn tham lam thất bại: DP' } },
 			},
 		],
 	},

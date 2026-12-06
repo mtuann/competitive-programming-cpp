@@ -1,3 +1,12 @@
+// Problem: Ferris Wheel (CSES 1090)
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1090
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/sorting/ferriswheel/
+// Convention: 0-based sorted vector weights[0..n); left = lightest child not yet placed, right = heaviest.
+// Idea: the heaviest remaining child must ride now; pair it with the lightest one if the two fit
+//       (weights[left] + weights[right] <= x), otherwise it rides alone. One gondola per step.
+// Complexity: O(n log n) for the sort, O(n) for the scan. Pair sums reach 2e9 (still fits in int);
+//       long long is used anyway.
 #include <algorithm>
 #include <iostream>
 #include <vector>

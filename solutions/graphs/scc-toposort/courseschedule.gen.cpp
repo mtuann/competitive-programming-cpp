@@ -1,4 +1,5 @@
-// Test generator for CSES 1679 Course Schedule (1 <= n <= 10^5, 1 <= m <= 2 * 10^5, edges a -> b with a != b).
+// Test generator for CSES 1679 Course Schedule (1 <= n <= 10^5, 1 <= m <= 2 * 10^5, edges a -> b; random tests use
+// a != b, edge case 10 is a self-loop, which the statement does not exclude).
 // Usage: ./gen <seed> [small|edge|max]   (default small). Prints n m, then m edges "a b" (course a before b).
 //   small  n <= 8, m <= 10; even seeds a DAG hidden behind shuffled ids, odd seeds random edges (cycles likely)
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
@@ -14,6 +15,7 @@
 //   7. a chain 5 -> 4 -> 3 -> 2 -> 1
 //   8. a cycle 1 -> 2 -> 3 -> 1 with a tail 3 -> 4 -> 5 and a free part 6 -> 7: IMPOSSIBLE
 //   9. a diamond 1 -> 2, 1 -> 3, 2 -> 4, 3 -> 4 (a vertex with indegree 2)
+//  10. a self-loop 2 -> 2 (the statement does not exclude a = b; "2 before 2" is a cycle): IMPOSSIBLE
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
@@ -43,6 +45,7 @@ bool edge(int c) {
         case 7: print(5, {{5, 4}, {4, 3}, {3, 2}, {2, 1}}); return true;
         case 8: print(7, {{1, 2}, {2, 3}, {3, 1}, {3, 4}, {4, 5}, {6, 7}}); return true;
         case 9: print(4, {{1, 2}, {1, 3}, {2, 4}, {3, 4}}); return true;
+        case 10: print(3, {{1, 2}, {2, 2}, {1, 3}}); return true;
     }
     return false;
 }

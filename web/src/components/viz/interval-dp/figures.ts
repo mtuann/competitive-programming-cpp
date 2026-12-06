@@ -106,7 +106,7 @@ export function counterTrees(lang: Lang): { optimal: MergeTreeNode[]; greedy: Me
 		greedy,
 		optCost,
 		greedyCost,
-		optCaption: lang === 'en' ? `Optimal (interval DP): 6 + 6 + 12 = ${optCost}` : `Tối ưu (QHĐ đoạn): 6 + 6 + 12 = ${optCost}`,
+		optCaption: lang === 'en' ? `Optimal (interval DP): 6 + 6 + 12 = ${optCost}` : `Tối ưu (DP đoạn): 6 + 6 + 12 = ${optCost}`,
 		greedyCaption:
 			lang === 'en'
 				? `Greedy "cheapest pair first" merges 3 + 2 = 5 first (red): 5 + 8 + 12 = ${greedyCost}`

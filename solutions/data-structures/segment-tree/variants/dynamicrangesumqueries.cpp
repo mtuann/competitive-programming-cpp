@@ -1,7 +1,10 @@
 // Problem: Dynamic Range Sum Queries
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/1648
-// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/segment-tree/dynamicrangesumqueries/
+// Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/segment-tree/
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/fenwick-tree/dynamicrangesumqueries/
+// Idea: iterative bottom-up segment tree of sums; "set a[k] = u" overwrites leaf k - 1 and recomputes its
+// ancestors, a sum over 1-based [a, b] is the half-open 0-based query [a - 1, b).
 
 #include <iostream>
 #include <vector>

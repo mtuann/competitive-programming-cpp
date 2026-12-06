@@ -21,7 +21,8 @@
 using namespace std;
 
 struct SplitMixHash {
-    // Sebastiano Vigna's splitmix64 finalizer: every input bit changes about half of the output bits.
+    // splitmix64 finalizer (S. Vigna's C version, constants from D. Stafford's Mix13): every input bit
+    // changes about half of the output bits.
     static uint64_t splitmix64(uint64_t x) {
         x += 0x9e3779b97f4a7c15ULL;
         x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;

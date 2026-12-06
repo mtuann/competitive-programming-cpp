@@ -129,12 +129,12 @@ export const messages: Messages = {
 		answer: 'lo + 1 = hi: λ = {lam} = d_{k}, the largest penalty with count ≥ {k}. k = {k} is among the optima (k = {opt}), so f({k}) = g + λ·k = {g} + {lam}·{k} = {ans}. {probes} probes of an O(n) DP instead of the O(nk) table.',
 	},
 	vi: {
-		table: 'Các điểm (k, f(k)) với k = 0..{M}: f = {f}, hệ số góc {d}. Hệ số góc không bao giờ tăng, nên f lõm. Chúng được vẽ chỉ để quan sát việc tìm kiếm: thuật toán không bao giờ tính chúng (đó là QHĐ O(nk) mà nó tránh). Tìm λ lớn nhất có count ≥ {k} trong [{lo}, {hi}).',
-		up: 'λ = {lam}: QHĐ nới lỏng trả về g = {g} với count {cnt} (đường thẳng hệ số góc {lam} chạm f tại k = {opt}). count ≥ {k}, nên còn tăng phạt được: lo = {lam}. Giờ là [{lo}, {hi}).',
-		upTie: 'λ = {lam}: nhiều k cùng tối ưu (k = {opt}); QHĐ giữ count lớn hơn là {cnt} với g = {g}. count ≥ {k}: lo = {lam}. Giờ là [{lo}, {hi}).',
-		down: 'λ = {lam}: QHĐ nới lỏng trả về g = {g} với count {cnt} (đường thẳng chạm tại k = {opt}). count < {k}: phạt quá cao, hi = {lam}. Giờ là [{lo}, {hi}).',
+		table: 'Các điểm (k, f(k)) với k = 0..{M}: f = {f}, hệ số góc {d}. Hệ số góc không bao giờ tăng, nên f lõm. Chúng được vẽ chỉ để quan sát việc tìm kiếm: thuật toán không bao giờ tính chúng (đó là DP O(nk) mà nó tránh). Tìm λ lớn nhất có count ≥ {k} trong [{lo}, {hi}).',
+		up: 'λ = {lam}: DP nới lỏng trả về g = {g} với count {cnt} (đường thẳng hệ số góc {lam} chạm f tại k = {opt}). count ≥ {k}, nên còn tăng phạt được: lo = {lam}. Giờ là [{lo}, {hi}).',
+		upTie: 'λ = {lam}: nhiều k cùng tối ưu (k = {opt}); DP giữ count lớn hơn là {cnt} với g = {g}. count ≥ {k}: lo = {lam}. Giờ là [{lo}, {hi}).',
+		down: 'λ = {lam}: DP nới lỏng trả về g = {g} với count {cnt} (đường thẳng chạm tại k = {opt}). count < {k}: phạt quá cao, hi = {lam}. Giờ là [{lo}, {hi}).',
 		downTie: 'λ = {lam}: nhiều k cùng tối ưu (k = {opt}); ngay cả count lớn hơn là {cnt} cũng nhỏ hơn {k}: hi = {lam}. Giờ là [{lo}, {hi}).',
-		answer: 'lo + 1 = hi: λ = {lam} = d_{k}, mức phạt lớn nhất có count ≥ {k}. k = {k} nằm trong các điểm tối ưu (k = {opt}), nên f({k}) = g + λ·k = {g} + {lam}·{k} = {ans}. {probes} lần thử một QHĐ O(n) thay cho bảng O(nk).',
+		answer: 'lo + 1 = hi: λ = {lam} = d_{k}, mức phạt lớn nhất có count ≥ {k}. k = {k} nằm trong các điểm tối ưu (k = {opt}), nên f({k}) = g + λ·k = {g} + {lam}·{k} = {ans}. {probes} lần thử một DP O(n) thay cho bảng O(nk).',
 	},
 };
 

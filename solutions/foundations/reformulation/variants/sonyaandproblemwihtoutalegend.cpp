@@ -1,4 +1,4 @@
-// Codeforces 713C - Sonya and Problem Wihtout a Legend: one operation adds or subtracts 1 from one
+// Codeforces 713C - Sonya and Problem Without a Legend: one operation adds or subtracts 1 from one
 // element (values may become 0 or negative). Minimum operations to make a[1..n] strictly increasing.
 // Assumes: a[1..n] read directly (1-based); n <= 3000, 1 <= a_i <= 1e9.
 // Rewrite 1: c strictly increasing integers  <=>  b_i = c_i - i non-decreasing, and

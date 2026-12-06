@@ -2,6 +2,10 @@
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/1163
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/heaps-and-ordered-sets/trafficlights/
+// Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/heaps-and-ordered-sets/
+// Idea: light positions in a set (the new light's neighbors are its predecessor and successor), passage lengths in a
+// multiset: erase ONE copy of the split passage, insert the two halves, print the largest.
+// Complexity: O(n log n) time, O(n) memory.
 
 #include <iostream>
 #include <iterator>

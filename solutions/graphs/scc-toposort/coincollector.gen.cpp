@@ -1,4 +1,5 @@
-// Test generator for CSES 1686 Coin Collector (1 <= n <= 10^5, 1 <= m <= 2 * 10^5, 1 <= k_i <= 10^9, a != b).
+// Test generator for CSES 1686 Coin Collector (1 <= n <= 10^5, 1 <= m <= 2 * 10^5, 1 <= k_i <= 10^9; random tests use a != b,
+// edge case 9 has self-loops, which the statement does not exclude).
 // Usage: ./gen <seed> [small|edge|max]   (default small). Prints n m, the coins k_1..k_n, then m edges "a b".
 //   small  n <= 8, m <= 12, coins 1..20, random edges (cycles and DAG parts mixed); small enough for the brute force
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
@@ -14,6 +15,8 @@
 //   6. 8 rooms with 10^9 coins on one cycle: 8 * 10^9 does not fit in int
 //   7. no edges at all: the richest single room
 //   8. a cycle reached from two sides: 1 -> 3, 2 -> 3, 3 -> 4 -> 3, 4 -> 5 (ids against the order)
+//   9. self-loops 1 -> 1, 2 -> 2, 3 -> 3 on the path 1 -> 2 -> 3 (the statement allows a = b; a loop must not become
+//      a condensation edge c -> c, or Kahn never places c): answer 17
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
@@ -45,6 +48,7 @@ bool edge(int c) {
         case 6: print({0, G, G, G, G, G, G, G, G}, {{1, 2}, {2, 3}, {3, 4}, {4, 5}, {5, 6}, {6, 7}, {7, 8}, {8, 1}}); return true;
         case 7: print({0, 5, 9, 2}, {}); return true;
         case 8: print({0, 6, 1, 2, 3, 4}, {{1, 3}, {2, 3}, {3, 4}, {4, 3}, {4, 5}}); return true;
+        case 9: print({0, 5, 3, 9}, {{1, 1}, {1, 2}, {2, 2}, {2, 3}, {3, 3}}); return true;
     }
     return false;
 }

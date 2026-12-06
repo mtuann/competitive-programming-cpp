@@ -140,7 +140,7 @@ export const VERDICT_INFO: Record<VerdictId, VerdictInfo> = {
 			],
 			vi: [
 				'Đếm byte: 10⁸ số `int` là 400 MB; 256 MB chứa khoảng 6,7·10⁷ số `int`.',
-				'Bảng n × n với n = 10⁵? Bạn cần ý khác, hoặc chỉ giữ hai hàng QHĐ.',
+				'Bảng n × n với n = 10⁵? Bạn cần ý khác, hoặc chỉ giữ hai hàng DP.',
 				'Container cứ phình ra: `push_back` trong vòng lặp không dừng, mỗi truy vấn một `map`.',
 			],
 		},

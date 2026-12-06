@@ -1,4 +1,4 @@
-// Test generator for Codeforces 713C - Sonya and Problem Wihtout a Legend (1 <= n <= 3000, 1 <= a_i <= 1e9).
+// Test generator for Codeforces 713C - Sonya and Problem Without a Legend (1 <= n <= 3000, 1 <= a_i <= 1e9).
 // Usage: ./gen <seed> [small|edge|max]   (default small). Prints n, then a_1 .. a_n.
 //   small  n <= 8; values by seed % 3: in [1, 12], in [1, 4] (many ties), or near a line i + [1, 3]
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one

@@ -1,9 +1,11 @@
 // Problem: Nearest Smaller Values
 // Judge: CSES
 // Source URL: https://cses.fi/problemset/task/1645
-// Topic: monotonic stack, previous smaller, boundary scan
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/monotonic-stack-queue/nearestsmallervalues/
+// Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/monotonic-stack-queue/
 // Idea: keep an increasing stack of candidate indices; pop every value >= the
 // current one, then the new top is the nearest strictly smaller index.
+// Complexity: O(n) time (each index is pushed and popped once), O(n) memory.
 
 #include <iostream>
 #include <vector>

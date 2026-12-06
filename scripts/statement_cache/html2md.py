@@ -1,0 +1,276 @@
+"""Rebuild statement.md from the saved statement.html (Codeforces, VNOJ, SPOJ).
+
+Usage: python3 -I scripts/statement_cache/html2md.py statements/<judge>/<id> [...]
+       python3 -I scripts/statement_cache/html2md.py --all
+
+The HTML is untrusted web data: it is only parsed (stdlib html.parser) and
+written back as text, never executed. Wording is kept as on the page; only the
+markup changes:
+  - MathJax <script type="math/tex"> and VNOJ ~...~ become $...$ / $$...$$
+  - paragraphs, lists, tables and headings become Markdown blocks, so line
+    wraps of the source HTML disappear
+  - Codeforces header lines read "time limit per test: 1 second"
+  - images point at the local copies img-<k>.<ext> (same numbering as extract.js)
+  - <sup>/<sub> outside formulas stay as inline HTML (Markdown renders them)
+An existing "### Problem info ..." section at the end of the old statement.md
+(limits read from the judge's side panel) is kept.
+"""
+import html
+import pathlib
+import re
+import sys
+from html.parser import HTMLParser
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+SKIP_CLASSES = {"MathJax_Preview", "MathJax", "MathJax_Display", "MathJax_SVG",
+                "MathJax_CHTML", "katex-html", "input-output-copier", "clarify"}
+BR = "\x00"     # hard line break from <br> or display math
+LI = "\x01"     # marks list items and header lines, so they join without blank lines
+BLOCK = {"p", "div", "section", "article", "blockquote", "center", "header", "footer"}
+VOID = {"br", "img", "hr", "input", "meta", "link", "wbr", "col", "source"}
+
+
+class Conv(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out = []          # finished blocks
+        self.cur = []          # inline pieces of the current block
+        self.stack = []        # (tag, kind)
+        self.skip = 0          # depth inside skipped subtree
+        self.math = None       # collecting TeX from a script
+        self.pre = None        # collecting <pre> text
+        self.lists = []        # ["ul"/"ol", counter]
+        self.table = None      # list of rows
+        self.row = None
+        self.cell = None
+        self.img_n = 0
+        self.header = False
+
+    # ---- helpers
+    def flush(self, prefix=""):
+        text = "".join(self.cur)
+        self.cur = []
+        text = re.sub(r"\s+", " ", text.replace("\u00a0", " "))   # source newlines are soft wraps
+        lines = [ln.strip() for ln in text.split(BR)]
+        text = "  \n".join(ln for ln in lines if ln)
+        if text:
+            self.out.append(prefix + text)
+
+    def emit(self, s):
+        if self.cell is not None:
+            self.cell.append(s)
+        else:
+            self.cur.append(s)
+
+    # ---- parser callbacks
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        classes = set((a.get("class") or "").split())
+        if self.skip:
+            if tag not in VOID:
+                self.skip += 1
+            return
+        if tag in ("style", "noscript") or classes & SKIP_CLASSES or tag.startswith("mjx-") \
+                or a.get("aria-hidden") == "true" and "katex-html" in classes:
+            if tag not in VOID:
+                self.skip = 1
+            return
+        if tag == "script":
+            t = a.get("type", "")
+            if t.startswith("math/tex"):
+                self.math = ["$$" if "mode=display" in t else "$", []]
+            else:
+                self.skip = 1
+            return
+        if self.pre is not None:
+            if tag == "br":
+                self.pre.append("\n")
+            elif tag == "div" and self.pre and not self.pre[-1].endswith("\n"):
+                self.pre.append("\n")
+            return
+        if tag == "pre":
+            self.flush()
+            self.pre = []
+            return
+        if tag == "img":
+            self.img_n += 1
+            src = a.get("src", "")
+            ext = re.search(r"\.(png|jpe?g|gif|svg|webp)$", src.split("?")[0], re.I)
+            ext = ext.group(0).lower() if ext else ".png"
+            alt = (a.get("alt") or "").replace("\n", " ")
+            self.emit(f"![{alt}](img-{self.img_n}{ext})")
+            return
+        if tag == "br":
+            self.emit(BR)
+            return
+        kind = None
+        if "title" in classes and self.header:
+            self.flush(); kind = "title"
+        elif "header" in classes:
+            self.flush(); self.header = True; kind = "header"
+        elif "property-title" in classes:
+            kind = "prop"
+        elif self.header and tag == "div" and classes & {"time-limit", "memory-limit", "input-file", "output-file"}:
+            self.flush(); kind = "hline"
+        elif "section-title" in classes or tag in ("h1", "h2", "h3", "h4", "h5"):
+            self.flush(); kind = "heading"
+        elif "tex-font-style-tt" in classes or tag in ("code", "tt", "kbd"):
+            self.emit("`"); kind = "code"
+        elif tag in ("strong", "b"):
+            self.emit("**"); kind = "bold"
+        elif tag in ("em", "i"):
+            self.emit("*"); kind = "ital"
+        elif tag in ("sup", "sub"):
+            self.emit(f"<{tag}>"); kind = tag
+        elif tag == "a":
+            self.emit("["); kind = ("a", a.get("href", ""))
+        elif tag in ("ul", "ol"):
+            self.flush(); self.lists.append([tag, 0]); kind = "list"
+        elif tag == "li":
+            self.flush(); kind = "li"
+            if self.lists:
+                self.lists[-1][1] += 1
+        elif tag == "table":
+            self.flush(); self.table = []; kind = "table"
+        elif tag == "tr" and self.table is not None:
+            self.row = []; kind = "tr"
+        elif tag in ("td", "th") and self.row is not None:
+            self.cell = []; kind = "cell"
+        elif tag in BLOCK:
+            self.flush(); kind = "block"
+        self.stack.append((tag, kind))
+
+    def handle_endtag(self, tag):
+        if self.skip:
+            if tag not in VOID:
+                self.skip -= 1
+            return
+        if tag == "script":
+            if self.math is not None:
+                d, body = self.math
+                tex = "".join(body).strip()
+                self.emit(f"{BR}$${tex}$${BR}" if d == "$$" else f"${tex}$")
+                self.math = None
+            return
+        if tag == "pre" and self.pre is not None:
+            body = "".join(self.pre).strip("\n")
+            self.out.append("```\n" + body + "\n```")
+            self.pre = None
+            return
+        if self.pre is not None or tag in VOID:
+            return
+        # pop to the matching tag
+        while self.stack:
+            t, kind = self.stack.pop()
+            self.close_kind(kind)
+            if t == tag:
+                break
+
+    def close_kind(self, kind):
+        if kind == "title":
+            self.flush("# ")
+        elif kind == "prop":
+            self.emit(": ")
+        elif kind == "hline":
+            self.flush(LI + "- ")
+        elif kind == "header":
+            self.flush(); self.header = False
+        elif kind == "heading":
+            self.flush("### ")
+        elif kind == "code":
+            self.emit("`")
+        elif kind == "bold":
+            self.emit("**")
+        elif kind == "ital":
+            self.emit("*")
+        elif kind in ("sup", "sub"):
+            self.emit(f"</{kind}>")
+        elif isinstance(kind, tuple):
+            self.emit(f"]({kind[1]})" if kind[1].startswith("http") else "]")
+        elif kind == "li":
+            depth = max(len(self.lists) - 1, 0)
+            mark = f"{self.lists[-1][1]}." if self.lists and self.lists[-1][0] == "ol" else "-"
+            self.flush(LI + "  " * depth + mark + " ")
+        elif kind == "list":
+            self.flush()
+            if self.lists:
+                self.lists.pop()
+        elif kind == "cell":
+            txt = re.sub(r"\s+", " ", "".join(self.cell)).strip().replace("|", "\\|")
+            self.row.append(txt)
+            self.cell = None
+        elif kind == "tr":
+            if self.row:
+                self.table.append(self.row)
+            self.row = None
+        elif kind == "table":
+            rows = self.table or []
+            self.table = None
+            if rows:
+                w = max(len(r) for r in rows)
+                rows = [r + [""] * (w - len(r)) for r in rows]
+                lines = ["| " + " | ".join(rows[0]) + " |", "|" + "---|" * w]
+                lines += ["| " + " | ".join(r) + " |" for r in rows[1:]]
+                self.out.append("\n".join(lines))
+        elif kind == "block":
+            self.flush()
+
+    def handle_data(self, data):
+        if self.skip:
+            return
+        if self.math is not None:
+            self.math[1].append(data)
+        elif self.pre is not None:
+            self.pre.append(data)
+        else:
+            self.emit(data)
+
+
+def tidy(md):
+    # raw TeX delimiters -> $...$ (VNOJ/DMOJ ~...~, Codeforces $$$...$$$), outside code blocks
+    parts = re.split(r"(```.*?```)", md, flags=re.S)
+    for i in range(0, len(parts), 2):
+        p = re.sub(r"\$\$\$\$\$\$(.+?)\$\$\$\$\$\$", r"\n$$\1$$\n", parts[i], flags=re.S)  # Codeforces raw display TeX
+        p = re.sub(r"\$\$\$(.+?)\$\$\$", r"$\1$", p, flags=re.S)                   # Codeforces raw inline TeX
+        p = re.sub(r"~([^~\n]+)~", r"$\1$", p)
+        p = re.sub(r"\*\*\s*\*\*|(?<!\*)\*\s*\*(?!\*)|``", "", p)   # empty emphasis / code
+        p = re.sub(r"\n{3,}", "\n\n", p)
+        parts[i] = p
+    return "".join(parts).strip()
+
+
+def convert(folder):
+    folder = pathlib.Path(folder).resolve()
+    src = folder / "statement.html"
+    if not src.exists():
+        return f"{folder}: no statement.html, skipped"
+    raw = src.read_text()
+    m = re.match(r"<!-- source: (\S+) -->", raw)
+    source = m.group(1) if m else "?"
+    c = Conv()
+    c.feed(raw)
+    c.close()
+    c.flush()
+    joined = ""
+    for i, blk in enumerate(c.out):
+        tight = blk.startswith(LI) and i > 0 and c.out[i - 1].startswith(LI)
+        joined += ("\n" if tight else "\n\n" if joined else "") + blk.lstrip(LI)
+    body = tidy(joined)
+    old = (folder / "statement.md").read_text() if (folder / "statement.md").exists() else ""
+    info = re.search(r"\n(### Problem info.*)$", old, re.S)
+    title = re.search(r"^# .+$", old, re.M)
+    if not body.startswith("# ") and title:
+        body = title.group(0) + "\n\n" + body
+    md = f"<!-- source: {source} -->\n\n{body}\n"
+    if info:
+        md += "\n" + info.group(1).strip() + "\n"
+    (folder / "statement.md").write_text(md)
+    return f"{folder.relative_to(REPO)}: {len(md)} chars, {c.img_n} images"
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    if args == ["--all"]:
+        args = sorted(str(p.parent) for p in (REPO / "statements").glob("*/*/statement.html"))
+    for a in args:
+        print(convert(a))

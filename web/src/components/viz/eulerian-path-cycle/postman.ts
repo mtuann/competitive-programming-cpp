@@ -57,7 +57,7 @@ export const postmanMessages = {
 		odd: 'Tổng trọng số {total}. Các đỉnh bậc lẻ: {odd}; mỗi đỉnh lẻ phải là đầu mút của một số lẻ cạnh đi lặp.',
 		dist: 'Khoảng cách ngắn nhất giữa các đỉnh lẻ (Floyd–Warshall). Đường đi lặp có thể dùng bất kỳ cạnh nào, không chỉ cạnh nối trực tiếp.',
 		pairing: 'Cách ghép cặp {pairs}: chi phí thêm {cost}.',
-		bestKnown: 'Cách ghép rẻ nhất là {pairs}, chi phí thêm {cost} (QHĐ bitmask trên {k} đỉnh lẻ).',
+		bestKnown: 'Cách ghép rẻ nhất là {pairs}, chi phí thêm {cost} (DP bitmask trên {k} đỉnh lẻ).',
 		best: 'Đi lặp các cạnh của những đường đi ngắn nhất đã chọn (×2). Bây giờ mọi bậc đều chẵn; đáp án là {total} + {cost} = {answer}.',
 	},
 };

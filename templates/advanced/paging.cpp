@@ -10,7 +10,7 @@
 // Complexity: O(n log n) time and O(n) memory each (std::set / std::map; O(1) per request for LRU and FIFO with
 //             hash maps).
 // Main trap: Belady must compare NEXT uses (future), not last uses (that is LRU); with weighted pages (each load has
-//            its own price) furthest-in-future is no longer optimal (Codeforces 802C: min-cost flow).
+//            its own price) furthest-in-future is no longer optimal (Codeforces 802A3: min-cost flow).
 // Demo input: n k, then n page ids. Demo output: the fault counts of Belady, LRU and FIFO.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/advanced/online-algorithms/

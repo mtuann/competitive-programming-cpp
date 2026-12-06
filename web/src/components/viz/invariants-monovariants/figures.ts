@@ -31,7 +31,7 @@ const T = {
 		yesMark: '✓ lấy hết được (YES)',
 		unbalanced: '✗ (a + b) mod 3 = 0, nhưng một cọc lớn hơn gấp đôi cọc kia (NO)',
 		wrongSum: '1 hoặc 2: (a + b) mod 3 ≠ 0, không bao giờ (NO)',
-		brute: 'vét cạn: ✓ = QHĐ nói lấy hết được',
+		brute: 'vét cạn: ✓ = DP nói lấy hết được',
 		residues: 'cùng bảng đó, mỗi ô ghi (a + b) mod 3',
 		zero: '(a + b) mod 3 = 0',
 		other: 'số dư khác',

@@ -1,3 +1,11 @@
+// Problem: Movie Festival (CSES 1629)
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1629
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/sorting/moviefestival/
+// Idea: interval scheduling. Sort by finish time (start as a tie-break) and take every movie whose start
+//       is at least last_finish, the finish of the last movie taken (start == last_finish is allowed).
+//       Exchange argument: the compatible movie that finishes first never hurts.
+// Complexity: O(n log n) for the sort, O(n) for the scan.
 #include <algorithm>
 #include <iostream>
 #include <utility>

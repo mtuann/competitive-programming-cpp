@@ -2,7 +2,7 @@
 // Judge: HDU
 // Source URL: http://acm.hdu.edu.cn/showproblem.php?pid=5306
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/segment-tree-beats/gorgeoussequence/
-// Template: templates/data-structures/segment-tree-beats-chmin-sum.cpp (copied below, unchanged)
+// Template: templates/data-structures/segment-tree-beats-chmin-sum.cpp, except 2 * 2^ceil(log2 n) nodes, not 4n (HDU: 128 MiB)
 // Input is 1-based and inclusive, like the template: no conversion.
 
 #include <algorithm>
@@ -23,7 +23,7 @@ struct BeatsChmin {
     int n;
     vector<Node> t;
 
-    explicit BeatsChmin(int n) : n(n), t(4 * n) {}
+    explicit BeatsChmin(int n) : n(n), t(n > 1 ? 2 << (32 - __builtin_clz(n - 1)) : 2) {}  // 2 * 2^ceil(log2 n): 67 MB at n = 10^6
 
     void build(const vector<long long> &a) { build(1, 1, n, a); }
     void range_chmin(int l, int r, long long x) { range_chmin(1, 1, n, l, r, x); }

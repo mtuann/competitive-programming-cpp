@@ -1,3 +1,10 @@
+// Problem: Missing Number
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1083
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/cpp-language/missingnumber/
+// Idea: the answer is (1 + 2 + ... + n) minus the sum of the n - 1 given numbers.
+// n * (n + 1) / 2 reaches about 2e10 for n = 2e5: long long. O(n) time, O(1) memory.
+
 #include <iostream>
 
 using namespace std;

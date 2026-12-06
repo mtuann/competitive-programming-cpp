@@ -1,3 +1,10 @@
+// Problem: Distinct Numbers (CSES 1621)
+// Judge: CSES
+// Source URL: https://cses.fi/problemset/task/1621
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/stl/distinctnumbers/
+// Idea: sort, so equal values become neighbors; unique keeps one value per block of equal values and
+//       returns the new logical end; the answer is unique_end - values.begin().
+// Complexity: O(n log n) for the sort, O(n) for unique; O(n) memory.
 #include <algorithm>
 #include <iostream>
 #include <vector>

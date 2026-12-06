@@ -6,7 +6,7 @@
 //          0 random values in [-1e9, 1e9], x random
 //          1 all values 0 and x = 0: the answer is n(n+1)/2 = 20000100000 (needs long long)
 //          2 ANTI-HASH vs the default std::hash without reserve: a_i = 172933, x = -172933. Every prefix
-//            sum is a multiple of 172933, a bucket count libstdc++ uses for 85231..172933 keys, so those
+//            sum is a multiple of 172933, a bucket count libstdc++ uses for 85230..172933 keys, so those
 //            keys share one bucket and every find/insert walks the whole chain
 //          3 ANTI-HASH vs the default hash with reserve(n + 1): a_i = 202409 (the bucket count after
 //            reserve(200001)), x = -202409: all 200001 keys in one bucket
