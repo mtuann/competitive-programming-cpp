@@ -319,6 +319,9 @@ def convert(folder):
         m = re.match(r"<!-- source: (\S+) -->", src.read_text() if src.exists() else old)
         source = m.group(1) if m else "?"
         md = f"<!-- source: {source} -->\n\n{tidy(pdf_md.read_text())}\n"
+        info = re.search(r"\n(### Problem info.*)$", old, re.S)
+        if info:
+            md += "\n" + info.group(1).strip() + "\n"
         (folder / "statement.md").write_text(md)
         return f"{folder.relative_to(REPO)}: {len(md)} chars (from pdf.md)"
     if not src.exists():
