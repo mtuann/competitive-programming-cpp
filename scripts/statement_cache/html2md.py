@@ -10,7 +10,10 @@ markup changes:
   - paragraphs, lists, tables and headings become Markdown blocks, so line
     wraps of the source HTML disappear
   - Codeforces header lines read "time limit per test: 1 second"
-  - images point at the local copies img-<k>.<ext> (same numbering as extract.js)
+  - images point at the local copies img-<k>.<ext> (same numbering as extract.js);
+    an optional images.json next to the statement replaces a formula picture by its TeX
+    ({"img-1.png": {"tex": "x \\oplus y", "display": false}}) or adds a text line under a
+    figure ({"img-2.png": {"desc": "..."}})
   - <sup>/<sub> after a variable or number (old Codeforces statements without TeX)
     become formulas: *p*<sub>*i*</sub> -> $p_{i}$, 10<sup>5</sup> -> $10^{5}$;
     a <sup>/<sub> with nothing before it stays as inline HTML
@@ -18,6 +21,7 @@ An existing "### Problem info ..." section at the end of the old statement.md
 (limits read from the judge's side panel) is kept.
 """
 import html
+import json
 import pathlib
 import re
 import sys
@@ -33,8 +37,9 @@ VOID = {"br", "img", "hr", "input", "meta", "link", "wbr", "col", "source"}
 
 
 class Conv(HTMLParser):
-    def __init__(self):
+    def __init__(self, images=None):
         super().__init__(convert_charrefs=True)
+        self.images = images or {}   # images.json: {"img-1.png": {"tex": ..., "display": bool} | {"desc": ...}}
         self.out = []          # finished blocks
         self.cur = []          # inline pieces of the current block
         self.stack = []        # (tag, kind)
@@ -100,7 +105,15 @@ class Conv(HTMLParser):
             ext = re.search(r"\.(png|jpe?g|gif|svg|webp)$", src.split("?")[0], re.I)
             ext = ext.group(0).lower() if ext else ".png"
             alt = (a.get("alt") or "").replace("\n", " ")
-            self.emit(f"![{alt}](img-{self.img_n}{ext})")
+            name = f"img-{self.img_n}{ext}"
+            info = self.images.get(name, {})
+            if info.get("tex"):                       # a formula drawn as a picture: write it as TeX
+                tex = info["tex"].strip()
+                self.emit(f"{BR}$${tex}$${BR}" if info.get("display") else f"${tex}$")
+            elif info.get("desc"):                    # a figure: keep it and say what it shows
+                self.emit(f"![{alt or 'figure'}]({name}){BR}*Figure: {info['desc'].strip()}*{BR}")
+            else:
+                self.emit(f"![{alt}]({name})")
             return
         if tag == "br":
             self.emit(BR)
@@ -299,7 +312,9 @@ def convert(folder):
     raw = src.read_text()
     m = re.match(r"<!-- source: (\S+) -->", raw)
     source = m.group(1) if m else "?"
-    c = Conv()
+    side = folder / "images.json"
+    images = json.loads(side.read_text()) if side.exists() else {}
+    c = Conv(images)
     c.feed(raw)
     c.close()
     c.flush()
