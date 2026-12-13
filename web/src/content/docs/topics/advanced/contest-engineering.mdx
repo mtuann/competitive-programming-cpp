@@ -1,0 +1,495 @@
+---
+title: "Contest Engineering"
+description: "Turn what you know into points under a clock: a contest as a scheduling problem (value, time, chance of success per task), the order each format rewards (shortest first for ICPC penalty, points per minute for OI subtasks, Smith's rule for decaying scores), a bailout rule that ignores sunk time, the escalation between testing loops, retrieval cost of notebook and templates, and a retrospective that ends in one change."
+level: 2
+difficulty: core
+pageType: theory
+estimatedMinutes: 35
+fullMinutes: 70
+prerequisites:
+  - topics/foundations/reasoning
+  - topics/greedy/scheduling-exchange-arguments
+related:
+  - topics/advanced/algorithm-engineering
+  - topics/advanced/interactive-problems
+  - topics/advanced/constructive
+  - topics/dp/knapsack-family
+templates: []
+review:
+  status: in-review
+  date: "2026-12-13"
+  notes: "Moved from notebook/contest-engineering (frame pass K4, 2026-12-13) and rewritten as a theory topic page. Nothing dropped from the old page: the three phases (prepare, execute, review), the vocabulary (asset, retrieval cost, decision cost, unforced error, feedback loop), the four loops (retrieval, execution, triage, retrospective), the five invariants (default process under stress, low retrieval cost, clean escalation between testing loops, triage protects solve count, every review ends in one system change), the tradeoff table, the failure-mode chooser, the four worked examples (HLD retrieval, debugging drift, A/B/C triage, binary-search retrospective) and the retrospective record, the official references. New: the scheduling model with numbers (ICPC penalty and shortest first, OI points per minute and its 0/1 counterexample, Smith's rule for decaying scores), the sunk-time lemma, Wrong Reasoning, Check Yourself, a ladder of timed sets. The operational before / during / after checklist lives on practice/contest-day (#checklist). Open: no figures yet; status stays in-review until the teacher reads it; ladder uses the site's own rounds and archives, no VNOJ problem (no saved statement is a process exercise)."
+---
+
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+*Core route (35 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (70 min):* the whole page.
+
+Contest engineering is the layer between knowing algorithms and turning that knowledge into points while the clock runs. It is not one more
+data structure: it is the default process that still works when you are tired and one avoidable mistake costs more than in practice. This page
+treats that process as a small scheduling problem and proves the few rules worth trusting. How to sit one contest, hour by hour, is
+[Contest Day: Experience And Habits](../../../practice/contest-day/); the rules of one format are in the [Contest Playbooks](../../../practice/contest-playbooks/).
+
+## At A Glance
+
+- **Use when:** your topic knowledge is decent but contest results are not: "I solved it ten minutes after the end", "I spent an hour on C and never read D", "I knew the template existed but rebuilt it", "the same kind of loss every week". The bottleneck is executing the contest, not learning the algorithm.
+- **Do not use when:**
+  - you still lack basic syntax or first topics: learn them first ([Start Here](../../../docs/start-here/));
+  - one solution is slow or untrusted and the contest is not the issue: that is [Algorithm Engineering](../algorithm-engineering/);
+  - you need the rules of one format (team size, scoring, hacks): open the [Contest Playbooks](../../../practice/contest-playbooks/).
+- **Key idea:** give each open task three numbers, value $v$, remaining time $t$ and chance of success $p$, and spend the next block where expected points per minute $p v / t$ is highest; order solves by the rule your format's scoring rewards; decide on bailing out from the future only, never from the minutes already spent; end every contest with one change to your system.
+- **Complexity:** planning costs about 5 minutes of contest time for $k$ tasks or subtasks (sorting $k \le 30$ ratios on paper) and no program memory; one retrospective takes 15–30 minutes after the contest.
+- **Template:** no code; the [triage table](#worked-example-step-by-step) and the [retrospective record](#the-retrospective-record).
+  - **Convention:** values, no arrays; times in minutes from the start.
+- **Main trap:** finishing a task because of the time already sunk into it ([Wrong Reasoning](#wrong-reasoning)).
+- **After this page you can:**
+  1. fill a triage table and order the tasks by the rule your format rewards;
+  2. prove why shortest-first minimizes ICPC penalty and why points per minute is only a heuristic for whole tasks;
+  3. decide to park a task with a rule that ignores sunk time;
+  4. classify a lost point by its first failure and turn it into one concrete change;
+  5. (Going Deeper) handle decaying scores (Smith's rule), the 0/1 case and team contests.
+
+## Before You Start
+
+- **Exchange argument** ([Scheduling And Exchange Arguments](../../greedy/scheduling-exchange-arguments/)): swap two adjacent items of an optimal order and show the cost does not increase.
+- **Complexity from the limits** ([How Far It Scales](../../foundations/reasoning/#how-far-it-scales)): about $10^8$ simple operations per second, so you can estimate whether an idea is a subtask or the full solution.
+- **Stress testing** ([Stress Testing Workflow](../../../notebook/stress-testing-workflow/)): brute force, generator, compare.
+- **Expected value:** a task worth 60 points that you finish with chance $0.5$ is worth 30 points in expectation.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Jobs of lengths 10, 20 and 35 run one after the other in this order. What is the sum of their finishing times?
+2. A greedy works on the fractional knapsack but not on the 0/1 knapsack. Which greedy?
+3. Why is a brute force useful even when it is too slow for the full limits?
+
+<Hint title="Answers">
+1. They finish at 10, 30 and 65, so the sum is 105 ([Sums Instead Of Maxima: Shortest First And Smith's Rule](../../greedy/scheduling-exchange-arguments/#sums-instead-of-maxima-shortest-first-and-smiths-rule) explains why this order is best).
+2. Best value per weight first ([Knapsack Family](../../dp/knapsack-family/)).
+3. It is the reference you compare the fast solution against on small random tests, and it often earns the first subtask ([Stress Testing Workflow](../../../notebook/stress-testing-workflow/)).
+</Hint>
+
+**Key terms**
+
+- **triage:** reading every task first and tagging it with value, time and confidence before you code.
+- **partial score:** points for subtasks or test groups, as in OI-style contests.
+- **penalty:** in ICPC, the minutes from the start to each accepted solution plus 20 for each rejected try on a solved problem.
+- **bailout:** parking a task that is not progressing, with a note to restart it.
+- **expected value:** points times the chance of getting them.
+- **exchange argument:** proving an order optimal by swapping two neighbors.
+- **post-mortem / debrief:** the review after a contest that finds the first failure of each lost point.
+- **upsolve:** solving after the contest the tasks you missed.
+
+## From Brute Force To The Idea
+
+**The brute-force contest.** Skim, start the task that looks most interesting, debug by editing lines at random, and after the contest
+say "be more careful next time". It works on a good day. It does not scale, because every decision is made from scratch under the most stress.
+
+**The model.** A contest is a set of $k$ open tasks or subtasks and $T$ minutes. Task $i$ has value $v_i$ (points, or 1 for an
+ICPC problem), an estimate $t_i$ of the minutes it still needs, and a chance $p_i$ that the work succeeds. Your process has three phases,
+**prepare**, **execute** and **review**, and five words for what goes wrong:
+
+- **asset:** something reusable under pressure: a notebook page, a template, a workflow, a rehearsed drill;
+- **retrieval cost:** the minutes to find and adapt the right asset;
+- **decision cost:** the minutes spent choosing what to do next;
+- **unforced error:** a WA, TLE or dead end caused by process drift, not by an idea out of reach;
+- **feedback loop:** the path from one failure to one lasting change.
+
+**The observation.** Contest time is the scarce resource, so each block of it should go where it buys the most expected points:
+$$
+\text{rate}_i = \frac{p_i \cdot v_i}{t_i}.
+$$
+Four loops keep that true: **triage** (spend the next block on the best rate), **execution** (one clean testing loop per kind of task),
+**retrieval** (assets cheaper to reopen than to rebuild) and **retrospective** (each loss becomes one change).
+
+### How Far It Scales
+
+| Contest | Tasks to rate | Planning time | What the order decides |
+| --- | --- | --- | --- |
+| VOI day, 3 tasks, 180 min | 6–12 subtasks | 10–15 min reading, 2 min ordering | which subtasks are banked before the clock runs out |
+| ICPC, 10–13 problems, 300 min | 10–13 | 15–20 min for the team | how many solved, then penalty |
+| Codeforces Div. 2, about 6 problems, 120 min | 5–6 | 5–10 min | points that decay each minute |
+
+Sorting a dozen ratios on paper takes a minute; misplacing one 60-minute block costs a whole subtask. The planning is always worth it.
+
+## Worked Example, Step By Step
+
+An OI-style day: 120 minutes left, three tasks, the subtasks below. Estimates are written **before** coding.
+
+### Step 1: Tag Every Subtask
+
+| Item | Points $v$ | Minutes $t$ | Chance $p$ | Expected $p v$ |
+| --- | --- | --- | --- | --- |
+| A1+A2 (brute force, then $O(n \log n)$) | 40 | 30 | 0.95 | 38 |
+| B1 (brute force only) | 30 | 20 | 0.95 | 28.5 |
+| A3 (full solution) | 60 | 70 | 0.6 | 36 |
+| C1 (no idea yet) | 20 | 25 | 0.3 | 6 |
+
+What to notice: A3 has the largest value and almost the largest expected value; that is exactly why it tempts you first.
+
+### Step 2: Compute The Rate
+
+| Item | $p v / t$ (points per minute) | Rank |
+| --- | --- | --- |
+| B1 | $28.5 / 20 = 1.43$ | 1 |
+| A1+A2 | $38 / 30 = 1.27$ | 2 |
+| A3 | $36 / 70 = 0.51$ | 3 |
+| C1 | $6 / 25 = 0.24$ | 4 |
+
+What to notice: the order is B1, A1+A2, A3, C1, not the order of the statement and not the order of value.
+
+### Step 3: Fill The Clock
+
+| Block | Minutes used | Expected points banked |
+| --- | --- | --- |
+| B1 | 0–20 | 28.5 |
+| A1+A2 | 20–50 | 66.5 |
+| A3 | 50–120 | 102.5 |
+| C1 | does not fit | — |
+
+What to notice: starting with A3 would leave 50 minutes for B1 and A1+A2 together, exactly enough only if nothing goes wrong; the rate order banks the sure points first and risks only the last block.
+
+### Step 4: Re-Rate At A Checkpoint
+
+At minute 85, A3 has a bug you cannot find. Your new estimate: 30 more minutes, chance $0.3$, so the rate is $0.3 \cdot 60 / 30 = 0.6$.
+C1, re-read with fresh eyes, now looks like 20 minutes with chance $0.6$: rate $0.6 \cdot 20 / 20 = 0.6$. The rates tie, so the tie-break is
+the variance: C1 is a short block that ends with a submission, A3 might end with nothing. Park A3 with a two-line restart note, take C1.
+
+What to notice: the 35 minutes already spent on A3 appear nowhere in the comparison ([Why It Works](#bailout-ignores-sunk-time)).
+
+## Guided Exercise
+
+Work on paper. Predict, then open the answer.
+
+1. ICPC, one machine: problems P, Q, R need 25, 10 and 40 minutes, all sure. In which order do you code them, and what is the penalty?
+2. Same problems, but Q gets one rejected try before it is accepted. How does the penalty change, and does the best order change?
+3. OI, 60 minutes left: X is 50 points in 50 minutes, Y is 18 points in 15 minutes, both sure. Rank by rate and fill the clock. Is it optimal?
+4. You have spent 45 minutes on a task; you estimate 40 more with chance $0.3$ for 50 points. Another task: 25 minutes, chance $0.9$, 30 points. Which next?
+
+<Hint title="Answers">
+1. Shortest first: Q, P, R, finishing at 10, 35, 75; penalty $10 + 35 + 75 = 120$. The order R, P, Q would give $40 + 65 + 75 = 180$.
+2. One rejected try adds 20 to Q's time: $120 + 20 = 140$. The best order is the same, because the 20 minutes is added whatever the order ([Variants](#icpc-penalty-and-rejected-tries)).
+3. Y has rate $18 / 15 = 1.2$, X has $1.0$; Y first leaves 45 minutes, X does not fit: 18 points. Taking X alone gives 50. Not optimal: whole tasks are a 0/1 knapsack ([counterexample](#counterexample-points-per-minute-on-whole-tasks)).
+4. Rates: $0.3 \cdot 50 / 40 = 0.375$ and $0.9 \cdot 30 / 25 = 1.08$. Switch; the 45 minutes already spent do not count.
+</Hint>
+
+## Why It Works
+
+### Shortest First Minimizes ICPC Penalty
+
+**Claim.** If a team will solve a fixed set of problems one after another on one machine, with times $t_1, \dots, t_m$, the order by
+increasing $t_i$ minimizes the penalty $\sum_j C_j$, where $C_j$ is the finishing minute of the $j$-th solved problem.
+
+*Proof.* Take any order with two neighbors $a$ before $b$ and $t_a > t_b$. Swapping them changes only their two finishing times: before,
+they finish at $s + t_a$ and $s + t_a + t_b$; after, at $s + t_b$ and $s + t_b + t_a$. The sum drops by $t_a - t_b > 0$. So an optimal order has no
+such pair, which means it is sorted by increasing $t_i$. This is Smith's rule with equal weights, proved in full on
+[Scheduling And Exchange Arguments](../../greedy/scheduling-exchange-arguments/#sums-instead-of-maxima-shortest-first-and-smiths-rule).
+
+The same order also maximizes the **number** of problems finished by the end: the $j$ shortest problems take the least time of any $j$
+problems, so if any $j$ fit, the $j$ shortest fit.
+
+### Points Per Minute Is Optimal When Work Can Be Split
+
+**Claim.** If points come in proportion to the time spent on each item (a fractional knapsack: the clock is the capacity, $t_i$ the weight,
+$p_i v_i$ the value), filling the clock in decreasing order of $p_i v_i / t_i$ maximizes expected points.
+
+*Proof.* Suppose an optimal plan gives a minute to item $a$ while some minute available for item $b$ with a higher rate is unused.
+Moving that minute from $a$ to $b$ gains $\text{rate}_b - \text{rate}_a > 0$, a contradiction. So an optimal plan uses higher rates first.
+
+### Counterexample: Points Per Minute On Whole Tasks
+
+Real subtasks pay only when finished, so the problem is a 0/1 knapsack and the ratio order can be far from optimal. With 60 minutes, X
+(50 points, 50 minutes) and Y (18 points, 15 minutes), the rates are 1.0 and 1.2; the ratio order takes Y, then X no longer fits:
+18 points against 50 for X alone. The fix is in [Variants](#whole-tasks-the-01-case): also compare with the best single item that fits.
+
+### Bailout Ignores Sunk Time
+
+**Lemma.** At minute $s$, the points you can still earn depend only on the remaining minutes $T - s$ and the state of each task (what is
+done, your current estimates $t_i$ and $p_i$). The minutes already spent on a task are not a variable of that future.
+
+*Proof.* Every plan from minute $s$ on is a schedule of the remaining minutes; its expected points are a sum over the items it finishes,
+each a function of $t_i$, $p_i$ and $v_i$ now. Two situations with the same remaining time and the same current estimates have the same
+set of plans and the same values, whatever was spent to reach them. So the best next block is the same too.
+
+Spent time matters only through what it **taught** you: it may lower $t_i$ (half the code is written) or change $p_i$ (the idea failed on
+a sample). Re-estimate, then compare rates; never add the past minutes to the side of the task you are on.
+
+### Why A Process Must Survive Stress
+
+Contest pressure removes spare decision bandwidth, so the process must already contain the good choices: where to look first, what to test
+first, when to bail out, what to write down afterwards. Each invariant below protects one loop.
+
+1. **The default process is good under stress.** If it works only when you are fresh, it is not engineered.
+2. **Assets have low retrieval cost.** An asset is contest-ready only if reopening and adapting it is faster than rebuilding it: you know it exists, when it applies, and where it is.
+3. **Testing loops escalate cleanly.** Plain samples and hand cases first; a brute force with random tests when the logic is suspect; a local judge or validator when the task has many valid answers or an interaction protocol. The costly mistake is staying too long in the wrong loop.
+4. **Triage protects the solve count first.** Bank high-confidence points, then spend on riskier tasks; the proofs above say when this is exactly optimal.
+5. **Every review ends in one system change.** Without it, the same failure comes back.
+
+## Wrong Reasoning
+
+1. **"The hardest task is worth the most, so start there."** Value without time and chance is not a rate. In the [worked example](#worked-example-step-by-step) A3 has the largest value but ranks third.
+2. **"I have already spent 40 minutes, I cannot stop now."** The [sunk-time lemma](#bailout-ignores-sunk-time) says those minutes do not enter the decision; only the new estimates do.
+3. **"Points per minute is always optimal."** Only when work can be split; for whole subtasks see the [counterexample](#counterexample-points-per-minute-on-whole-tasks).
+4. **"It passed the samples, so it is correct."** Samples test the reading of the format, not the edge cases. Escalate to a brute force before you trust a risky solution ([invariant 3](#why-a-process-must-survive-stress)).
+5. **"I know HLD, so I can write it in the contest."** Knowing is not retrieval: if rebuilding takes 20 minutes and reopening a tested template takes 3, only the template is a contest asset ([invariant 2](#why-a-process-must-survive-stress)).
+6. **"I will be more careful next time."** A lesson without a concrete change is not a lesson; see [the retrospective record](#the-retrospective-record).
+
+## Going Deeper
+
+The core gave one model and four proofs. This layer adapts the model to each scoring rule (rejected tries, decaying points, whole tasks,
+teams), lists the failure modes with their first move, works four full cases, and gives the retrospective record and the sources.
+
+## Variants
+
+### ICPC Penalty And Rejected Tries
+
+ICPC ranks by problems solved, then by total time: for each solved problem, the minutes from the start to the first accepted run plus 20
+for every rejected run before it (in the rules read for this page, a compilation error is not counted). Rejected runs on problems never
+solved cost nothing. The 20-minute terms are added whatever the order,
+so they do not change the best order; they only make a careless submission cost as much as 20 minutes of typing. Test before you submit
+when the test takes less than 20 minutes.
+
+### Decaying Scores: Smith's Rule
+
+In many Codeforces rounds a problem's value drops linearly with the minute of the accepted submission (the exact rate and floor are in the
+round's rules). If problem $i$ loses $w_i$ points per minute, the loss is $\sum_i w_i C_i$, and the exchange argument of
+[Sums Instead Of Maxima: Shortest First And Smith's Rule](../../greedy/scheduling-exchange-arguments/#sums-instead-of-maxima-shortest-first-and-smiths-rule) orders by
+decreasing $w_i / t_i$ (Smith's rule). Since $w_i$ grows with the problem's maximum value, a high-value problem goes earlier only if its
+time does not grow faster. With uncertain success, use $p_i w_i / t_i$ as the estimate.
+
+### Whole Tasks: The 0/1 Case
+
+With $k$ whole items and $T$ minutes, the best set is a 0/1 knapsack ([Knapsack Family](../../dp/knapsack-family/)). In a contest $k$ is
+small, so on paper: take the ratio order, then also try **the single most valuable item that fits alone**, and keep the better of the two.
+This repaired greedy is never below half of the optimum (the ratio prefix plus the first item that does not fit is at least the
+fractional optimum, and each of the two parts is at most the better plan). In the counterexample it picks X: 50 points.
+
+**Pitfall:** the estimates are the weak part, not the algorithm. People underestimate how long their own tasks take (the planning fallacy),
+so write the budget before you start and re-rate at checkpoints, as in [step 4](#step-4-re-rate-at-a-checkpoint).
+
+### Teams: One Machine, Three Heads
+
+In ICPC three people share one computer, so the machine is the single scheduled resource and thinking runs in parallel. Rate problems
+by **machine minutes**, keep the typist on the best-rated ready problem, and let the others prepare the next one on paper. A hand-off is
+ready when the idea, its complexity, two or three edge cases and the main risk fit in one short summary. The team rules (roles, triage
+board, freeze) are in the [ICPC Playbook](../../../practice/contest-playbooks/icpc/).
+
+### Debugging Drift: Pick The Loop By The Symptom
+
+| Symptom | First loop | Escalate to |
+| --- | --- | --- |
+| WA or TLE on an ordinary batch task | samples, then hand-made smallest cases ([Build And Debug Workflow](../../../notebook/build-and-debug-workflow/)) | brute force and random tests ([Stress Testing Workflow](../../../notebook/stress-testing-workflow/)) |
+| logic suspicious on small random inputs | [Stress Testing Workflow](../../../notebook/stress-testing-workflow/) | shrink the failing test by hand |
+| many valid answers or an interaction protocol | [Local Judge Workflow](../../../notebook/local-judge-workflow/) | a checker or a simulated judge |
+
+**Pitfall:** stress-testing a protocol problem, or building a heavy harness for a plain batch bug that a brute force would expose at once.
+
+### Variant Chooser
+
+| Failure mode | Best first move | Why it fits | Where it fails |
+| --- | --- | --- | --- |
+| you know the idea but cannot start coding cleanly | reopen the notebook page and the template | the missing step is retrieval, not theory | you still do not understand the model |
+| avoidable WA/TLE on ordinary tasks | batch-to-stress escalation | process errors show up on small random tests | the task needs a validator or a simulator |
+| many valid outputs or an interaction protocol | local judge | you need a harness, not more samples | the task is a plain batch problem |
+| too much time on one hard task | re-rate and apply the [bailout lemma](#bailout-ignores-sunk-time) | the decision drifted from the rates | you quit before testing one real idea |
+| the same loss repeats across contests | a written retrospective | the bottleneck is capturing failures, not volume | it ends without a concrete change |
+
+## Special Cases And Optimizations
+
+- **Ties and variance.** Equal rates: prefer the shorter block, which ends with a submission sooner and lowers the pressure.
+- **Last 15–30 minutes.** The remaining time is shorter than most $t_i$; only items that fit count. That is why the end of a contest is for protecting what you have ([The Last 15-30 Minutes](../../../practice/contest-day/#the-last-15-30-minutes)).
+- **No feedback (offline OI exams).** $p_i$ cannot be raised by the judge's verdict, only by your own tests, so the testing loop is part of $t_i$.
+- **Tradeoffs of the whole system.**
+
+| Pattern | What you gain | Main risk |
+| --- | --- | --- |
+| curated notebook and template chooser | faster retrieval and setup | collecting assets you never rehearse |
+| explicit triage and bailout rules | better conversion under time pressure | becoming too rigid to react to real contest information |
+| separate testing workflows | faster bug isolation | using an expensive workflow too early |
+| written retrospective loop | lasting improvement between contests | vague reflections with no concrete change |
+
+Contest engineering does not replace topic study; it makes topic study show up in results.
+
+### Four Cases From Practice
+
+**1. A template you cannot retrieve is not yet yours.** You have a tested HLD template, a notebook entry and a solved note such as
+[Path Queries II](../../../practice/ladders/graphs/hld/pathqueries2/), yet in a contest you spend 20 minutes rebuilding it. The failure is
+not "I do not know HLD" but "my retrieval is not contest-ready". Fix: tighten the notebook entry, improve the template's header, and
+practice one timed retrieval in one of the [Mixed Rounds](../../../practice/mixed-rounds/). Having an asset is not the same as being able to use it.
+
+**2. Debugging drift ends when the switch of loop is explicit.** A batch problem fails on hidden tests. The naive reaction adds prints,
+reruns samples and edits lines. The engineered one: a small hand case, then a brute force, then random tests through the
+[Stress Testing Workflow](../../../notebook/stress-testing-workflow/), and the [Local Judge Workflow](../../../notebook/local-judge-workflow/)
+only if the task has a protocol or a validator. The loops are not interchangeable.
+
+**3. Triage protects progress better than curiosity.** A is sure in 10 minutes, B sure in 20, C a 35-minute modeling risk, D and E unclear.
+Jumping to C because it is interesting is the unengineered choice; locking A, then B, then deciding on C is the [shortest-first](#shortest-first-minimizes-icpc-penalty)
+rule at work. Early sure progress lowers pressure and keeps options open.
+
+**4. A good retrospective ends in a change.** You knew binary search on the answer applied but lost 15 minutes because the predicate was not
+written down. "Be more careful" is weak. Strong: update the predicate section you reopen on [Binary Search](../../foundations/patterns/binary-search/),
+tighten the binary-search entry in the [Template Library](../../../template-library/), and schedule one of the [Mixed Rounds](../../../practice/mixed-rounds/)
+that forces the pattern again.
+
+### The Retrospective Record
+
+```text
+Failure class:
+  reading / theory / retrieval / debugging / triage
+
+What actually went wrong:
+  one sentence, about the FIRST thing that went wrong
+
+What will change:
+  one page, template, workflow step or rule
+
+Where to rehearse it:
+  one topic, mixed round or playbook drill
+```
+
+Classify by the **first** failure: a misread statement that then led to a wrong idea is a reading failure. One contest, one record per lost
+task, one change in total; ten records over ten rounds show the pattern a single bad day hides.
+
+## Connections And History
+
+- **Scheduling theory.** Shortest-first and the weighted rule are W. E. Smith's 1956 results on single-machine scheduling; 
+  [Scheduling And Exchange Arguments](../../greedy/scheduling-exchange-arguments/) proves them. Points per minute is the greedy for G. B. Dantzig's
+  fractional knapsack (1957); the whole-task case is the 0/1 knapsack, whose repaired greedy is the classic half-approximation.
+- **Contest strategy.** A. Trotman and C. Handley studied ICPC team strategy with these models and simulations (*Programming Contest
+  Strategy*, 2008); their point is the same as this page's: problem order and process change results as much as raw skill.
+- **Estimates.** People underestimate their own task times even with past experience (Buehler, Griffin and Ross, 1994, "the planning
+  fallacy"); a budget written in advance and a checkpoint re-rate are the standard countermeasures.
+- **Other pages.** [Algorithm Engineering](../algorithm-engineering/) is the same discipline for one solution (reference, one change at a time, measure);
+  [Interactive Problems](../interactive-problems/) and [Constructive](../constructive/) are the task types where the testing loop must change;
+  [Contest Day: Experience And Habits](../../../practice/contest-day/) applies this page hour by hour.
+
+## Check Yourself
+
+1. ICPC, problems of 15, 15 and 50 minutes, all sure, 60 minutes left. How many can you solve, in which order, and why?
+2. Find the bug in this reasoning: "Task A is 100 points and B is 30, so A first."
+3. You re-estimate a task after 30 minutes: it now needs 10 minutes with chance $0.9$ for 40 points. Another task is 30 minutes, chance $0.9$, 60 points. Is it still right to switch away?
+4. Is the shortest-first proof still valid when one problem cannot be coded before another is solved (a precedence)?
+5. **Which statement fits this technique?** For each, name the page or tool.
+   - (a) "Our team often solves the hard problem but finishes ninth because the easy ones came late."
+   - (b) "My segment tree is $O(n \log n)$ but TLE by a factor of two."
+   - (c) "I lost 40 points to a file named `task.inp` instead of `TASK.INP`."
+   - (d) "In every mock I spend half the time on the first task."
+   - (e) "My constructive answer differs from the sample output."
+
+<Hint title="Answers">
+1. Two (15 + 15 = 30), in either order of the two short ones; the 50-minute one no longer fits. Shortest first maximizes the number finished ([proof](#shortest-first-minimizes-icpc-penalty)).
+2. Value is not a rate: without times and chances you cannot rank. Compute $p v / t$ for both.
+3. No: the rates are $0.9 \cdot 40 / 10 = 3.6$ and $0.9 \cdot 60 / 30 = 1.8$. Staying is right now, because the **new** estimate is good; the 30 spent minutes still do not count.
+4. No: the swap may break the precedence, so the order is constrained; see the tree-precedence variant on [Scheduling And Exchange Arguments](../../greedy/scheduling-exchange-arguments/#precedence-on-a-tree-merge-the-best-ratio-into-its-parent).
+5. (a) this page, shortest first; (b) [Algorithm Engineering](../algorithm-engineering/); (c) [The Vietnamese Exam Room](../../../practice/contest-day/#the-vietnamese-exam-room) on Contest Day; (d) this page, rates and the bailout lemma; (e) a validator, [Local Judge Workflow](../../../notebook/local-judge-workflow/).
+</Hint>
+
+## Practice Ladder
+
+Contest engineering is practiced on whole timed sets, not single problems. Each item names what to practice; after each, write one
+[retrospective record](#the-retrospective-record).
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Site', name: 'Codeforces Short Round 01', url: '../../../practice/mixed-rounds/codeforces-short-round-01/', note: 'fill the triage table in the first 10 minutes, then follow the rate order' },
+		{ judge: 'Site', name: 'Contest Core Switching 01', url: '../../../practice/mixed-rounds/contest-core-switching-01/', note: 'write a time budget per problem before coding; re-rate at each budget' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Site', name: 'ICPC Breadth And Implementation 01', url: '../../../practice/mixed-rounds/icpc-breadth-and-implementation-01/', note: 'shortest first on one machine; count the penalty you would have had in the statement order' },
+		{ judge: 'VOI', name: 'One VOI day from the archive', url: '../../../contests/voi/', note: 'three tasks, 180 minutes, subtask rates; bank the small tests of all three first' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'IOI', name: 'One IOI day from the archive', url: '../../../contests/ioi/', note: 'five hours, subtasks; at least one written bailout decision with its rates' },
+		{ judge: 'ICPC', name: 'One ICPC Asia Pacific Championship set', url: '../../../contests/icpc-apc/', note: 'five hours as a team or solo with roles; compare your order with the scoreboard' },
+	]}
+/>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Contest engineering: contest checklist">
+
+**Key takeaways:**
+
+- rate every item by $p v / t$ before coding;
+- order by what the format rewards: shortest first (ICPC), points per minute (OI), $w / t$ (decaying scores);
+- decide on bailing out from the future only;
+- one retrospective record, one change.
+
+**Recognition cues:** solved after the end, one task ate the contest, a known template rebuilt, the same loss every week.
+
+**Core to know by heart:**
+
+```text
+rate = p * v / t            (re-rate at every budget)
+ICPC: shortest first; +20 per rejected try on a solved problem
+OI:   ratio order, then compare with the best single item that fits
+```
+
+**Before submitting:**
+
+- the sure points of every task are banked ([step 3](#step-3-fill-the-clock));
+- the testing loop matches the task ([variant](#debugging-drift-pick-the-loop-by-the-symptom));
+- a parked task has a two-line restart note ([step 4](#step-4-re-rate-at-a-checkpoint)).
+
+**Limits ↔ complexity:** about $10^8$ simple operations per second; an idea that is 100 times too slow is a subtask, not the full solution ([How Far It Scales](../../foundations/reasoning/#how-far-it-scales)).
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Ask the class: "Which task did you start first in the last contest, and why?"
+2. (10 min) The model: $v$, $t$, $p$ and the rate; the worked example on the board.
+3. (10 min) Shortest first for ICPC: the swap proof with two problems.
+4. (10 min) Guided Exercise 3: the 0/1 counterexample.
+5. (10 min) The sunk-time lemma with Guided Exercise 4.
+
+**Homework:** Codeforces Short Round 01 with a filled triage table, and one retrospective record.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Decaying scores and Smith's rule.
+7. (15 min) The testing-loop table; one live stress test.
+8. (15 min) Students write a retrospective record for their last real contest and share the "what will change" line.
+
+**Homework:** one VOI day from the archive under exam conditions, with a written bailout decision.
+
+**Board example:** the four-row triage table and its rate column.
+
+**Questions to ask:** "What would change if C1 were 10 minutes?" "Which minutes count when you decide to stop?" "What is the first failure of this lost task?"
+
+**Typical mistakes:** Wrong Reasoning 1, 2 and 6.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- ICPC regional rules example: [NCNA rules page](https://nc.na.icpc.global/rules/) (read 2026-12-13: ranked by problems solved, then total time; a solved problem costs the minutes to its first accepted run plus 20 for every earlier rejected run not rejected for a compilation error; unsolved problems cost nothing), and the [World Finals Programming Environment](https://docs.icpc.global/worldfinals-programming-environment/).
+- USACO, [Contest Instructions and Rules](https://usaco.org/index.php?page=instructions); IOI, [Regulations](https://ioinformatics.org/page/regulations/9) (version approved at IOI 2024).
+- W. E. Smith, "Various optimizers for single-stage production", *Naval Research Logistics Quarterly* 3 (1956) 59–66 (shortest first, weighted rule).
+- G. B. Dantzig, "Discrete-variable extremum problems", *Operations Research* 5 (1957) 266–288 (fractional knapsack greedy).
+- T. H. Cormen, C. E. Leiserson, R. L. Rivest, C. Stein, *Introduction to Algorithms*, 3rd ed., Section 16.2 (fractional vs 0/1 knapsack) and Problem 16-2 (minimizing average completion time).
+- A. Trotman and C. Handley, [Programming Contest Strategy](https://web.archive.org/web/20240421084002/http://www.cs.otago.ac.nz/homepages/andrew/papers/2006-4.pdf), *Computers & Education* 50(3), 2008, [doi:10.1016/j.compedu.2006.08.008](https://doi.org/10.1016/j.compedu.2006.08.008).
+- R. Buehler, D. Griffin, M. Ross, "Exploring the 'planning fallacy'", *Journal of Personality and Social Psychology* 67(3), 1994, 366–381.
+- [KACTL](https://github.com/kth-competitive-programming/kactl) (a team notebook built for fast retrieval), [USACO Guide](https://usaco.guide/).
+
+**Repo anchors:**
+
+- [Contest Engineering Ladder](../../../practice/ladders/advanced/contest-engineering/)
+- [Contest Day: Experience And Habits](../../../practice/contest-day/) (before, during, after, and the [checklist](../../../practice/contest-day/#checklist)), [Contest Playbooks](../../../practice/contest-playbooks/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/), [Local Judge Workflow](../../../notebook/local-judge-workflow/), [Notebook](../../../notebook/), [Template Library](../../../template-library/), [Mixed Rounds](../../../practice/mixed-rounds/)
+
+**What to learn next:** [Algorithm Engineering](../algorithm-engineering/) for making one solution fast and trusted, and the
+[Contest Playbooks](../../../practice/contest-playbooks/) page of the format you train for.

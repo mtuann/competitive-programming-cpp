@@ -210,8 +210,11 @@ class GenerateProblemCatalogTests(unittest.TestCase):
         note_path = self.prepare_minimal_repo()
         self.edit_note(note_path, "- Difficulty: `easy`", "- Difficulty: `very hard`")
         self.assertEqual(gpc.build_problem_rows()[0]["difficulty"], "very-hard")
+        # a bare rating follows the one rule in page-structure.json tierRule (Codeforces: > 1900 Hard)
         self.edit_note(note_path, "- Difficulty: `very hard`", "- Difficulty: `2200`")
-        self.assertEqual(gpc.build_problem_rows()[0]["difficulty"], "very-hard")
+        self.assertEqual(gpc.build_problem_rows()[0]["difficulty"], "hard")
+        self.edit_note(note_path, "- Difficulty: `2200`", "- Difficulty: `1400`")
+        self.assertEqual(gpc.build_problem_rows()[0]["difficulty"], "medium")
 
     def test_validate_rejects_unknown_difficulty_judge_and_status(self) -> None:
         self.configure_repo()

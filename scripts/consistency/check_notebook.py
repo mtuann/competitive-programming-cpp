@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
 """Notebook standard check (topic-review-standard, "Notebook Pages", teacher 2026-12-13).
 
-Checks hot sheets, area cheatsheets, workflows and the ladder -> hot sheet link. One JSON line per finding
+Checks hot sheets, area cheatsheets and workflows. One JSON line per finding
 {file, line, check: "notebook/<id>", severity, message, suggestion}, like the other consistency scripts.
+
+- The area list (which topics a cheatsheet must list) comes from web/src/lib/levels.json `areas` through
+  scripts/consistency/areas.py; an area whose cheatsheet does not exist yet is skipped.
+- A hot sheet's Code Core renders the topic's core block and limits line with `<TopicCore topic="<area>/<leaf>" />`
+  (no hand copies). The hot sheet's topic is that prop; without it, the first Go Deeper link.
+- Ladder pages are generated (frame 2026-12-13), so there is no ladder -> hot sheet check here.
 
 Usage:
     python3 scripts/consistency/check_notebook.py                 # all pages -> findings/notebook.jsonl, counts per check
@@ -18,6 +24,9 @@ import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import areas as area_list  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "web/src/content/docs"
@@ -40,20 +49,10 @@ LEAD = {"en": "Use this page when", "vi": "Dùng trang này khi"}
 CORE_LABEL = {"en": "**Core to know by heart:**", "vi": "**Đoạn code cần thuộc:**"}
 LIMIT_LABEL = {"en": "**Limits ↔ complexity:**", "vi": "**Giới hạn ↔ độ phức tạp:**"}
 JARGON = re.compile(r"\b(flagship|in-lane|lane|starters?|compare point|reopen\w*|rep)\b", re.I)
-# area cheatsheet -> topic folders of that area
-AREAS = {
-    "foundations-cheatsheet": ["foundations"],
-    "data-structures-cheatsheet": ["data-structures"],
-    "graph-cheatsheet": ["graphs"],
-    "dp-cheatsheet": ["dp"],
-    "string-cheatsheet": ["strings"],
-    "math-cheatsheet": ["math"],
-    "number-theory-cheatsheet": [],
-    "combinatorics-cheatsheet": ["combinatorics"],
-    "geometry-cheatsheet": ["geometry"],
-    "greedy-cheatsheet": ["greedy"],
-    "advanced-cheatsheet": ["advanced"],
-}
+# area cheatsheet slug -> topic routes it must list (levels.json `areas`)
+AREAS = area_list.cheatsheet_topics()
+TOPIC_CORE = re.compile(r"<TopicCore\b([^>]*?)/?>")
+TOPIC_PROP = re.compile(r"""\btopic\s*=\s*(?:"([^"]*)"|'([^']*)'|\{\s*["']([^"']*)["']\s*\})""")
 REFERENCE_PAGES = {"cpp-stl-cheatsheet"}
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 
@@ -112,15 +111,29 @@ def resolve(page: Path, href: str) -> Path | None:
     return None
 
 
-def contest_parts(topic_src: str, lang: str):
-    core = None
-    i = topic_src.find(CORE_LABEL[lang])
-    if i >= 0:
-        m = re.search(r"```[a-z]*\n.*?\n```", topic_src[i:], re.S)
-        if m:
-            core = m.group(0)
-    m = re.search(rf"(?m)^{re.escape(LIMIT_LABEL[lang])}.*$", topic_src)
-    return core, (m.group(0) if m else None)
+def topic_from_prop(value: str, lang: str) -> Path | None:
+    """`<TopicCore topic=...>` value -> topic page. Accepts 'graphs/two-sat', 'topics/graphs/two-sat', '/topics/...'."""
+    v = value.strip().strip("/")
+    v = re.sub(r"^(?:competitive-programming-cpp/)?(?:vi/)?", "", v)
+    v = re.sub(r"^topics/", "", v)
+    if not v:
+        return None
+    root = DOCS / ("vi" if lang == "vi" else "") / "topics"
+    for cand in (root / f"{v}.mdx", root / v / "index.mdx"):
+        if cand.exists():
+            return cand
+    return None
+
+
+def link_key(page: Path, href: str) -> str | None:
+    """One key per link target for the 'max 8 / no target twice' rules: the resolved page plus its anchor.
+    In-page anchors (#...) are not link targets."""
+    if href.startswith("#"):
+        return None
+    path, _, anchor = href.partition("#")
+    t = resolve(page, path) if not path.startswith(("http", "mailto")) else None
+    base = str(t) if t else path.rstrip("/")
+    return base + ("#" + anchor if anchor else "")
 
 
 def check_hot(page: Path, lang: str):
@@ -154,45 +167,59 @@ def check_hot(page: Path, lang: str):
     if jj:
         out.append(finding(rel, 1, "hot-jargon", f"in-house words: {', '.join(jj)}"))
     links = LINK.findall(prose)
-    targets = [h.split("#")[0] for h in links]
-    if len(set(targets)) > 8:
-        out.append(finding(rel, 1, "hot-links", f"{len(set(targets))} distinct link targets (max 8)"))
-    dup = [t for t, c in Counter(targets).items() if c > 1]
+    keys = [k for k in (link_key(page, h) for h in links) if k]
+    pages = {k.split("#")[0] for k in keys}
+    if len(pages) > 8:
+        out.append(finding(rel, 1, "hot-links", f"{len(pages)} distinct link targets (max 8)"))
+    dup = [t for t, c in Counter(keys).items() if c > 1]
     if dup:
-        out.append(finding(rel, 1, "hot-link-twice", f"linked more than once: {', '.join(dup)}"))
+        shown = [str(Path(d.split("#")[0]).relative_to(DOCS)) + ("#" + d.split("#", 1)[1] if "#" in d else "")
+                 if d.startswith(str(DOCS)) else d for d in dup]
+        out.append(finding(rel, 1, "hot-link-twice", f"linked more than once: {', '.join(shown)}"))
     for h in links:
         if re.search(r"(codeforces|atcoder|cses\.fi|oj\.vnoi|kattis|spoj|luogu|leetcode)", h):
             out.append(finding(rel, 1, "hot-judge-link", f"problem link on a hot sheet: {h}"))
-    # topic = first link of Go Deeper
+    # Go Deeper: its first link is the topic page
     gi, gsec = section(lines, heads, want[5])
-    topic = None
     gb = [ln for ln in gsec if ln.startswith("- ")]
+    go_topic = None
     if gb:
         m = LINK.search(gb[0])
-        topic = resolve(page, m.group(1)) if m else None
-    if topic is None:  # before migration: the first topic link anywhere names the topic (for the ladder check)
-        for h in links:
-            t = resolve(page, h)
-            if t and "/topics/" in str(t):
-                fallback = t
-                break
-        else:
-            fallback = None
-    else:
-        fallback = topic
+        go_topic = resolve(page, m.group(1)) if m else None
+    if go_topic is not None and "/topics/" not in str(go_topic):
+        go_topic = None
     if not 2 <= len(gb) <= 4:
         out.append(finding(rel, (gi or 0) + 1, "hot-go-deeper", f"{len(gb)} bullets in {want[5]} (2–4)"))
-    if not topic or "/topics/" not in str(topic):
+    if go_topic is None:
         out.append(finding(rel, (gi or 0) + 1, "hot-topic", "the first Go Deeper bullet must link the topic page"))
+    # Code Core: <TopicCore topic="..." /> renders the core block and limits line (never copied by hand)
+    ci, csec = section(lines, heads, want[3])
+    ctext = "\n".join(csec)
+    cline = (ci or 0) + 1
+    tags = TOPIC_CORE.findall(ctext)
+    prop_topic = None
+    if not tags:
+        sugg = ""
+        if go_topic is not None:
+            troot = DOCS / ("vi" if lang == "vi" else "") / "topics"
+            tr = go_topic.relative_to(troot).with_suffix("")
+            tr = tr.parent if tr.name == "index" else tr
+            sugg = f'<TopicCore topic="{tr.as_posix()}" />'
+        out.append(finding(rel, cline, "hot-topiccore", f"{want[3]} must render the topic's core with <TopicCore topic=\"…\" />", sugg=sugg))
     else:
-        core, limit = contest_parts(topic.read_text(), lang)
-        ci, csec = section(lines, heads, want[3])
-        ctext = "\n".join(csec)
-        if core and core not in ctext:
-            out.append(finding(rel, (ci or 0) + 1, "hot-core-copy", f"Code Core must contain the topic's core block byte for byte ({topic.relative_to(ROOT)})"))
-        if limit and limit not in ctext:
-            out.append(finding(rel, (ci or 0) + 1, "hot-limits-copy", "Code Core must contain the topic's limits line byte for byte", sugg=limit))
-    return out, fallback
+        if len(tags) > 1:
+            out.append(finding(rel, cline, "hot-topiccore", f"{len(tags)} <TopicCore> tags in {want[3]} (exactly 1)"))
+        m = TOPIC_PROP.search(tags[0])
+        value = next((g for g in m.groups() if g is not None), "") if m else ""
+        prop_topic = topic_from_prop(value, lang) if value else None
+        if prop_topic is None:
+            out.append(finding(rel, cline, "hot-topiccore-target", f"<TopicCore> topic prop {value!r} is not a topic page"))
+        elif go_topic is not None and prop_topic != go_topic:
+            out.append(finding(rel, cline, "hot-topic-mismatch",
+                               f"<TopicCore> names {prop_topic.relative_to(DOCS)} but Go Deeper starts with {go_topic.relative_to(DOCS)}"))
+    if CORE_LABEL[lang] in ctext or re.search(rf"(?m)^{re.escape(LIMIT_LABEL[lang])}", ctext):
+        out.append(finding(rel, cline, "hot-core-handcopy", f"{want[3]} copies the topic's core block or limits line by hand; <TopicCore> renders them", sev="fix"))
+    return out, (prop_topic or go_topic)
 
 
 def check_cheat(page: Path, lang: str, hot_of_topic: dict, cheat_rows: dict):
@@ -224,13 +251,13 @@ def check_cheat(page: Path, lang: str, hot_of_topic: dict, cheat_rows: dict):
     for t in linked:
         if t.name.endswith("-hot-sheet.mdx"):
             cheat_rows[(lang, t)].append(rel)
-    root = DOCS / ("vi" if lang == "vi" else "") / "topics"
-    for folder in AREAS.get(slug, []):
-        for tp in sorted((root / folder).rglob("*.mdx")):
-            if tp.name == "index.mdx" and tp.parent == root / folder:
-                continue
-            if tp not in linked:
-                out.append(finding(rel, (si or 0) + 1, "cheat-coverage", f"topic not in the table: {tp.relative_to(DOCS)}"))
+    if slug not in AREAS:
+        out.append(finding(rel, 1, "cheat-area", "cheatsheet is not named by any area in web/src/lib/levels.json `areas`"))
+    base = DOCS / ("vi" if lang == "vi" else "")
+    for route in AREAS.get(slug, []):
+        tp = next((c for c in (base / f"{route}.mdx", base / route / "index.mdx") if c.exists()), None)
+        if tp is not None and tp not in linked:
+            out.append(finding(rel, (si or 0) + 1, "cheat-coverage", f"topic not in the table: {tp.relative_to(DOCS)}"))
     for h in re.findall(r"\]\(([^)]*practice/ladders/[^/)#]+/[^/)#]+/[^/)#]+/?(?:#[^)]*)?)\)", src):  # notes only; ladders are fine
         out.append(finding(rel, 1, "cheat-note-link", f"cheatsheets do not link problems or notes: {h}"))
     return out
@@ -254,7 +281,7 @@ def is_workflow(slug: str) -> bool:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--only", nargs="*", default=None)
     ap.add_argument("--stdout", action="store_true")
     ap.add_argument("--out", default=str(DEFAULT_OUT))
@@ -285,23 +312,6 @@ def main() -> int:
                 if n != 1:
                     findings.append(finding(str(page.relative_to(ROOT)), 1, "hot-in-one-cheatsheet",
                                             f"listed in {n} cheatsheet tables (exactly 1)"))
-        # ladder Retrieval Layer -> hot sheet of its topic
-        for (lang, topic), hot in hot_of_topic.items():
-            lad_root = DOCS / ("vi/" if lang == "vi" else "") / "practice/ladders"
-            rel_topic = topic.relative_to(DOCS / ("vi" if lang == "vi" else "") / "topics" if lang == "vi" else DOCS / "topics")
-            parts = rel_topic.with_suffix("").parts
-            cands = [lad_root / parts[0] / f"{parts[-1]}.mdx", lad_root / parts[0] / parts[-1] / "index.mdx"]
-            lad = next((c for c in cands if c.exists()), None)
-            if not lad:
-                continue
-            src = lad.read_text()
-            lines = src.split("\n")
-            heads = h2s(lines)
-            name = "Retrieval Layer" if lang == "en" else "Tra cứu nhanh"
-            _, sec = section(lines, heads, name)
-            if not any(resolve(lad, h) == hot for ln in sec for h in LINK.findall(ln)):
-                findings.append(finding(str(lad.relative_to(ROOT)), 1, "ladder-hot-link",
-                                        f"{name} does not link {hot.relative_to(DOCS)}"))
     findings.sort(key=lambda f: (f["file"], f["line"], f["check"]))
     if a.stdout:
         for f in findings:

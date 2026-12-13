@@ -34,6 +34,11 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+import sys as _sys
+
+_sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tier_rule import tier as rating_tier  # noqa: E402
+
 
 ROOT = Path(__file__).resolve().parents[1]
 GITHUB_BLOB = "https://github.com/mtuann/competitive-programming-cpp/blob/main/"
@@ -567,16 +572,8 @@ def normalize_difficulty(value: object) -> str:
 
     rating_match = re.search(r"\b(\d{3,4})\b", text)
     if rating_match:
-        rating = int(rating_match.group(1))
-        if rating <= 1200:
-            return "easy"
-        if rating <= 1600:
-            return "medium"
-        if rating <= 1800:
-            return "medium-hard"
-        if rating <= 2100:
-            return "hard"
-        return "very-hard"
+        # a bare rating is a Codeforces-style rating: the one rule in page-structure.json `tierRule`
+        return (rating_tier("Codeforces", int(rating_match.group(1))) or "").lower()
 
     text = text.replace("_", " ")
     text = re.sub(r"\s+", " ", text).strip()

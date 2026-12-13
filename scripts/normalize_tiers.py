@@ -4,7 +4,8 @@
 Ladders are `<ProblemList title="Easy" | "Medium" | "Hard" problems={[ ... ]} />` blocks (VI titles
 "Dễ" / "Trung bình" / "Khó", from web/src/lib/page-structure.json). Codeforces problems follow the teacher's
 rating rule (< 1400 Easy, 1400-1900 Medium, > 1900 Hard). This script places the problems of three other
-judges by an outside difficulty number, with these bands:
+judges by an outside difficulty number. All bands live in web/src/lib/page-structure.json `tierRule` (read through
+scripts/tier_rule.py); they are:
 
 - AtCoder: the AtCoder Problems difficulty estimate, clipped the way AtCoder Problems shows it
   (d < 400 becomes round(400 / exp((400 - d) / 400))), from
@@ -59,6 +60,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tier_rule import tier as rule_tier  # noqa: E402  (bands: page-structure.json tierRule)
 from translation_status import body_hash, split_front_matter, stored_hash  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -134,7 +136,7 @@ class Lookup:
         if d < 400:
             d = 400 / math.exp((400 - d) / 400)
         d = round(d)
-        tier = "Easy" if d < 1000 else "Medium" if d < 1600 else "Hard"
+        tier = rule_tier("AtCoder", d)
         return tier, f"{d}" + (" (experimental)" if m.get("is_experimental") else "")
 
     def _cached(self, judge: str, key: str, url: str, parse) -> dict | None:
@@ -172,7 +174,7 @@ class Lookup:
         label = LUOGU_LABELS.get(d, str(d))
         if d <= 0:
             return None, label
-        return ("Easy" if d <= 2 else "Medium" if d <= 5 else "Hard"), label
+        return rule_tier("Luogu", d), label
 
     def kattis(self, pid: str) -> tuple[str | None, str]:
         def parse(html: str):
@@ -187,7 +189,7 @@ class Lookup:
             return None, "not fetched"
         vals = data["values"]
         score = sum(vals[:2]) / len(vals[:2])
-        tier = "Easy" if score < 3.0 else "Medium" if score < 5.0 else "Hard"
+        tier = rule_tier("Kattis", score)
         shown = data["shown"] + (f" (midpoint {score:.2f})" if len(vals) > 1 else "")
         return tier, shown
 

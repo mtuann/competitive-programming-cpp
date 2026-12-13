@@ -1,157 +1,121 @@
 ---
 title: "Local Judge Workflow"
-description: "This page is for the class of problems where \"run the binary on stdin\" is not enough."
+description: "Use this page when running the program on a saved input is not enough: interactive tasks, simulator or hidden-state judges and query budgets, tested with a small C++ interactor joined to the solution through a pipe, a saved transcript and the repo's run_cpp_tests.py."
 ---
 
 import BugBadge from '~/components/visual/bug-zoo/BugBadge.astro';
 
-This page is for the class of problems where "run the binary on stdin" is not enough.
+Use this page when running the program on a saved input is not enough: interactive tasks, simulator or hidden-state judges and query budgets, tested with a small C++ interactor joined to the solution through a pipe, a saved transcript and the repo's run_cpp_tests.py.
 
-- Trigger: interactive tasks, simulator-style judges, or hidden-state protocol tasks
-- Inputs needed: a solution binary plus either fixed tests, a simulator, or a saved transcript / seed
-- Output artifact: one reproducible failing transcript or enough evidence that the local harness is trustworthy
-- Stop condition: one clean harness loop that you can rerun without guessing
-- Pair with: [Foundations cheatsheet](../foundations-cheatsheet/), [Stress testing workflow](../stress-testing-workflow/), [Special Judge / Output Protocol Workflow](../special-judge-output-protocol-workflow/), [Interactive Protocol Clinic 01](../../practice/contest-playbooks/interactive-protocol-clinic-01/)
+## Use This Workflow When
 
-Use it when:
+- the task is interactive: the judge answers your queries, so there is no fixed input to save;
+- a simulator or a hidden state decides the verdict, or a query budget must be enforced;
+- you got Idleness Limit Exceeded, a protocol error, or Wrong Answer on an interactive task whose logic looks right.
 
-- the task is interactive
-- you want a local harness that behaves more like the real judge
-- there is a simulator, hidden state, or query budget to enforce
+Otherwise → the workflow chooser on the [Notebook](../../notebook/#choose-a-workflow) page. Ordinary input/output tasks are
+[Build And Debug Workflow](../build-and-debug-workflow/) and [Stress Testing Workflow](../stress-testing-workflow/); a batch task
+with many accepted answers is [Checker-First Workflow](../special-judge-output-protocol-workflow/).
 
-If you are still on ordinary batch tasks like `Weird Algorithm` or `Missing Number`, this page is too early. Stay with the normal stdin/stdout loop from the [Foundations cheatsheet](../foundations-cheatsheet/) first.
+## What You Need
 
-If the harness exists but the leak is still `flush / budget / transcript / stop-condition`, pair this page with [Interactive Protocol Clinic 01](../../practice/contest-playbooks/interactive-protocol-clinic-01/).
+Keep three roles in three files, so that the submission stays clean and each failure has one place to look:
 
-## Which Workflow To Use Right Now
+| File | Role |
+| --- | --- |
+| `<name>.cpp` | the solution you submit |
+| `<name>.interactor.cpp` | the local judge: reads a test file, answers queries, enforces the budget, exits 0 = accepted, 1 = wrong answer, 2 = protocol error |
+| `<name>.gen.cpp` (optional) | prints a hidden instance, as in the stress kit (`./gen <seed> [small\|edge\|max]`) |
+| `<name>.tests/<k>.txt` | saved hidden instances (test files for the interactor) |
 
-Choose this page only if simple stdin/stdout runs are not enough anymore:
+The repo's example is Codeforces 1520F1 Guess the K-th Zero:
+[`local-interactor.cpp`](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/advanced/local-interactor.cpp)
+plays the judge (`./interactor <test-file> [-v]` or `./interactor --seed S [n] [-v]`; `-v` prints the transcript to `stderr`),
+and [`solutions/advanced/interactive-problems/`](https://github.com/mtuann/competitive-programming-cpp/tree/main/solutions/advanced/interactive-problems)
+holds the solution and its kit. The protocol itself is taught in [Interactive Problems](../../topics/advanced/interactive-problems/).
+Builds and flags: [Build And Debug Workflow](../build-and-debug-workflow/).
 
-- interactive protocol
-- simulator or hidden-state harness
-- query-budget enforcement
+## The Loop
 
-If the problem is still a normal batch task, go back to the [Foundations cheatsheet](../foundations-cheatsheet/) or, if trust is the issue, to [Stress testing workflow](../stress-testing-workflow/). If the task is batch but judged by a predicate or custom validator, go to [Special Judge / Output Protocol Workflow](../special-judge-output-protocol-workflow/).
+1. **Write the protocol down** from the statement: who speaks first, the exact query and answer formats, the budget, what the judge
+   sends on an invalid query (often `-1`), and when the program must stop.
+2. **Flush after every line you send.** <BugBadge bug="slow-io" /> Use `endl`, or `'\n'` followed by `flush`; never rely on the
+   buffer emptying by accident:
 
-## Core Goal
+   ```cpp
+   cout << "? " << l << ' ' << r << endl;  // endl = '\n' + flush
+   long long reply;
+   if (!(cin >> reply) || reply == -1) exit(0);  // stop at once on an error reply
+   ```
 
-Separate three roles clearly:
+3. **Write the interactor** with the same protocol, counting queries and rejecting anything outside the budget. Keep it small and
+   obviously right: it is the brute force of this loop.
+4. **Join the two programs with a named pipe** (Linux, macOS; on Windows use WSL):
 
-1. `solution`
-2. `input generator` or fixed tests
-3. `judge / validator / simulator`
+   ```bash
+   g++ -std=c++17 -O2 -o sol guessthekthzero.cpp
+   g++ -std=c++17 -O2 -o interactor guessthekthzero.interactor.cpp
+   mkfifo pipe
+   ./sol < pipe | ./interactor guessthekthzero.tests/1.txt > pipe
+   ```
 
-When those roles are mixed together, debugging gets noisy very quickly.
+   The interactor's `stdout` goes into the pipe, which is the solution's `stdin`; the solution's `stdout` is the interactor's
+   `stdin`. The verdict is printed to `stderr`.
+5. **Make one failure reproducible** before running many: a saved test file or a seed, plus the transcript (`-v`) of the run.
+6. **Run many hidden instances**, then read the transcript of the first failure:
 
-## Minimum Setup
+   ```bash
+   for s in $(seq 1 200); do ./sol < pipe | ./interactor --seed $s 20 > pipe || break; done
+   ```
 
-For most local-judge tasks, keep this file split:
+7. **Fix, save the instance as a test file, rerun** the whole set.
 
-- `sol.cpp`
-- `judge.py` or `judge.cpp`
-- optional `gen.cpp`
-- one saved transcript or seed when something fails
+### In The Repo
 
-This keeps the submission candidate clean while giving you one place to inspect protocol behavior.
-
-## Interactive Baseline
-
-For interactive problems, the default habits are:
-
-- flush after every query or answer <BugBadge bug="slow-io" />
-- keep query count visible
-- log judge-facing traffic to `stderr`, not `stdout`
-- simulate the judge locally with a deterministic harness first
-
-Minimal flush-safe pattern:
-
-```cpp
-cout << "? " << x << ' ' << y << endl;
-```
-
-or:
-
-```cpp
-cout << "? " << x << ' ' << y << '\n' << flush;
-```
-
-Never rely on accidental flushing.
-
-## Recommended File Split
-
-Use this shape when the task is complicated enough:
-
-- `sol.cpp` for the actual submission candidate
-- `judge.py` or `judge.cpp` for the local simulator
-- optional `gen.cpp` for random instance generation
-
-That keeps the contest binary clean while still letting you test protocol behavior.
-
-## Batch Predicate Tasks
-
-If the problem is not interactive but still needs a local validator for many valid answers or special judging, use [Special Judge / Output Protocol Workflow](../special-judge-output-protocol-workflow/). This page is narrower: it is mainly for protocol loops, simulators, and hidden-state harnesses.
-
-## Command-Line Loop
-
-Typical local workflow:
+`run_cpp_tests.py` finds `<name>.interactor.cpp` and joins it to the solution through two pipes: first every test file in
+`<name>.tests/`, then the generator's edge cases and small seeds (there is no brute force). A run with no verdict after the time
+limit is reported as a probable missing flush.
 
 ```bash
-c++ -std=c++20 -O2 -Wall -Wextra -pedantic sol.cpp -o sol
-mkfifo pipe
-python3 judge.py input.txt < pipe | ./sol > pipe
+python3 scripts/run_cpp_tests.py solutions/advanced/interactive-problems
 ```
 
-The named pipe closes the loop: the judge's `stdout` is the solution's `stdin`, and the solution's `stdout` comes back to the judge's `stdin`. (`python3 judge.py < input.txt` alone never talks to `sol`.)
+### Simulator And Hidden-State Tasks
 
-Or, when the judge launches the solution:
+The same split works when the "judge" is a simulator (a game, a robot, a scored process): the interactor owns the hidden state and
+the rules, the solution only sees what the statement lets it see. Log the state on the interactor side, never in the solution's
+`stdout`.
 
-```bash
-python3 judge.py ./sol
-```
+## In A Contest
 
-For randomized protocol checks:
+1. Flush every query from the first line you write; put the `ask()` function at the top of the file.
+2. Count queries in the solution too, and `assert` the budget locally.
+3. If the judge has no local tool, play the judge by hand once: type the replies for a tiny hidden instance.
+4. If time allows, write a ten-line interactor for one fixed hidden instance and pipe the two programs as above.
+5. Print debug output to `cerr` only; anything extra on `cout` is read by the judge as a query.
 
-```bash
-for seed in $(seq 1 200); do
-  python3 judge.py ./sol "$seed" || break
-done
-```
+## Main Traps
 
-The first goal is not "run many seeds." The first goal is "make one seed fully reproducible."
-
-## Transcript Discipline
-
-When debugging a local judge, keep one transcript per failure:
-
-- seed
-- initial hidden instance
-- all queries and replies
-- reason the judge rejected the run
-
-This is much more useful than only seeing "Wrong Answer".
-
-## Query Budget Discipline
-
-Interactive bugs are often not logic bugs, but process bugs:
-
-- one extra query
-- forgetting to stop after a final answer
-- reading input after the protocol should have ended
-- using buffered output without flushing
-
-Make the harness enforce the query budget strictly.
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| Idleness Limit Exceeded, or the local run hangs | a query was not flushed | `endl`, or `'\n'` plus `flush`, after every line |
+| Wrong Answer after many correct queries | one query over the budget | count queries; check the bound on the worst case, not on the samples |
+| a protocol error at the end | the program kept reading after the final answer, or answered twice | stop right after the final answer |
+| a strange reply is treated as data | the error reply (`-1`) was not checked | exit at once on an error reply |
+| the judge reads garbage | debug output went to `cout` | print debug output to `cerr` only |
+| a failure that never comes back | the hidden instance was random and not saved | run from a seed or a saved test file; keep the transcript |
+| passes locally, fails on the judge | the local interactor is looser than the statement (no budget, no `-1`) | make the interactor follow the statement's protocol exactly |
 
 ## Done When
 
-- the harness can reproduce one failure from a saved seed or transcript
-- the protocol roles are clearly separated
-- the solution no longer depends on accidental flushing
-- one rerun command is stable enough that you would trust it tomorrow
+- one command reruns any failure from a saved test file or seed;
+- the interactor rejects a query over the budget and an invalid query;
+- every line the solution sends is flushed, and nothing else reaches `cout`;
+- the solution passes the saved tests and many seeds, worst case included.
 
-## Good Pairings
+## Go Deeper
 
-- [Contest checklist](../contest-checklist/)
-- [Stress testing workflow](../stress-testing-workflow/)
-- [Anti-Hack Workflow](../anti-hack-workflow/)
-- [Interactive Protocol Clinic 01](../../practice/contest-playbooks/interactive-protocol-clinic-01/)
-- [Contest Engineering](../contest-engineering/)
+- [Interactive Problems](../../topics/advanced/interactive-problems/): protocols, query budgets and adaptive judges
+- [Interactive Protocol Clinic 01](../../practice/contest-playbooks/interactive-protocol-clinic-01/): practice on flush, budget and transcript mistakes
+- [Stress Testing Workflow](../stress-testing-workflow/): the generator and the loop this page reuses
+- [Checker-First Workflow](../special-judge-output-protocol-workflow/): batch tasks judged by a rule instead of one answer

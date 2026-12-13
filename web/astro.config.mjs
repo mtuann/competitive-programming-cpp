@@ -7,6 +7,7 @@ import svelte from '@astrojs/svelte';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import rehypeKatexNowrap from './src/lib/rehype-katex-nowrap.mjs';
+import remarkTopicCore from './src/lib/remark-topic-core.mjs';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 
@@ -145,10 +146,39 @@ const H1_RETIRED = {
  * @type {Record<string, string>}
  */
 const MOVED_PAGES = {
+	// Frame pass 2026-12-13: Build Kit folded into the notebook, contest pages merged, hot sheets named after their topic.
+	'docs/build-kit': 'notebook',
+	'notebook/many-valid-answers-validator-first-workflow': 'notebook/special-judge-output-protocol-workflow',
+	'notebook/contest-engineering': 'topics/advanced/contest-engineering',
+	'notebook/contest-checklist': 'practice/contest-day',
+	'notebook/aliens-trick-hot-sheet': 'notebook/lagrangian-relaxation-hot-sheet',
+	'notebook/b-tree-hot-sheet': 'notebook/b-trees-hot-sheet',
+	'notebook/balanced-bst-hot-sheet': 'notebook/balanced-bsts-hot-sheet',
+	'notebook/binary-trie-hot-sheet': 'notebook/binary-trie-xor-hot-sheet',
+	'notebook/centroid-hot-sheet': 'notebook/centroid-decomposition-hot-sheet',
+	'notebook/cht-hot-sheet': 'notebook/cht-li-chao-hot-sheet',
+	'notebook/discrete-log-hot-sheet': 'notebook/bsgs-discrete-log-hot-sheet',
+	'notebook/eulerian-hot-sheet': 'notebook/eulerian-path-cycle-hot-sheet',
+	'notebook/fenwick-hot-sheet': 'notebook/fenwick-tree-hot-sheet',
+	'notebook/huffman-hot-sheet': 'notebook/huffman-data-compression-hot-sheet',
+	'notebook/hungarian-hot-sheet': 'notebook/hungarian-assignment-hot-sheet',
+	'notebook/interval-tree-hot-sheet': 'notebook/interval-trees-hot-sheet',
+	'notebook/lowlink-hot-sheet': 'notebook/bridges-articulation-hot-sheet',
+	'notebook/lucas-hot-sheet': 'notebook/lucas-theorem-hot-sheet',
+	'notebook/machine-learning-hot-sheet': 'notebook/machine-learning-algorithms-hot-sheet',
+	'notebook/mobius-hot-sheet': 'notebook/mobius-multiplicative-hot-sheet',
+	'notebook/modular-square-root-hot-sheet': 'notebook/modular-square-root-discrete-root-hot-sheet',
+	'notebook/mos-hot-sheet': 'notebook/mos-algorithm-hot-sheet',
+	'notebook/order-statistics-tree-hot-sheet': 'notebook/pbds-order-statistics-hot-sheet',
+	'notebook/skiplist-hot-sheet': 'notebook/skip-lists-hot-sheet',
+	'notebook/sprague-grundy-hot-sheet': 'notebook/game-theory-hot-sheet',
+	'notebook/string-hashing-hot-sheet': 'notebook/hashing-hot-sheet',
+	'notebook/subtree-queries-hot-sheet': 'notebook/euler-tour-subtree-hot-sheet',
+	'notebook/treap-hot-sheet': 'notebook/treap-implicit-hot-sheet',
+	'notebook/x-fast-y-fast-hot-sheet': 'notebook/x-fast-y-fast-tries-hot-sheet',
 	'docs/route-map': 'docs/start-here',
 	'practice/ladders/data-structures/segment-tree/dynamicrangesumqueries': 'practice/ladders/data-structures/fenwick-tree/dynamicrangesumqueries',
 	'docs/deep-topic-taxonomy': '',
-	'topics/advanced/contest-engineering': 'notebook/contest-engineering',
 	'practice/ladders/graphs/tree-dp': 'practice/ladders/dp/tree-dp',
 	'practice/ladders/geometry/right-triangles': 'practice/ladders/geometry/counting-geometry',
 	'practice/ladders/foundations/complexity-and-invariants': 'practice/ladders/foundations/reasoning',
@@ -230,7 +260,8 @@ export default defineConfig({
 	},
 	markdown: {
 		// Starlight and remark-math need the unified (remark/rehype) processor.
-		processor: unified({ remarkPlugins: [remarkMath], rehypePlugins: [[rehypeKatex, { strict: katexStrict }], rehypeKatexNowrap] }),
+		// remarkTopicCore: <TopicCore topic="…" /> in hot sheets becomes the topic's core block and limits line.
+		processor: unified({ remarkPlugins: [remarkTopicCore, remarkMath], rehypePlugins: [[rehypeKatex, { strict: katexStrict }], rehypeKatexNowrap] }),
 	},
 	vite: {
 		// templates/ and solutions/ live outside web/; pages import them as raw text.
