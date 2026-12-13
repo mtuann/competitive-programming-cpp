@@ -157,6 +157,14 @@ def check_heading_case(p, rule):
             yield None, line, f"H{lv} is in sentence case; EN headings are Title Case", ("#" * lv) + " " + sug, None, None
 
 
+def check_heading_math(p, rule):
+    """$math$ in a heading: the anchor id and the table of contents repeat the KaTeX text three times
+    (#distinct-substrings-in-on2on2on2, "O(n2)O(n^2)O(n2)"); write it in plain text / Unicode: O(n²), O(n log n), ⌈N / k⌉."""
+    for lv, text, line in common.headings(p.raw):
+        if re.search(r"(?<!\\)\$[^$]+\$", text):
+            yield None, line, "math in a heading (anchor id and table of contents repeat it)", "plain text or Unicode, e.g. O(n²)", None, None
+
+
 def title_case(text: str) -> str:
     parts = re.split(r"(`[^`]*`|\$[^$]*\$|\[[^\]]*\]\([^)]*\)|\s+)", text)
     out, first = [], True
@@ -349,6 +357,7 @@ def check_listed_template_assumes(p, rule):
 
 CHECKS = {
     "heading_case": check_heading_case,
+    "heading_math": check_heading_math,
     "bigo_code": check_bigo_code,
     "mixed_name_macro": check_mixed_name_macro,
     "bare_url": check_bare_url,
