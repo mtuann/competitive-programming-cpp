@@ -5,7 +5,8 @@
 // Keep the destroyed positions in a set (with sentinels 0 and n + 1) and the sums of the current segments
 // between consecutive destroyed positions in a multiset. Destroying p inside the segment (l, r) removes
 // sum(l+1..r-1) and adds sum(l+1..p-1) and sum(p+1..r-1); the answer is the largest sum in the multiset
-// (an empty segment has sum 0). O(n log n). It also works with negative values, unlike the running maximum.
+// (an empty segment has sum 0). O(n log n). With negative values and whole-block sums it stays correct,
+// unlike the running maximum (see the counterexample on the topic page).
 // Topic: https://mtuann.github.io/competitive-programming-cpp/topics/foundations/thinking/complement-and-reverse/
 #include <cstdio>
 #include <iterator>
