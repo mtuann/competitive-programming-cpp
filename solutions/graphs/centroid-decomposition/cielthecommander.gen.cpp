@@ -1,13 +1,13 @@
 // Test generator for Codeforces 321C Ciel the Commander: a tree on 2 <= n <= 10^5 vertices.
 // Usage: ./gen <seed> [small|edge|max]   (default small).
-//   small  n 2..10, a random tree of a random shape (random parents, path, star, caterpillar)
+//   small  n 2..10, a random tree of a random shape (random parents, path, star, caterpillar, complete binary)
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
 //   max    n = 10^5; by seed % 3: a path (the deepest centroid tree, 17 letters), a random tree,
 //          or a caterpillar; vertices relabelled at random
 // Edge cases:
 //   1-2. the statement samples (star, path of 10)
 //   3. n = 2
-//   4. a path of 2^k - 1 = 63 vertices and of 64 vertices
+//   4. a path of 64 vertices (7 levels; the length is 63 + rnd(0, 1), and seed 4 gives 64)
 //   5. a complete binary tree of 127 vertices
 //   6. a "broom": a path of 40 vertices ending in a star of 40 leaves
 #include <algorithm>

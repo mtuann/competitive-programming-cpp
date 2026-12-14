@@ -85,7 +85,7 @@ struct DominatorTree {
 
 // Cooper-Harvey-Kennedy: the simple iterative alternative. g[1..n] = out-lists. Same output convention as build().
 // Repeats "idom(v) = common dominator-tree ancestor of v's processed predecessors" in reverse postorder until nothing
-// changes; O(n * m) worst case, a few passes on typical graphs.
+// changes; up to O(n * m) per pass, a few passes on typical graphs.
 vector<int> dominators_chk(const vector<vector<int>> &g, int r) {
     int n = (int)g.size() - 1;
     vector<int> post(n + 1, -1), rpo, idom(n + 1, 0);

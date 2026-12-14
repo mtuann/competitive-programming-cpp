@@ -176,6 +176,8 @@ const MOVED_PAGES = {
 	'notebook/subtree-queries-hot-sheet': 'notebook/euler-tour-subtree-hot-sheet',
 	'notebook/treap-hot-sheet': 'notebook/treap-implicit-hot-sheet',
 	'notebook/x-fast-y-fast-hot-sheet': 'notebook/x-fast-y-fast-tries-hot-sheet',
+	// The Push-Relabel hot sheet repeated the flow topic; its content is part of the Flow hot sheet (2026-12-13).
+	'notebook/push-relabel-hot-sheet': 'notebook/flow-hot-sheet',
 	'docs/route-map': 'docs/start-here',
 	'practice/ladders/data-structures/segment-tree/dynamicrangesumqueries': 'practice/ladders/data-structures/fenwick-tree/dynamicrangesumqueries',
 	'docs/deep-topic-taxonomy': '',

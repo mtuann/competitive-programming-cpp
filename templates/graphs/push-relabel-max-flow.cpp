@@ -1,7 +1,8 @@
 // Template: Push-relabel max flow
 // Signal: plain static max-flow / min-cut where you want a non-augmenting-path engine,
 // especially as a dense-graph or hard-benchmark fallback beside Dinic.
-// Assumes: directed network, integral capacities, reverse edges stay paired, and the graph is static during one run.
+// Assumes: PushRelabel pr(N) has vertices 0..N-1; for 1-based input create pr(n + 1) and use the vertex numbers as
+//   read. Directed network, integral capacities >= 0, s != t; the graph is static during one run.
 // Exposes: PushRelabel with add_edge(u, v, cap) and max_flow(s, t).
 // Complexity: strong practical performance; safe coarse bound O(n^2 * m) for this highest-label + gap variant.
 // Main trap: preflow allows intermediate excess away from s/t, so conservation is not a step-by-step invariant.
