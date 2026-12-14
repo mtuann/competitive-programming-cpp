@@ -50,6 +50,10 @@ TARGETS = {"html": 15 * KB, "js_plain": 30 * KB, "js_viz": 120 * KB}
 # 2026-12-05: the sidebar gained sub-groups (Foundations, Math, Advanced split) and four topic pages; every page
 # carries the sidebar, so polynomial-fps (VI) reached 232.2 KB. HTML budget 238 KB, room for the next sub-groups.
 BUDGETS = {"html": 238 * KB, "js_plain": 36 * KB, "js_viz": 76 * KB}
+# polynomial-fps carries ~1100 KaTeX formulas plus 12 statement summaries in its ladder (2026-12-13: EN 239.9 KB,
+# VI 248.7 KB); the next largest page is 188.6 KB, so it gets its own HTML budget instead of raising the global one.
+PAGE_HTML_BUDGETS = {"/competitive-programming-cpp/topics/math/polynomial-fps/": 262 * KB,
+                     "/competitive-programming-cpp/vi/topics/math/polynomial-fps/": 262 * KB}
 # Pages with their own JS budget: the visualizer gallery loads every engine on purpose (179.3 KB today).
 PAGE_JS_BUDGETS = {
     f"{SITE_BASE}/docs/authoring/viz-gallery/": 190 * KB,
@@ -197,8 +201,9 @@ def report(rows: list[dict], top: int) -> tuple[str, list[str]]:
     plain = [r for r in rows if not r["viz"] and r["page"] not in PAGE_JS_BUDGETS]
     failures = []
     for r in rows:
-        if r["html"] > BUDGETS["html"]:
-            failures.append(f"{r['page']}: HTML {kb(r['html'])} > {kb(BUDGETS['html'])}")
+        html_limit = PAGE_HTML_BUDGETS.get(r["page"], BUDGETS["html"])
+        if r["html"] > html_limit:
+            failures.append(f"{r['page']}: HTML {kb(r['html'])} > {kb(html_limit)}")
         key = "js_viz" if r["viz"] else "js_plain"
         limit = PAGE_JS_BUDGETS.get(r["page"], BUDGETS[key])
         if r["js"] > limit:
