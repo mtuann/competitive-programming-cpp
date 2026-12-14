@@ -7,13 +7,21 @@
  * <LadderBelt topic="graphs/lca" />       any Finder topic slug
  * <LadderBelt mode="tiers" />             belts by Easy / Medium / Hard instead of by fraction
  *
- * Renders nothing when the topic has no problems in the catalogs.
+ * The items are the problems of the topic page's `## Practice Ladder` (ladder-items.ts), the only problem list of a
+ * topic, each with the ids its ProblemList "Done" box writes plus its Finder ids, so the belt, the Done boxes and the
+ * Finder agree. A topic without that section falls back to its Problem Finder items (repo notes + external catalog).
+ * Renders nothing when there are no items.
  */
 import repo from '../../../../../data/problem-catalog.json';
 import external from '../../../../../data/external-problem-catalog.json';
 import { normalizeExternal, normalizeRepo, type ExternalRow, type RepoRow } from '../../finder/finder';
 import ProgressBelt from './ProgressBelt.svelte';
 import { canonicalUrl } from '../../finder/progress';
+import { urlIndex } from '../../finder/url-index';
+import { ladderEntries, resolveRoute } from './ladder-items';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { finderQuery, slugFromPageId, tierOf, type BeltMode, type Lang, type LadderItem } from './belt';
 
 interface Props {
@@ -31,20 +39,66 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 const items: LadderItem[] = [];
 let name: string | undefined;
 const seen = new Set<string>();
+
+// Finder slug -> topic page (route and file), built once per build.
+const DOCS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../content/docs');
+const g = globalThis as { __cpTopicFiles?: Map<string, { route: string; file: string }> };
+if (!g.__cpTopicFiles) {
+	const map = new Map<string, { route: string; file: string }>();
+	const walk = (dir: string) => {
+		for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+			const full = path.join(dir, e.name);
+			if (e.isDirectory()) walk(full);
+			else if (e.name.endsWith('.mdx')) {
+				const route = path.relative(DOCS, full).split(path.sep).join('/').replace(/\.mdx$/, '');
+				const s = route.split('/').length > 2 ? slugFromPageId(route) : undefined;
+				if (s && !map.has(s)) map.set(s, { route, file: full });
+			}
+		}
+	};
+	walk(path.join(DOCS, 'topics'));
+	g.__cpTopicFiles = map;
+}
+const topicFile = slug ? g.__cpTopicFiles.get(slug) : undefined;
+const entries = topicFile ? ladderEntries(fs.readFileSync(topicFile.file, 'utf-8')) : [];
+
 if (slug) {
+	for (const row of repo as RepoRow[]) {
+		const it = normalizeRepo(row, base, lang);
+		if (it.slug === slug) name ??= it.topic;
+	}
+	for (const row of external as ExternalRow[]) {
+		const it = normalizeExternal(row);
+		if (it.slug === slug) name ??= it.topic;
+	}
+}
+
+if (entries.length > 0 && topicFile) {
+	// The Practice Ladder is the list: one item per entry, with every id the reader may have marked it under.
+	const index = urlIndex();
+	const repoByRoute = new Map((repo as RepoRow[]).map((r) => [String((r as { note_path?: string }).note_path ?? ''), r]));
+	for (const e of entries) {
+		const ids: string[] = [];
+		const note = resolveRoute(topicFile.route, e.url);
+		const row = note ? repoByRoute.get(note) : undefined;
+		if (row) ids.push(normalizeRepo(row, base, lang).id);
+		for (const id of index.get(canonicalUrl(e.url)) ?? []) if (!ids.includes(id)) ids.push(id);
+		const u = `u:${canonicalUrl(e.url)}`;
+		if (!ids.includes(u)) ids.push(u);
+		items.push({ id: ids[0], tier: e.tier, alt: ids.slice(1) });
+	}
+} else if (slug) {
 	for (const row of repo as RepoRow[]) {
 		const it = normalizeRepo(row, base, lang);
 		if (it.slugs.includes(slug)) {
 			items.push({ id: it.id, tier: tierOf(it.difficulty) });
 			if (row.judge_url) seen.add(canonicalUrl(row.judge_url));
 		}
-		if (it.slug === slug) name ??= it.topic;
 	}
 	for (const row of external as ExternalRow[]) {
 		const it = normalizeExternal(row);
 		// A problem with a repo note and a pool entry is one problem: count it once (the note's id).
 		if (it.slugs.includes(slug) && !(row.url && seen.has(canonicalUrl(row.url)))) items.push({ id: it.id, tier: tierOf(it.difficulty) });
-		if (it.slug === slug) name ??= it.topic;
 	}
 }
 const finderHref = slug ? `${base}${lang === 'vi' ? 'vi/' : ''}docs/problem-finder/${finderQuery(slug)}` : undefined;

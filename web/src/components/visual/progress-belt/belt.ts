@@ -18,10 +18,20 @@ export type BeltMode = 'fraction' | 'tiers';
 export const BELTS: BeltId[] = ['none', 'white', 'yellow', 'green', 'blue', 'brown', 'black'];
 export const TIERS: Tier[] = ['easy', 'medium', 'hard'];
 
-/** One ladder problem, as the Astro wrapper passes it: the Finder item id and its tier. */
+/** One ladder problem, as the Astro wrapper passes it: the Finder item id, its tier, and the other ids the same
+ * problem may be marked under (other topics' catalog rows, the `u:` id of a ProblemList "Done" box). */
 export interface LadderItem {
 	id: string;
 	tier: Tier;
+	alt?: string[];
+}
+
+/** The reader's status of one ladder problem: solved if any of its ids is solved, else attempted if any is. */
+export function itemStatus(item: LadderItem, log: Record<string, Status>): Status | undefined {
+	const ids = [item.id, ...(item.alt ?? [])];
+	if (ids.some((id) => isSolved(log[id]))) return 'solved';
+	if (ids.some((id) => log[id] === 'attempted')) return 'attempted';
+	return ids.map((id) => log[id]).find((st) => st !== undefined);
 }
 
 /** Finder difficulty (normalizeDifficulty output) → ladder tier. */
@@ -64,11 +74,11 @@ const FRACTION_STEPS: [BeltId, number][] = [
 export function computeBelt(items: LadderItem[], log: Record<string, Status>, mode: BeltMode = 'fraction'): BeltResult {
 	const tiers: TierCount[] = TIERS.map((tier) => {
 		const inTier = items.filter((i) => i.tier === tier);
-		return { tier, total: inTier.length, solved: inTier.filter((i) => isSolved(log[i.id])).length };
+		return { tier, total: inTier.length, solved: inTier.filter((i) => isSolved(itemStatus(i, log))).length };
 	});
 	const total = items.length;
 	const solved = tiers.reduce((s, t) => s + t.solved, 0);
-	const attempted = items.filter((i) => log[i.id] === 'attempted').length;
+	const attempted = items.filter((i) => itemStatus(i, log) === 'attempted').length;
 	const fraction = total ? solved / total : 0;
 
 	// progress value p in [0, steps]: each belt after white is one unit
