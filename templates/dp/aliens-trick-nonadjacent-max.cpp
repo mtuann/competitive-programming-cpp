@@ -63,7 +63,7 @@ __int128 max_exact_k_nonadjacent(const vector<long long>& w, long long k) {
     assert(0 <= k && k <= ((long long)w.size() + 1) / 2);
     long long s = 0;
     for (long long x : w) s += llabs(x);
-    // every slope lies in [-2s, s]: d_1 = max w <= s and d_k >= -(f(k-1) - f(k)) >= -2s
+    // every slope lies in [-2s, s]: d_1 = max w <= s, and f lies in [-s, s], so d_k = f(k) - f(k-1) >= -2s
     return aliens_max(k, -2 * s - 1, s + 1, [&](long long lambda) { return relaxed_nonadjacent(w, lambda); });
 }
 

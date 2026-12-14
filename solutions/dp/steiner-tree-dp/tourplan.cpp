@@ -23,7 +23,7 @@ int main() {
         if (a[v] == 0) term.push_back(v);
     }
     const int k = (int)term.size(), full = (1 << k) - 1;
-    const int INF = 1 << 30;  // a real cost is at most 100 * 2^16 < 2^23; two INF still fit in int
+    const int INF = 1 << 29;  // a real cost is at most 100 * 2^16 < 2^23; two INF still fit in int
     vector<vector<int>> dp(1 << k, vector<int>(C, INF)), split(1 << k, vector<int>(C, 0)), from(1 << k, vector<int>(C, -1));
     for (int i = 0; i < k; ++i) dp[1 << i][term[i]] = a[term[i]];
     auto neighbors = [&](int v, auto&& f) {
