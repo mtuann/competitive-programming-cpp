@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import catalog from '../../../data/problem-catalog.json';
 import sidebar from '../sidebar.json';
-import { firstEasyNotes, hubChildren, urlOrder, type CatalogNote, type SidebarItem } from './hub-lists';
+import { BLURB_MAX, firstEasyNotes, hubChildren, summaryBlurb, urlOrder, type CatalogNote, type SidebarItem } from './hub-lists';
 
 const note = (code: string, topic: string, url: string, difficulty = 'easy'): CatalogNote => ({
 	code,
@@ -71,5 +71,39 @@ describe('hubChildren', () => {
 		expect(practice).toContain('practice/paths');
 		expect(practice).toContain('practice/ladders');
 		expect(hubChildren(sidebar as SidebarItem[], 'practice/paths').every((s) => s.startsWith('practice/paths/'))).toBe(true);
+	});
+});
+
+describe('summaryBlurb', () => {
+	it('is undefined without a summary', () => {
+		expect(summaryBlurb(undefined)).toBeUndefined();
+		expect(summaryBlurb('')).toBeUndefined();
+		expect(summaryBlurb('- Input: `n`.\n- Limits: $n \\le 10$.')).toBeUndefined();
+	});
+	it('takes the first sentence of the first paragraph, plus the next ones that still fit', () => {
+		const s = 'Given $n$ numbers, print the largest. Ties are fine. ' + 'x'.repeat(150) + '.\n\n- Input: `n`.';
+		expect(summaryBlurb(s)).toBe('Given $n$ numbers, print the largest. Ties are fine.');
+		expect(summaryBlurb('One. Two.', 5)).toBe('One.');
+	});
+	it('does not end a sentence inside math, code or after an abbreviation', () => {
+		expect(summaryBlurb('Print $1.5 \\cdot n$ and `a. b`, e.g. ten. Then stop.', 45)).toBe('Print $1.5 \\cdot n$ and `a. b`, e.g. ten.');
+	});
+	it('drops Markdown links (keeps the text), images and HTML tags, but not < inside math', () => {
+		expect(summaryBlurb('See [the task](../x/) and ![pic](a.png) <b>now</b> with $a<b$.')).toBe('See the task and now with $a<b$.');
+	});
+	it('skips format list items and joins wrapped lines', () => {
+		expect(summaryBlurb('- Limits: `1 s`.\n- A tree of `N` islands\n  joined by bridges.\n- Input: `N`.')).toBe(
+			'A tree of `N` islands joined by bridges.',
+		);
+		expect(summaryBlurb('Dữ liệu ở dưới.\n\n- Giới hạn: 1 s.')).toBe('Dữ liệu ở dưới.');
+		expect(summaryBlurb('- Giới hạn: 1 s.\n- Cho một cây.')).toBe('Cho một cây.');
+	});
+	it('cuts a long first sentence at a word boundary outside math, with an ellipsis', () => {
+		const long = 'Given an array ' + 'and more words '.repeat(6) + '$a_1, \\dots, a_n$ of integers find the answer.';
+		const got = summaryBlurb(long, 100)!;
+		expect(got.endsWith('…')).toBe(true);
+		expect(got.length).toBeLessThanOrEqual(101);
+		expect((got.match(/\$/g) ?? []).length % 2).toBe(0);
+		expect(summaryBlurb('word '.repeat(60))!.length).toBeLessThanOrEqual(BLURB_MAX + 1);
 	});
 });

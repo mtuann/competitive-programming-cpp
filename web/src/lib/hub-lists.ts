@@ -95,3 +95,127 @@ export function hubChildren(sidebar: SidebarItem[], hub: string): string[] {
 	}
 	return out;
 }
+
+/** Cap of a note blurb, in characters of the Markdown source. */
+export const BLURB_MAX = 140;
+
+/** List items of a statement summary that hold the format, not the task (EN and VI labels). */
+const FORMAT_ITEM =
+	/^(Input|Output|Limits?|Constraints|Samples?|Sample \d+|Interface|Overflow|Verdict|Dữ liệu vào|Kết quả ra|Giới hạn|Ràng buộc|Test mẫu|Test mẫu \d+|Giao diện|Tràn số)\b[^:]*:/;
+const ABBREV = /(?:^|[\s(])(?:e\.g|i\.e|etc|vs|cf|resp|Fig|Dr|St|No)$/i;
+
+/** Positions of `s` that are inside $…$ / $$…$$ math or `code`. */
+function shielded(s: string): boolean[] {
+	const out = new Array<boolean>(s.length).fill(false);
+	let mode: '' | '$' | '$$' | '`' = '';
+	for (let i = 0; i < s.length; i++) {
+		const c = s[i];
+		if (mode === '' && c === '\\') {
+			i++;
+			continue;
+		}
+		if (mode === '`') {
+			out[i] = true;
+			if (c === '`') mode = '';
+			continue;
+		}
+		if (mode !== '' && c === '\\') {
+			out[i] = out[i + 1] = true;
+			i++;
+			continue;
+		}
+		if (c === '$') {
+			const two = s[i + 1] === '$';
+			if (mode === '') mode = two ? '$$' : '$';
+			else if (mode === '$$' && two) mode = '';
+			else if (mode === '$') mode = '';
+			out[i] = true;
+			if (two) out[++i] = true;
+			continue;
+		}
+		if (mode === '' && c === '`') {
+			mode = '`';
+			out[i] = true;
+			continue;
+		}
+		out[i] = mode !== '';
+	}
+	return out;
+}
+
+/**
+ * A one-line blurb from a note's statement summary (Markdown with $math$): its first block (a prose paragraph, or a
+ * list item other than Input / Output / Limits / Sample ...), Markdown links reduced to their text, images and HTML
+ * tags dropped, then its first sentence, extended by the next sentences of the block while the whole fits in `max`
+ * characters; a first sentence longer than `max` is cut at the last word boundary outside math and code, with "…".
+ * Math and `code` stay as Markdown for the caller to render.
+ * Undefined when nothing is left.
+ */
+export function summaryBlurb(summary: string | undefined, max = BLURB_MAX): string | undefined {
+	if (!summary) return undefined;
+	const blocks: { list: boolean; text: string }[] = [];
+	let cur: { list: boolean; lines: string[] } | undefined;
+	let fence = false;
+	const flush = () => {
+		if (cur) blocks.push({ list: cur.list, text: cur.lines.join(' ').replace(/\s+/g, ' ').trim() });
+		cur = undefined;
+	};
+	for (const raw of summary.split('\n')) {
+		const line = raw.trim();
+		if (/^(```|~~~)/.test(line)) {
+			flush();
+			fence = !fence;
+			continue;
+		}
+		if (fence) continue;
+		if (!line || /^(#|<|\||>|import |:::)/.test(line)) {
+			flush();
+			continue;
+		}
+		const item = /^([-*+]|\d+[.)])\s+(.*)$/.exec(line);
+		if (item) {
+			flush();
+			cur = { list: true, lines: [item[2]] };
+		} else if (cur) cur.lines.push(line);
+		else cur = { list: false, lines: [line] };
+	}
+	flush();
+	const pick = blocks.find((b) => b.text && !(b.list && FORMAT_ITEM.test(b.text)));
+	if (!pick) return undefined;
+	let s = pick.text
+		.replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+		.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+		.replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1')
+		.replace(/\s+/g, ' ')
+		.trim();
+	// Autolinks and HTML tags, only outside math and code ($a<b$ stays).
+	const mask = shielded(s);
+	s = s
+		.replace(/<https?:[^>]+>|<\/?[a-zA-Z][^<>]*>/g, (m, at: number) => (mask[at] ? m : ''))
+		.replace(/\s+/g, ' ')
+		.trim();
+	if (!s) return undefined;
+	const sh = shielded(s);
+	// Sentence ends: . ! ? outside math and code, followed by a space or the end, not after an abbreviation.
+	const ends: number[] = [];
+	for (let i = 0; i < s.length; i++) {
+		if (sh[i] || !'.!?'.includes(s[i])) continue;
+		if (i + 1 < s.length && s[i + 1] !== ' ') continue;
+		if (s[i] === '.' && ABBREV.test(s.slice(0, i))) continue;
+		ends.push(i + 1);
+	}
+	// The first sentence, plus the next ones while the whole still fits in `max`.
+	if (ends.length) {
+		const fit = ends.filter((e) => e <= max);
+		s = s.slice(0, fit.length ? fit[fit.length - 1] : ends[0]);
+	}
+	if (s.length <= max) return s;
+	let cut = -1;
+	for (let i = Math.min(max, s.length - 1); i > 0; i--)
+		if (s[i] === ' ' && !sh[i]) {
+			cut = i;
+			break;
+		}
+	if (cut <= 0) return undefined;
+	return s.slice(0, cut).replace(/[\s,;:(–—-]+$/, '') + '…';
+}

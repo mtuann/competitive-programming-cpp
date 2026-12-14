@@ -30,6 +30,10 @@ const curriculum = z.object({
 	fullMinutes: z.number().int().positive().optional(),
 	/** Repo-relative paths of templates this page teaches, e.g. "templates/data-structures/fenwick-point-prefix.cpp". */
 	templates: z.array(z.string()).optional(),
+	/** Learning-path pages (practice/paths/*): who the path is for, one clause starting lowercase; shown by <HubPages>. */
+	forYouIf: z.string().optional(),
+	/** Learning-path pages: how long the path takes, e.g. "6-12 months"; shown by <HubPages>. */
+	takesAbout: z.string().optional(),
 	/**
 	 * Content review bookkeeping (English pages). Absent = not reviewed yet against
 	 * docs/authoring/topic-review-standard. `scripts/review_status.py` lists what is left.
