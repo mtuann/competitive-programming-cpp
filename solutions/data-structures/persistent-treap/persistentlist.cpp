@@ -126,7 +126,7 @@ int main() {
     cin.tie(nullptr);
     int n;
     cin >> n;
-    PersistentTreapList pt(size_t(n) + 6000000);  // 144 MB, measured at most 5.2e6 nodes: no regrowth
+    PersistentTreapList pt(size_t(n) + 6000000);  // 146 MB, measured at most 5.2e6 nodes: no regrowth
     vector<int> roots(1, 0);  // lists are numbered from 1
     roots.reserve(size_t(n) + 200005);
     for (int i = 0; i < n; ++i) {
