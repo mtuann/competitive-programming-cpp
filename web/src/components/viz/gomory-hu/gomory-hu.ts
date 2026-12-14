@@ -165,7 +165,7 @@ function* ghRun(g: GraphInput, laterOnly: boolean): Generator<GAStep> {
 	yield c.step('doneLater', { line: L.end, args: { ...info }, nodeMarks, panels: panels(), result: { ...result, bad: info } });
 }
 
-/** Gomory and Hu's 6-vertex network (0-based here; the page shows 1..6). Tree: 1-3 (8), 3-5 (6), 5-2 (7), 2-4 (6), 4-6 (8). */
+/** The 6-vertex example of Wikipedia's "Gomory–Hu tree" article (0-based here; the page shows 1..6). Tree: 1-3 (8), 3-5 (6), 5-2 (7), 2-4 (6), 4-6 (8). */
 export const ghExample: GraphInput = {
 	n: 6,
 	directed: false,

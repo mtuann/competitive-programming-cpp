@@ -119,7 +119,7 @@ struct GomoryHu {
 };
 
 int main() {
-    // The worked example of the topic page (Gomory and Hu's 6-vertex network, 1-based).
+    // The topic page's worked example (the 6-vertex example of Wikipedia's Gomory-Hu tree article, 1-based).
     GomoryHu gh(6);
     int es[9][3] = {{1, 2, 1}, {1, 3, 7}, {2, 3, 1}, {2, 4, 3}, {2, 5, 2}, {3, 5, 4}, {4, 5, 1}, {4, 6, 6}, {5, 6, 2}};
     for (auto &e : es) gh.add_edge(e[0], e[1], e[2]);

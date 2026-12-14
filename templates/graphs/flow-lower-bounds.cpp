@@ -6,7 +6,7 @@
 //   min_flow(s, t), once per object, after all add_edge calls; flow(id) is valid only after it reported success.
 // Exposes: LowerBoundFlow with add_edge(u, v, lo, hi) -> edge id 0, 1, ...; feasible() -> bool;
 //   max_flow(s, t) and min_flow(s, t) -> optional<long long> (nullopt = no flow meets every bound); flow(id).
-// Complexity: one or two Dinic runs on n + 2 vertices and m + n + 1 edges: O(V^2 E) worst case, far less in practice;
+// Complexity: one or two Dinic runs on n + 2 vertices, <= m + n + 2 edges: O(V^2 E) worst case, far less in practice;
 //   memory 2 arcs of 16 bytes per edge.
 // Main trap: balance signs (bal[u] -= lo, bal[v] += lo); comparing the flow with the sum of all lo instead of the sum of
 //   the positive balances; printing the flow of the reduced edge without adding lo back; for s-t flows, forgetting the

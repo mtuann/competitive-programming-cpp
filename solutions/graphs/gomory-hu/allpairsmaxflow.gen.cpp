@@ -9,7 +9,7 @@
 // Edge cases:
 //   1. the sample (n = 2, 6, 0, 1)
 //   2. n = 3 with no pipe (all zeros)
-//   3. Gomory and Hu's 6-node network
+//   3. the topic's 6-vertex worked example (Wikipedia's)
 //   4. a path 1-2-3-4 with capacities 10000, 1, 10000 (the middle pipe decides most pairs)
 //   5. a complete graph on 8 nodes, every capacity 10000 (70000 for every pair)
 #include <cstdio>

@@ -4,7 +4,7 @@
 //   2. the cut-tree property: removing the tree edge v - parent[v] splits the vertices into two parts whose cut weight
 //      in the graph is exactly weight[v];
 //   3. parent[] is a tree rooted at 1.
-// Also: the worked example (Gomory and Hu's network), the star where reparenting only later vertices breaks
+// Also: the worked example (the 6-vertex example of the Wikipedia article), the star where reparenting only later vertices breaks
 // property 2, and a 400-vertex graph (time and long long capacities).
 #define main template_demo_main
 #include "gomory-hu-tree.cpp"

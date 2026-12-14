@@ -11,7 +11,7 @@
 //   1. the sample (3 4 4)
 //   2. n = 1: two vertices, one edge of weight 0 (0)
 //   3. the star 0-3, 1-3, 2-3 with weight 1 (every pair 1)
-//   4. Gomory and Hu's 6-vertex network, all 15 pairs both ways
+//   4. the topic's 6-vertex worked example (Wikipedia's), all 15 pairs both ways
 //   5. a path 0-1-2-3-4 with weights 5 1 4 2, all pairs (path minimum)
 //   6. parallel edges 0-1 (3 times weight 10^4) and 1-2 (weight 1)
 #include <algorithm>
