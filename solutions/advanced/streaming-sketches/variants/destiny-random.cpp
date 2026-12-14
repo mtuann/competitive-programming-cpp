@@ -5,10 +5,10 @@
 // Limits: 1 <= n, q <= 3*10^5, 1 <= a_i <= n, 1 <= l <= r <= n, 2 <= k <= 5; time 2.5 s, memory 512 MB.
 // Idea (randomized sampling, Monte Carlo): a value with more than len / k occurrences in a[l..r] is hit by a
 // uniform random position with probability above 1 / k. Draw T = 30 k positions; a qualifying value appears in the
-// sample about T / k = 30 times, and fewer than 3 times with probability below 2e-12 (binomial tail, k = 5 is the
-// worst case). So only sampled values seen at least 3 times are counted exactly (sorted position lists, binary
+// sample about T / k = 30 times, and fewer than 3 times with probability below 3e-12 (binomial tail, about 2.1e-12 at
+// k = 5, the worst case). So only sampled values seen at least 3 times are counted exactly (sorted position lists, binary
 // search), and the smallest one with f * k > len is printed. A wrong answer needs a missed value; "-1" or a too
-// large value is the only possible error, with probability about 1e-12 per query.
+// large value is the only possible error, with probability at most about 2e-12 per query.
 // O(q k log n) time, O(n) memory. Fixed seed for reproducible tests.
 
 #include <algorithm>
