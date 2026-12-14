@@ -9,6 +9,7 @@ Rules (`tiers/<rule>`):
   pool-difficulty   data/external-problem-pools.json `difficulty` differs from the topic tier of the same URL
                     (easy-medium fits Easy or Medium, medium-hard Medium or Hard, very-hard Hard; theory is skipped)
   rating-tier       a ProblemList entry with `rating` (Codeforces) sits in another tier than the rule gives
+                    (the motivating problem, solved in full on the page, may lead the Easy list and is skipped)
 
 Tiers are per topic: a note is compared with the topic whose path ends with its ladder folder name, a pool entry
 with the topic whose path ends with its pool key's last part (pool entries of problems the topic does not list are
@@ -97,6 +98,8 @@ def main() -> int:
     # rating vs tier
     for key, cands in lists.items():
         for route, tier, f, line, rating, judge in cands:
+            if rating is not None and "note: 'the motivating problem" in f.read_text(encoding="utf-8").split("\n")[line - 1]:
+                continue  # the motivating problem leads the Easy list on purpose (teacher decision 2026-12-13)
             if rating is not None:
                 want = rule_tier("Codeforces" if judge in ("", "Codeforces", "Codeforces Gym") else judge, rating)
                 if want and want != tier:
