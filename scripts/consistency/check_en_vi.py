@@ -679,6 +679,9 @@ def compare(en: Page, vi: Page, rules: set[str]):
             bm = {(e[2] or e[1]): e for e in b[2]}
             for e in a[2]:
                 f = bm[e[2] or e[1]]
+                # The language label after a judge name is translated: "(Chinese)" in EN is "(tiếng Trung)" in VI.
+                if e != f and (e[0], e[1], *e[2:]) == (f[0], f[1].replace("(tiếng Trung)", "(Chinese)"), *f[2:]):
+                    continue
                 if e != f:
                     diffs = [f"{n}: EN {x!r} VI {y!r}" for n, x, y in zip(("judge", "name", "url", "rating", "verified"), e, f) if x != y]
                     ln = next((i for i, l in enumerate(vi.raw[b[0]:].split("\n")) if (e[2] or e[1]) in l), 0)
