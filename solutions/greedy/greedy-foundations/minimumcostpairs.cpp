@@ -8,7 +8,7 @@
 // of k pairwise non-adjacent gaps d_i = x_{i+1} - x_i. Greedy with regret on the gaps (smallest first, as in the template):
 // take the smallest gap, replace it and its two neighbors by one node "left + right - taken".
 // Complexity: O(n log n) time, O(n) memory.
-// Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/heaps-and-ordered-sets/#greedy-with-regret-k-non-adjacent-items
+// Topic: https://mtuann.github.io/competitive-programming-cpp/topics/greedy/greedy-foundations/#regret-with-a-linked-list-k-non-adjacent-items
 #include <algorithm>
 #include <climits>
 #include <iostream>

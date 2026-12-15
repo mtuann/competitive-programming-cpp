@@ -10,7 +10,7 @@
 // Complexity: O(m log m) time, O(m) memory (heap with lazy deletion + linked list).
 // Main trap: forgetting the regret item (plain "take the smallest, delete its neighbors" is wrong: 5 1 5 with k = 2).
 // Links:
-//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/heaps-and-ordered-sets/#greedy-with-regret-k-non-adjacent-items
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/greedy/greedy-foundations/#regret-with-a-linked-list-k-non-adjacent-items
 
 #include <climits>
 #include <functional>
