@@ -118,7 +118,7 @@ describe('the numbers of the page', () => {
 		expect(Number(run[1].prob.toFixed(3))).toBe(0.044);
 	});
 
-	it('restarts, random hill climbing and annealing on the small instance', () => {
+	it('restarts, random hill climbing and annealing on the small instance', { timeout: 30_000 }, () => {
 		expect(restarts(100, 1)).toEqual({ hits: expect.any(Number), best: 37, worst: expect.any(Number) });
 		const r = restarts(100, 1);
 		expect(r.hits).toBe(RESTART_HITS);

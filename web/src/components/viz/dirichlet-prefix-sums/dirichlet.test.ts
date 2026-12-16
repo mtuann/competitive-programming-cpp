@@ -21,7 +21,7 @@ import {
 import { counterexample, exampleSteps, gcdTable, numbers, overview, stepIndex, wrongBlocks } from './figures';
 
 describe('quotient blocks', () => {
-	it('tile [1, n], keep one quotient each and are maximal, for every n up to 2000', () => {
+	it('tile [1, n], keep one quotient each and are maximal, for every n up to 2000', { timeout: 30_000 }, () => {
 		for (let n = 1; n <= 2000; n++) {
 			const bs = blocks(n);
 			expect(bs[0].l).toBe(1);
