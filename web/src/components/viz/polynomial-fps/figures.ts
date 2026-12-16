@@ -108,7 +108,7 @@ export function example() {
 
 /**
  * Numbers of How Far It Scales for the motivating problem (N = 500000). fps_inv's step m -> 2m makes two
- * convolutions whose results have length 3m - 1 and 4m - 1, both padded to 4m: 6 NTTs of length 4m.
+ * convolutions whose results both have length 3m - 1 (b has m coefficients, f and e 2m), padded to 4m: 6 NTTs of length 4m.
  */
 export function scale(N = 500000) {
 	let butterflies = 0;

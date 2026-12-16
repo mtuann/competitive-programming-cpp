@@ -2,7 +2,7 @@
 // Limits: 1 <= T <= 2 * 10^5, 0 <= |A|, |B| < 10^2000000 (at most 2 * 10^6 digits), no leading zeros,
 // the total number of characters of all A and B (minus signs included) is at most 4000002.
 // Usage: ./gen <seed> [small|edge|max]   (default small).
-//   small  T <= 6 cases, up to 30 digits; lengths near the limb width (8, 9, 10, 18, 19 digits) and runs of
+//   small  T <= 6 cases, up to 30 digits; lengths near the limb width (8-10 and 17-19 digits) and runs of
 //          9s and 0s are favored; one case in five is A = -B or B = 0
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
 //   max    at the real limits, by seed % 4: one case 10^1999999 + (-(10^1999999 - 1)) (a borrow chain over
