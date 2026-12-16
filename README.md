@@ -49,10 +49,9 @@ Levels are the only difficulty scale on the site. Contest tracks such as `USACO`
 - [Learning Areas](https://mtuann.github.io/competitive-programming-cpp/topics/): layered topic tutorials and area hubs
 - [Practice](https://mtuann.github.io/competitive-programming-cpp/practice/): topic-first ladders, mixed rounds, and contest playbooks
 - [Start Here](https://mtuann.github.io/competitive-programming-cpp/docs/start-here/): the Level 0 order, how levels work, and the practice and testing workflow
-- [Problem Finder](https://mtuann.github.io/competitive-programming-cpp/docs/problem-finder/): every solved note and curated external problem, filtered by topic, difficulty and source; pick a topic for its sources and related pages
-- [Build Kit](https://mtuann.github.io/competitive-programming-cpp/docs/build-kit/): templates, notebook pages, and debugging workflows
+- [Problem Finder](https://mtuann.github.io/competitive-programming-cpp/docs/problem-finder/): every solved note, Practice Ladder problem, curated external problem and official contest task, filtered by topic, difficulty and source; pick a topic for its sources and related pages
 - [Templates](https://mtuann.github.io/competitive-programming-cpp/template-library/): reusable contest-ready code
-- [Notebook](https://mtuann.github.io/competitive-programming-cpp/notebook/): dense reference material for contest use
+- [Notebook](https://mtuann.github.io/competitive-programming-cpp/notebook/): dense reference material for contest use: area cheatsheets, hot sheets and workflows
 - [Source Map](https://mtuann.github.io/competitive-programming-cpp/docs/source-map/): the research appendix behind the curriculum choices
 - [About And Contribute](https://mtuann.github.io/competitive-programming-cpp/docs/contributing/): how pages are written and checked, the roadmap, and the checks to run
 
