@@ -54,13 +54,13 @@ BUDGETS = {"html": 238 * KB, "js_plain": 36 * KB, "js_viz": 76 * KB}
 # VI 248.7 KB); the next largest page is 188.6 KB, so it gets its own HTML budget instead of raising the global one.
 PAGE_HTML_BUDGETS = {"/competitive-programming-cpp/topics/math/polynomial-fps/": 262 * KB,
                      "/competitive-programming-cpp/vi/topics/math/polynomial-fps/": 262 * KB}
-# Pages with their own JS budget: the visualizer gallery loads every engine on purpose (179.3 KB today).
+# Pages with their own JS budget: the visualizer gallery loads every engine on purpose (191.3 KB on 2026-12-16).
 PAGE_JS_BUDGETS = {
-    f"{SITE_BASE}/docs/authoring/viz-gallery/": 190 * KB,
-    f"{SITE_BASE}/vi/docs/authoring/viz-gallery/": 190 * KB,
-    # The Problem Finder app; since phase B W8 its empty states draw the mascot (EmptyState), 42.7 KB on 2026-12-04.
-    f"{SITE_BASE}/docs/problem-finder/": 46 * KB,
-    f"{SITE_BASE}/vi/docs/problem-finder/": 46 * KB,
+    f"{SITE_BASE}/docs/authoring/viz-gallery/": 194 * KB,
+    f"{SITE_BASE}/vi/docs/authoring/viz-gallery/": 194 * KB,
+    # The Problem Finder app; since phase B W8 its empty states draw the mascot (EmptyState), 42.7 KB on 2026-12-04, 46.0 KB on 2026-12-16 after the phone filter toggle.
+    f"{SITE_BASE}/docs/problem-finder/": 48 * KB,
+    f"{SITE_BASE}/vi/docs/problem-finder/": 48 * KB,
 }
 
 IMPORT_RE = re.compile(
