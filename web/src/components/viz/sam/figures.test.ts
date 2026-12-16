@@ -104,6 +104,6 @@ describe('Suffix Automaton page: numbers printed on the page', () => {
 		expect(s.states).toBe(199999);
 		expect(s.transitions).toBe(299996);
 		expect(s.bytesPerState).toBe(120);
-		expect(s.megabytes).toBeCloseTo(22.9, 1);
+		expect(s.megabytes).toBe(24);
 	});
 });

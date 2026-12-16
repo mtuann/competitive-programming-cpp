@@ -312,7 +312,9 @@ export function counterexample(lang: Lang): TableFigure {
 export function scale() {
 	const n = 100000;
 	const nodes = n + 2;
-	const bytesPerNode = 4 * 26 + 4 + 4 + 4 + 8 + 4; // next[26] + len + link + depth + occ + first_pos
+	// next[26] + len + link + depth (116), 4 bytes of padding so occ is 8-aligned, occ, first_pos, 4 bytes of tail padding:
+	// sizeof(Eertree::Node) == 136 with g++ and clang on 64-bit targets.
+	const bytesPerNode = 4 * 26 + 4 + 4 + 4 + 4 + 8 + 4 + 4;
 	return {
 		n,
 		substrings: (n * (n + 1)) / 2,

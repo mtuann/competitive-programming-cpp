@@ -101,8 +101,8 @@ describe('scale numbers', () => {
 	it('matches the layout of the template node', () => {
 		const s = scale();
 		expect(s.nodes).toBe(100002);
-		expect(s.bytesPerNode).toBe(128);
-		expect(s.megabytes).toBeCloseTo(12.2, 1);
+		expect(s.bytesPerNode).toBe(136);
+		expect(s.megabytes).toBeCloseTo(13.0, 1);
 		expect(s.substrings).toBe(5000050000);
 	});
 });

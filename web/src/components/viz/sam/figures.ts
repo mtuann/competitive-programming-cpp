@@ -311,6 +311,6 @@ export function scale() {
 		states,
 		transitions: 3 * n - 4,
 		bytesPerState,
-		megabytes: Math.round(((states * bytesPerState) / (1024 * 1024)) * 10) / 10,
+		megabytes: Math.round((states * bytesPerState) / 1e5) / 10, // decimal MB (10^6 bytes), as on the suffix-tree page
 	};
 }
