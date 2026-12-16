@@ -57,6 +57,12 @@
 	let items = $state<Item[]>([]);
 	let phase = $state<'loading' | 'ready' | 'error'>('loading');
 	let f = $state<FinderState>({ ...DEFAULT_STATE });
+	// Phones: the eight dropdowns fold behind one button so the results start on the first screen (CSS shows the
+	// button and hides the grid only under 40rem; wider screens always show the grid).
+	let showFilters = $state(false);
+	const activeFilters = $derived(
+		[f.area, f.topic, f.difficulty, f.status, f.kind, f.source, f.bucket, f.year].filter((v) => v !== '').length,
+	);
 	let log = $state<StatusLog>({});
 	let storageOk = $state(true);
 	let pages = $state(1);
@@ -226,7 +232,17 @@
 			<span>{t.search}</span>
 			<input type="search" bind:value={f.q} placeholder={t.searchPlaceholder} autocomplete="off" spellcheck="false" />
 		</label>
-		<div class="pf-grid">
+		<button
+			type="button"
+			class="pf-filters-toggle"
+			aria-expanded={showFilters}
+			aria-controls="pf-grid"
+			onclick={() => (showFilters = !showFilters)}
+		>
+			{t.filters}{activeFilters ? ` · ${activeFilters}` : ''}
+			<span aria-hidden="true">{showFilters ? '▴' : '▾'}</span>
+		</button>
+		<div class="pf-grid" id="pf-grid" class:pf-folded={!showFilters}>
 			<label class="cpv-field">
 				<span>{t.area}</span>
 				<select bind:value={f.area} onchange={onArea}>
@@ -685,6 +701,9 @@
 		border-radius: var(--cp-radius);
 		background: var(--pf-card);
 	}
+	.pf-filters-toggle {
+		display: none;
+	}
 	.pf-grid {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
@@ -946,6 +965,23 @@
 		}
 		.pf-grid {
 			grid-template-columns: 1fr 1fr;
+		}
+		.pf-grid.pf-folded {
+			display: none;
+		}
+		.pf-filters-toggle {
+			display: flex;
+			justify-content: space-between;
+			align-items: center;
+			min-height: 2.75rem;
+			padding: 0 0.85rem;
+			font: inherit;
+			font-weight: 600;
+			color: var(--sl-color-white);
+			background: transparent;
+			border: 1px solid var(--pf-border);
+			border-radius: var(--cp-radius);
+			cursor: pointer;
 		}
 		.pf-tools {
 			width: 100%;
