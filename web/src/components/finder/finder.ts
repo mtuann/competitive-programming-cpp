@@ -30,6 +30,7 @@ export const MAIN_BUCKETS = [
 	'advanced',
 	'challenge',
 	'theory',
+	'ladder',
 ] as const;
 
 export interface RepoRow {

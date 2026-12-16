@@ -178,6 +178,7 @@ const en: Strings = {
 		advanced: 'Advanced',
 		challenge: 'Challenge',
 		theory: 'Theory',
+		ladder: 'Practice Ladder',
 		other: 'Other (ladder steps)',
 	},
 };
@@ -293,6 +294,7 @@ const vi: Strings = {
 		advanced: 'Nâng cao',
 		challenge: 'Thử thách',
 		theory: 'Lý thuyết',
+		ladder: 'Thang bài',
 		other: 'Khác (theo thang bài)',
 	},
 };

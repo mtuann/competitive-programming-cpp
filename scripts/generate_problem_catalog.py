@@ -126,6 +126,7 @@ BUCKET_ORDER = [
     "challenge",
     "cross-topic",
     "theory",
+    "ladder",
 ]
 
 BUCKET_LABELS = {
@@ -139,6 +140,7 @@ BUCKET_LABELS = {
     "challenge": "Challenge",
     "cross-topic": "Cross-Topic",
     "theory": "Theory / Course",
+    "ladder": "Practice Ladder",
 }
 
 LADDER_TO_TUTORIAL_OVERRIDES = {
@@ -2021,6 +2023,122 @@ def flatten_external_problem_rows(topic_resources: dict[str, dict], external_pro
     return rows
 
 
+LADDER_TIERS = {"Easy": "easy", "Medium": "medium", "Hard": "hard"}
+_JS_STR = r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\""
+LADDER_ENTRY = re.compile(r"\{((?:[^{}'\"]|" + _JS_STR + r")*)\}")
+LADDER_FIELD = re.compile(r"(\w+):\s*(" + _JS_STR + r"|-?[\d.]+|true|false)")
+LADDER_BLOCK = re.compile(r"<ProblemList\b(.*?)/>", re.S)
+
+
+def _js_value(raw: str) -> object:
+    if raw[0] in "'\"":
+        return re.sub(r"\\(.)", r"\1", raw[1:-1])
+    if raw in ("true", "false"):
+        return raw == "true"
+    return float(raw) if "." in raw else int(raw)
+
+
+def ladder_entries_of_page(path: Path) -> list[dict]:
+    """The Easy / Medium / Hard ProblemList entries of a topic page's `## Practice Ladder` section, in page order.
+    Same reading as web/src/components/visual/progress-belt/ladder-items.ts (the ladder belt)."""
+    if not path.exists():
+        return []
+    text = path.read_text(encoding="utf-8")
+    start = re.search(r"^## Practice Ladder\s*$", text, re.M)
+    if not start:
+        return []
+    rest = text[start.end():]
+    nxt = re.search(r"^## ", rest, re.M)
+    section = rest[: nxt.start()] if nxt else rest
+    out: list[dict] = []
+    for block in LADDER_BLOCK.finditer(section):
+        body = block.group(1)
+        title = re.search(r'title="([^"]+)"', body)
+        tier = LADDER_TIERS.get(title.group(1).strip().title()) if title else None
+        if not tier:
+            continue
+        lst = body.find("problems={[")
+        if lst < 0:
+            continue
+        for entry in LADDER_ENTRY.finditer(body[lst + len("problems={["):]):
+            fields = {m.group(1): _js_value(m.group(2)) for m in LADDER_FIELD.finditer(entry.group(1))}
+            if fields.get("url"):
+                fields["tier"] = tier
+                out.append(fields)
+    return out
+
+
+def ladder_why_fit(note: str) -> str:
+    """The ladder note as Finder text: plain (no $math$, code ticks or emphasis marks)."""
+    text = clean_value(note)
+    if re.match(r"(?i)^the motivating problem\b", text):
+        return "The motivating problem of the topic page, solved in full there" + re.sub(
+            r"(?i)^the motivating problem(, solved in full above)?", "", text
+        )
+    text = re.sub(r"\$([^$]*)\$", r"\1", text)
+    text = text.replace("`", "").replace("**", "").replace("\\le", "≤").replace("\\ge", "≥")
+    return text[:1].upper() + text[1:] if text else "On the topic's Practice Ladder."
+
+
+def merge_ladders_into_pools(
+    topic_resources: dict[str, dict], external_problem_pools: dict[str, list[dict]], repo_rows: list[dict]
+) -> tuple[dict[str, list[dict]], Counter]:
+    """Pools for the Finder with the topic page's Practice Ladder as the tier source (frame 2026-12-13: the ladder is
+    the only tiered problem list). A pool row whose URL is on its topic's ladder takes the ladder tier; a ladder
+    problem missing from the pool gets a generated row (bucket "ladder", why_fit = the ladder note). Rows of hand
+    pools that are not on the ladder stay as they are. Ladder entries that link a repo note (relative URL) or a judge
+    URL that a repo note already has are in problem-catalog.json and are skipped. Pool rows keep their title and URL,
+    so Finder ids (x:slug|title|url) and readers' marks do not change."""
+    repo_urls = {canonical_problem_url(r.get("judge_url", "")) for r in repo_rows if r.get("judge_url")}
+    merged: dict[str, list[dict]] = {}
+    stats: Counter = Counter()
+    for slug, rows in external_problem_pools.items():
+        topic_path = topic_resources.get(slug, {}).get("topic_path", "")
+        page = CONTENT_DIR / f"{topic_path}.mdx"
+        if not page.exists():
+            page = CONTENT_DIR / topic_path / "index.mdx"
+        entries = ladder_entries_of_page(page) if topic_path else []
+        tier_of: dict[str, str] = {}
+        for e in entries:
+            if is_http_url(e["url"]):
+                tier_of.setdefault(canonical_problem_url(e["url"]), e["tier"])
+        out: list[dict] = []
+        have: set[str] = set()
+        for row in rows:
+            key = canonical_problem_url(row.get("url", ""))
+            have.add(key)
+            tier = tier_of.get(key)
+            if tier and row.get("difficulty") != "theory" and normalize_difficulty(row.get("difficulty", "")) != tier:
+                row = {**row, "difficulty": tier}
+                stats["tier synced"] += 1
+            out.append(row)
+        for e in entries:
+            url = e["url"]
+            if not is_http_url(url):
+                continue
+            key = canonical_problem_url(url)
+            if key in have or key in repo_urls:
+                continue
+            have.add(key)
+            out.append(
+                {
+                    "title": clean_value(e.get("name", "")) or url,
+                    "url": url,
+                    "source": clean_value(e.get("judge", "")) or "Other",
+                    "difficulty": e["tier"],
+                    "tracks": [],
+                    "tags": [],
+                    "styles": [],
+                    "prerequisites": [],
+                    "bucket": "ladder",
+                    "why_fit": ladder_why_fit(str(e.get("note", ""))),
+                }
+            )
+            stats["ladder row added"] += 1
+        merged[slug] = out
+    return merged, stats
+
+
 def write_external_problem_catalog_json(rows: list[dict]) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     EXTERNAL_PROBLEM_JSON.write_text(json.dumps(rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -2153,7 +2271,7 @@ def write_topic_catalog_json(catalog: dict) -> None:
 def generate_catalog_outputs() -> None:
     rows = build_problem_rows()
     topic_resources = load_json(TOPIC_RESOURCES)
-    external_problem_pools = load_json(EXTERNAL_PROBLEM_POOLS)
+    external_problem_pools, _ = merge_ladders_into_pools(topic_resources, load_json(EXTERNAL_PROBLEM_POOLS), rows)
     external_rows = flatten_external_problem_rows(topic_resources, external_problem_pools)
     write_problem_catalog_json(rows)
     write_external_problem_catalog_json(external_rows)
