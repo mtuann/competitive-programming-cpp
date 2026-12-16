@@ -154,7 +154,7 @@ def check_hot(page: Path, lang: str):
         out.append(finding(rel, b0 + 1, "hot-lead", f"lead sentence must start '{LEAD[lang]}' and equal description"))
     n = len([ln for ln in body if ln.strip()])
     if not 25 <= n <= 70:
-        out.append(finding(rel, 1, "hot-length", f"{n} non-empty lines (35–70 lines in total)"))
+        out.append(finding(rel, 1, "hot-length", f"{n} non-empty lines (25–70; the standard's 35–70 counts blank lines too)"))
     text = "\n".join(body)
     prose = re.sub(r"```.*?```", "", text, flags=re.S)
     if re.search(r"(?m)^### ", prose):
