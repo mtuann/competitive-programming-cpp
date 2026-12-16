@@ -5,7 +5,7 @@
 //          points of a small grid scaled and shifted into the full range
 //   edge   edge case number <seed> from the list below; exit code 3 after the last one
 //   max    n = 1500; by seed % 3: random points in the full range, a 39 x 39 grid (most triples
-//          that can be right are; the answer is about 10^7), or a scaled grid at the range corners
+//          that can be right are; the answer is about 5.9 * 10^6), or a scaled grid at the range corners
 // Edge cases:
 //   1-3. the three statement samples (1, 0, 7)
 //   4. all points on one line (0)

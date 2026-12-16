@@ -11,7 +11,7 @@
 //   1. triangle (0,0) (1,0) (0,1): 2A = 1, the smallest odd answer
 //   2. the same triangle clockwise
 //   3. the square with corners (+-1e9, +-1e9): 2A = 8e18, the largest answer (fits long long)
-//   4. a 2 x 2 square at (1e9 - 2 .. 1e9): every term is about 2e18, the answer is 8
+//   4. a 2 x 2 square at (1e9 - 2 .. 1e9): every product is about 1e18 and they cancel, the answer is 8
 //   5. collinear consecutive vertices on every side of a 4 x 4 square
 //   6. a concave arrow (0,0) (6,0) (6,6) (3,2) (0,6)
 //   7. the 18-vertex spiral strip of the topic page: 2A = 1.47e18, running sum up to 1.438e19

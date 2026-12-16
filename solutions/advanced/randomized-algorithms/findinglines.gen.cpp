@@ -16,7 +16,7 @@
 //   5. the official sample 1 -> possible
 //   6. the official sample 2 -> impossible
 //   7. (0,0), (F43, F42), (F44, F43) (Fibonacci numbers up to 7e8), p = 100: cross = 1 (Cassini's identity) from
-//      products near 3e17: int overflows, and doubles can round the difference to 0 -> impossible
+//      products near 2e17: int overflows, and doubles can round the difference to 0 -> impossible
 //   8. (0,1e9), (1e9,0), (5e8,5e8), p = 100: collinear; the cross products are 1e18-sized (int overflows) -> possible
 //   9. n = 10, p = 25, no three collinear: need = ceil(2.5) = 3 (floor gives 2) -> impossible
 //  10. n = 10, p = 20, no three collinear: need = 2 -> possible

@@ -123,7 +123,7 @@ describe('Delaunay flips demo', () => {
 		expect(kite.flips).toBe(1);
 		expect(kite.edges).toContain('0-1');
 		expect(kite.edges).not.toContain('2-3');
-		const hex: Pt[] = [[-6, 0], [-3, -5], [3, -5], [6, 0], [3, 5], [-3, 5]];
+		const hex: Pt[] = [[-6, 0], [-4, -5], [3, -5], [6, 1], [3, 5], [-3, 5]]; // no four points cocircular
 		const h = run(hex);
 		expect([h.tris, h.v.rays.length, h.v.segments.length]).toEqual([4, 6, 3]);
 		expect(validPointSet([...hex, [0, 1]])).toBe(null);

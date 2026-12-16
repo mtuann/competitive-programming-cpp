@@ -120,7 +120,7 @@ static void fixed_cases() {
             check(shapes[a], shapes[b], tag.c_str());
         }
 
-    // the worked example of the topic page: a square plus a triangle has five edge directions
+    // a square plus a triangle has five edge directions
     vector<Point> sq = {{0, 0}, {4, 0}, {4, 4}, {0, 4}};
     vector<Point> tri = {{0, 0}, {3, 0}, {0, 3}};
     vector<Point> sum = minkowski_sum_convex(sq, tri);
