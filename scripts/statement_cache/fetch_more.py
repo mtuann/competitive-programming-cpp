@@ -131,7 +131,17 @@ def hackerrank(slug):
     m = json.loads(get(f"https://www.hackerrank.com/rest/contests/master/challenges/{slug}"))["model"]
     out = REPO / "statements" / "hackerrank" / slug; out.mkdir(parents=True, exist_ok=True)
     (out / "statement.html").write_text(f"<!-- source: {url} -->\n{m['body_html']}\n")
-    (out / "statement.md").write_text(f"<!-- source: {url} -->\n\n# {m['name']}\n\n{m['problem_statement'].strip()}\n")
+    md = [f"<!-- source: {url} -->", "", f"# {m['name']}", "", m['problem_statement'].strip(), ""]
+    for head, key in (("Input", "input_format"), ("Constraints", "constraints"), ("Output", "output_format")):
+        if (m.get(key) or "").strip():
+            md += [f"## {head}", "", m[key].strip(), ""]
+    # samples and their explanation exist only in body_html (challenge_sample_* / challenge_explanation divs)
+    html = m["body_html"]
+    for cls, head in (("challenge_sample_input", "Sample Input"), ("challenge_sample_output", "Sample Output")):
+        for k, blk in enumerate(re.findall(rf"<div class='{cls}'>.*?<pre>(.*?)</pre>", html, re.S), 1):
+            text = H.unescape(re.sub(r"<[^>]+>", "", blk)).strip("\n")
+            md += [f"## {head}" + (f" {k}" if k > 1 else ""), "", "```", text, "```", ""]
+    (out / "statement.md").write_text("\n".join(md))
     print(f"statements/hackerrank/{slug}: {m['name']}")
 
 

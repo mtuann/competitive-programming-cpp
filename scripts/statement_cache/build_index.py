@@ -44,7 +44,7 @@ HOW = {
 # url patterns -> (judge, id) so site pages can be matched to folders
 PATS = [
     ("codeforces", r"codeforces\.com/(?:problemset/problem|contest)/(\d+)/(?:problem/)?([A-Z]\d?)"),
-    ("cfgym", r"codeforces\.com/gym/(\d+)/problem/([A-Z]\d?)"),
+    ("cfgym", r"codeforces\.com/gym/(\d+)/problem/([A-Z]\d?|\d+)"),
     ("vnoj", r"oj\.vnoi\.info/problem/([a-z0-9_]+)"),
     ("vnspoj", r"vn\.spoj\.com/problems/([A-Za-z0-9_]+)"),
     ("spoj", r"(?<!vn\.)spoj\.com/problems/([A-Za-z0-9_]+)"),

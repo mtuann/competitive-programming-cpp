@@ -3,7 +3,7 @@
 // The judge is another program: it reads what you print and prints replies you must read. Output is buffered,
 // so every query must be flushed (endl or cout.flush()) before you wait for the reply, or both programs wait
 // forever (Idleness limit exceeded). Reading cin flushes cout only while cin is tied to cout: the usual fast-IO
-// line cin.tie(nullptr) removes that, so with it a query ending in '\n' is never sent. A reply of -1 means your last query was invalid or over the budget: exit at
+// line cin.tie(nullptr) removes that, so with it a query ending in '\n' is never sent. In many problems a reply of -1 means your last query was invalid or over the budget (some judges give plain Wrong Answer instead): exit at
 // once, or the judge's next line is read as data and the verdict becomes a misleading Wrong Answer.
 // Assumes: positions are the judge's 1-based inclusive ones, used as the protocol states them; first_true uses the Binary Search idiom: l bad, r good, answer in (l, r]; for positions 1..n call first_true(0, n, pred) (0 is a virtual bad).
 // Usage:
@@ -17,7 +17,7 @@
 
 using namespace std;
 
-// Ask "? l r", flush, and return the judge's reply. Exits on -1 (invalid query or too many queries).
+// Ask "? l r", flush, and return the judge's reply. Exits on -1 (where the problem uses it: invalid query or too many queries).
 long long ask(int l, int r) {
     cout << "? " << l << ' ' << r << endl;  // endl = '\n' + flush
     long long reply;

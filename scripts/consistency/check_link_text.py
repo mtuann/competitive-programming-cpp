@@ -107,7 +107,7 @@ def norm(s: str) -> str:
 
 def slugify(s: str) -> str:
     """github-slugger, close enough for headings: lowercase, drop punctuation, spaces -> '-'."""
-    s = re.sub(r"[`*_]|\$[^$]*\$", lambda m: "" if m.group(0)[0] != "$" else m.group(0), s)
+    s = re.sub(r"[`*]|(?<!\w)_|_(?!\w)|\$[^$]*\$", lambda m: "" if m.group(0)[0] != "$" else m.group(0), s)
     s = unicodedata.normalize("NFC", s).lower()
     s = re.sub(r"[^\w\- ]", "", s)
     return s.replace(" ", "-")
@@ -208,6 +208,12 @@ def check_page(path: Path, aliases: tuple[dict[str, set[str]], dict]):
         route = route_of(tgt)
         acc = explicit.get(route, set()) | derived_forms(title, route, derived)
         if text in acc:
+            continue
+        # ContestArchive task rows (contests/<x>/#<archive>-<year>-<n>) are row ids, not headings: the text names the task
+        if anchor and route.startswith("contests/") and not heads.get(anchor) and re.fullmatch(r"[a-z0-9-]+-\d{4}(-[a-z0-9]+)+", anchor):
+            continue
+        # a link whose text is the site address itself, shown on purpose
+        if re.fullmatch(r"(https?://)?[\w.-]+\.[a-z]{2,}(/[\w./-]*)?", text):
             continue
         near = next((t for t in sorted(acc) if norm(t) == norm(text)), None)
         if anchor:
