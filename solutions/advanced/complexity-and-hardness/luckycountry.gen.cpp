@@ -12,7 +12,7 @@
 //   4. n = 4, four singletons (answer 3)
 //   5. n = 7, one path of 7 (answer 0)
 //   6. sizes 3 and 4 and 40 (answer 0: the region of 4 is lucky)
-//   7. sizes 40, 4, 3, 1 (44 needs 40 + 4: answer 1)
+//   7. sizes 41, 3, 2 (no region is lucky; 44 needs 41 + 3: answer 1)
 //   8. sizes 5 and 6 (no lucky sum: answer -1)
 //   9. 77 singletons (answer 3)
 #include <cstdlib>
@@ -51,7 +51,7 @@ bool edge(int id) {
     case 4: build(4, {}, 1); return true;
     case 5: build(7, {7}, 1); return true;
     case 6: build(47, {3, 4, 40}, 1); return true;
-    case 7: build(48, {40, 4, 3, 1}, 1); return true;
+    case 7: build(46, {41, 3, 2}, 1); return true;
     case 8: build(11, {5, 6}, 1); return true;
     case 9: build(77, {}, 1); return true;
     }

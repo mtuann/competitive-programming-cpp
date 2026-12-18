@@ -152,6 +152,8 @@ def check_hot(page: Path, lang: str):
     lead = next((ln.strip() for ln in body if ln.strip()), "")
     if not lead.startswith(LEAD[lang]) or lead != desc:
         out.append(finding(rel, b0 + 1, "hot-lead", f"lead sentence must start '{LEAD[lang]}' and equal description"))
+    if "$" in desc or "`" in desc:
+        out.append(finding(rel, 3, "hot-desc-plain", "description has math or code: it is shown as plain text (Notebook index, search, link cards)"))
     n = len([ln for ln in body if ln.strip()])
     if not 25 <= n <= 70:
         out.append(finding(rel, 1, "hot-length", f"{n} non-empty lines (25–70; the standard's 35–70 counts blank lines too)"))
