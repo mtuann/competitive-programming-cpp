@@ -304,6 +304,7 @@ export default defineConfig({
 				MarkdownContent: './src/components/overrides/MarkdownContent.astro',
 				ThemeSelect: './src/components/overrides/ThemeSelect.astro',
 				Search: './src/components/overrides/Search.astro',
+				SocialIcons: './src/components/overrides/SocialIcons.astro',
 			},
 			head: [
 				{ tag: 'meta', attrs: { property: 'og:image', content: OG_IMAGE } },
