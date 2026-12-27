@@ -22,7 +22,7 @@ using namespace std;
 #ifdef LOCAL
 #define dbg(x) cerr << #x << " = " << (x) << '\n'
 #else
-#define dbg(x)
+#define dbg(x) ((void)0)
 #endif
 
 void solve() {

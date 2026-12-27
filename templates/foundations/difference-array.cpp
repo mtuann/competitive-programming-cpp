@@ -9,7 +9,7 @@
 // Main trap: forgetting the -x at r + 1, or needing values between updates (then use a Fenwick tree).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/foundations/patterns/difference-arrays/
-//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/difference-arrays/rangeupdatequeries/
+//   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/difference-arrays/karenandcoffee/
 
 #include <iostream>
 #include <vector>

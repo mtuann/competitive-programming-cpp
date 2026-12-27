@@ -22,8 +22,8 @@ export const barnMessages: Messages = {
 	en: {
 		start: 'Complete search: every door is a candidate. For each one, simulate the walk and keep the smallest total. No candidate yet, so best = -1.',
 		door: 'Candidate: unlock the door of room {s}. Reset total = 0 for this candidate.',
-		add: 'Room {room} is {d} doors clockwise from room {s}: its {c} cows each pass {d} doors, + {add}. total = {total}.',
-		wrap: '({s} + {d}) % {n} = {room}: past the last room the ring wraps around to room {room}. Its {c} cows each pass {d} doors, + {add}. total = {total}.',
+		add: 'Room {room} is {d} door(s) clockwise from room {s}: its {c} cows each pass {d} door(s), + {add}. total = {total}.',
+		wrap: '({s} + {d}) % {n} = {room}: past the last room the ring wraps around to room {room}. Its {c} cows each pass {d} door(s), + {add}. total = {total}.',
 		better: 'Door {s} costs {total}, less than the best so far: best = {total}.',
 		first: 'Door {s} costs {total}. It is the first candidate, so best = {total}.',
 		worse: 'Door {s} costs {total}, not less than best = {best}: keep the best.',
@@ -134,10 +134,10 @@ export const barnDemo: EngineDemo<number[], ApFrame> = {
 	code: BARN_CODE,
 	messages: barnMessages,
 	errors: { en: { ...apErrors.en }, vi: { ...apErrors.vi } },
-	fields: [{ key: 'r', label: { en: 'Cows per room r', vi: 'Số bò mỗi phòng r' }, hint: { en: '3–7 integers in 1..99', vi: '3–7 số nguyên trong 1..99' } }],
+	fields: [{ key: 'r', label: { en: 'Cows per room r', vi: 'Số bò mỗi phòng r' }, hint: { en: '3–7 integers in 1..100', vi: '3–7 số nguyên trong 1..100' } }],
 	example: BARN_SAMPLE,
 	random: (rnd) => Array.from({ length: randInt(rnd, 3, 7) }, () => randInt(rnd, 1, 9)),
 	format: (r) => ({ r: r.join(' ') }),
-	parse: (raw) => parseIntList(raw.r ?? '', { min: 1, max: 99, minCount: 3, maxCount: 7 }),
+	parse: (raw) => parseIntList(raw.r ?? '', { min: 1, max: 100, minCount: 3, maxCount: 7 }),
 	run: (r, lang) => barnSteps(r, lang),
 };

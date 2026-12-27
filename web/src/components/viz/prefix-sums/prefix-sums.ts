@@ -175,7 +175,7 @@ export function* prefixSum(input: PrefixInput, code: string): Generator<Step<Pre
 			line: lines.sum,
 			msg: answers[k] === brute ? 'query.ok' : 'query.bad',
 			vars: { l, r, 'sum(l, r)': answers[k] as number },
-			args: { lm1: l - 1, pr, pl, ans: answers[k] as number, len: r - l + 1, brute },
+			args: { lm1: l - 1, pr, pl: pl < 0 ? `(${pl})` : pl, ans: answers[k] as number, len: r - l + 1, brute },
 		};
 	}
 }
@@ -184,12 +184,12 @@ export const messages: Messages = {
 	en: {
 		init: 'pref gets n + 1 = {size} cells, all 0. pref[0] = 0 is the empty prefix: the base case of the invariant.',
 		'build.first': 'i = 1: pref[1] = pref[0] + a[1] = {before} + {ai} = {after}.',
-		'build.step': 'i = {i}: pref[{i}] = pref[{im1}] + a[{i}] = {before} + {ai} = {after}. The {im1} elements already inside pref[{im1}] are not added again.',
+		'build.step': 'i = {i}: pref[{i}] = pref[{im1}] + a[{i}] = {before} + {ai} = {after}. Everything already inside pref[{im1}] is not added again.',
 		built: 'Build done: n additions. pref[n] = {total} is the sum of the whole array.',
 		'query.read': 'Query {q}: sum({l}, {r}) reads two cells. pref[{r}] = {pr} covers a[1..{r}]; pref[{lm1}] = {pl} covers a[1..{lm1}], the part before the range.',
 		'query.read1': 'Query {q}: sum(1, {r}) reads pref[{r}] = {pr}, which covers a[1..{r}], and pref[0] = 0, the empty prefix: nothing to remove, no special case.',
 		'query.empty': 'Query {q}: l = r + 1, the empty range. pref[{r}] and pref[{lm1}] are the same cell ({pr}).',
-		'query.ok': 'pref[{r}] − pref[{lm1}] = {pr} − {pl} = {ans}. The brute force adds {len} cells and gets {brute} too: same answer, two reads.',
+		'query.ok': 'pref[{r}] − pref[{lm1}] = {pr} − {pl} = {ans}. The brute force adds {len} cell(s) and gets {brute} too: same answer, two reads.',
 		'query.bad': 'pref[{r}] − pref[{lm1}] = {ans}, but the brute force gives {brute}.',
 	},
 	vi: {

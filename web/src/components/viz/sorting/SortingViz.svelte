@@ -127,7 +127,11 @@
 	}
 	function choosePreset(name: PresetName | 'custom') {
 		preset = name;
-		if (name !== 'custom') setPairs(PRESETS[name]);
+		if (name === 'custom') return;
+		setPairs(PRESETS[name]);
+		// A named set also selects the key and test it is a counterexample for.
+		key = name === 'start' ? 'start' : name === 'length' || name === 'fooled' ? 'length' : 'end';
+		tie = name === 'tie' ? '>' : '>=';
 	}
 	function randomize() {
 		const n = 5 + Math.floor(Math.random() * 4);
