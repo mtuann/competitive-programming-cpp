@@ -5,6 +5,8 @@
 	 * chips, counters and a legend. Pure function of its props: renders on the server without JS.
 	 * The tree and the strip share one scroll wrapper and one scale, so the columns stay aligned.
 	 */
+	import { svgFit } from '../../kit/fit';
+	import '../../kit/kit.css';
 	import ArrayStrip from '../../kit/ArrayStrip.svelte';
 	import Chips from '../../kit/Chips.svelte';
 	import Legend from '../../kit/Legend.svelte';
@@ -33,7 +35,7 @@
 
 <div class="cpv-stack st">
 	<div class="cpv-scroll" use:scrollRegion>
-		<div class="st-pic" style={`max-width:${L.width}px;min-width:${Math.ceil(L.width * minScale)}px`}>
+		<div class="st-pic cpv-fitbox" style={svgFit(L.width, minScale)}>
 			<svg class="cpv-svg" viewBox={`0 0 ${L.width} ${L.height}`} role="img" aria-label={aria}>
 				{#if frame.title}<text class="cpv-title" x="1" y="12">{frame.title}</text>{/if}
 
@@ -83,6 +85,7 @@
 					pointers={frame.array.pointers}
 					cellWidth={L.cellW}
 					indexBase={frame.shape.base ?? 0}
+					minScale={0}
 				/>
 			</div>
 		</div>
@@ -125,7 +128,12 @@
 		filter: none;
 	}
 	.st-id {
-		font-size: 9px;
+		font-size: 12px;
+		/* the edges of the tree run behind some numbers */
+		paint-order: stroke;
+		stroke: var(--cp-viz-bg);
+		stroke-width: 3px;
+		stroke-linejoin: round;
 	}
 	.st-ptr[data-mark] .cpv-pointer {
 		fill: var(--cp-mark-ink); /* text: the 4.5:1 ink of the mark (theme.css) */

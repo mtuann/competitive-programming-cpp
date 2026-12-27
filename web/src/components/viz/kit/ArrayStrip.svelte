@@ -3,6 +3,8 @@
 	import { arcPath, arrowUrl } from './arrows';
 	import { rangeLevels, type Mark } from './marks';
 	import { scrollRegion } from './scroll-region';
+	import { svgFit } from './fit';
+	import './kit.css';
 
 	interface Pointer {
 		/** Cell index (in the same numbering as `values`, i.e. 0-based position in the array). */
@@ -118,7 +120,7 @@
 	const height = $derived(top + H + belowH + pointerH + 2);
 	const x = (i: number) => 1 + boxPad + (offset + i) * (W + GAP);
 	const cx = (i: number) => x(i) + W / 2;
-	const svgStyle = $derived(`max-width:${width}px${minScale ? `;min-width:${Math.ceil(width * minScale)}px` : ''}`);
+	const svgStyle = $derived(svgFit(width, minScale));
 
 	/** Quadratic arc over the row; ends HEAD before the target so the arrow tip lands on the cell top. */
 	const arc = (a: Range) => arcPath(cx(a.from), cx(a.to), top - 1 - boxPad, Math.min(ARC_H - 4, 10 + 3 * Math.abs(a.to - a.from)), HEAD);
@@ -196,10 +198,10 @@
 {/snippet}
 
 {#snippet body()}
-	{#if minScale}
-		<div class="cpv-scroll" use:scrollRegion>{@render drawing()}</div>
-	{:else}
+	{#if minScale === 0}
 		{@render drawing()}
+	{:else}
+		<div class="cpv-scroll" class:cpv-fit={!minScale} use:scrollRegion>{@render drawing()}</div>
 	{/if}
 {/snippet}
 

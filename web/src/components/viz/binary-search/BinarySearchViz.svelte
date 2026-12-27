@@ -34,6 +34,7 @@
 					mid: 'mid đang thử',
 					discarded: 'đã loại',
 					answer: 'đáp án',
+					badX: 'x phải là số nguyên từ −999 đến 999.',
 					unsorted: 'Mảng phải được sắp xếp tăng dần (tối đa 16 số nguyên).',
 					predicate: 'good(i) = a[i] ≥ x',
 				}
@@ -48,6 +49,7 @@
 					mid: 'mid being probed',
 					discarded: 'discarded',
 					answer: 'answer',
+					badX: 'x must be a whole number from −999 to 999.',
 					unsorted: 'The array must be sorted ascending (up to 16 integers).',
 					predicate: 'good(i) = a[i] ≥ x',
 				},
@@ -69,7 +71,12 @@
 	let currentIndex = 0;
 	let copied = $state(false);
 
-	const target = $derived(Number.isFinite(x) ? Math.max(-999, Math.min(999, Math.trunc(x))) : 0);
+	/** An empty number field gives null, and 2.5 can be typed there: then the last valid x stays in use. */
+	const xError = $derived(!Number.isInteger(x) || Math.abs(x) > 999);
+	let target = $state(EXAMPLE_TARGET);
+	$effect.pre(() => {
+		if (!xError) target = x;
+	});
 	const code = $derived(codes[variant]);
 	const steps = $derived(collect(search(values, target, variant, code)));
 
@@ -142,7 +149,7 @@
 </script>
 
 {#key playerKey}
-<Player {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
 	{#snippet controls()}
 		<label class="cpv-field">
 			<span>{text.variant}</span>
@@ -153,7 +160,7 @@
 		</label>
 		<label class="cpv-field narrow">
 			<span>x</span>
-			<input type="number" bind:value={x} min="-999" max="999" />
+			<input type="number" bind:value={x} min="-999" max="999" step="1" aria-invalid={xError} />
 		</label>
 		<label class="cpv-field grow">
 			<span>{labels.input} ({text.valuesHint})</span>
@@ -170,7 +177,8 @@
 			<button type="button" onclick={example}>{labels.example}</button>
 			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
-		{#if inputError}<p class="cpv-error">{text.unsorted}</p>{/if}
+		{#if xError}<p class="cpv-error" role="alert">{text.badX}</p>{/if}
+		{#if inputError}<p class="cpv-error" role="alert">{text.unsorted}</p>{/if}
 	{/snippet}
 
 	{#snippet visual(s: BinarySearchState)}

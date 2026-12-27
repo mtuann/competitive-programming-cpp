@@ -4,7 +4,8 @@
  * x axis), each level a street (Level 0 in front), and each topic one floor of the building on its lot, so a
  * building's height is the number of topics of that area at that level. Built at build time from the docs
  * collection (loadMap), so new topic pages add floors by themselves. The SVG is complete without JS; the script
- * adds the tooltip, district highlight, color toggle, arrow-key navigation and the entrance animation.
+ * adds the tooltip, district highlight (hover, or pinned with a button so that hidden floors can be clicked), color toggle,
+ * arrow-key navigation and the entrance animation. On touch screens a tap on a building lists its topics as links.
  */
 import { loadMap } from '../../overview/load-map';
 import type { Lang } from '../../overview/algorithm-map';
@@ -36,6 +37,9 @@ const T = {
 		areas: 'Areas',
 		levels: 'Levels',
 		axis: (a: number, b: number) => `Front street: Level ${a} · back street: Level ${b}`,
+		pin: (name: string) => `Show only ${name}`,
+		pinHint: 'Pick an area or a level to fade the rest and reach the buildings behind.',
+		tapHint: 'Tap a building to list its topics.',
 	},
 	vi: {
 		label: (n: number, a: number, l: number) => `Thành phố chủ đề: ${n} chủ đề trong ${a} lĩnh vực và ${l} level; mỗi tầng là một chủ đề`,
@@ -50,6 +54,9 @@ const T = {
 		areas: 'Lĩnh vực',
 		levels: 'Level',
 		axis: (a: number, b: number) => `Phố trước: Level ${a} · phố sau: Level ${b}`,
+		pin: (name: string) => `Chỉ hiện ${name}`,
+		pinHint: 'Chọn một lĩnh vực hoặc một level để làm mờ phần còn lại và bấm được các tòa nhà phía sau.',
+		tapHint: 'Chạm vào một tòa nhà để xem danh sách chủ đề của nó.',
 	},
 }[lang];
 
@@ -189,6 +196,20 @@ const palette = [
 			<span></span>
 		</div>
 	</div>
+	<p class="tc-hint tc-hint-touch">{T.tapHint}</p>
+	<div class="tc-pick" aria-live="polite" hidden>
+		<strong></strong>
+		<ul></ul>
+	</div>
+	<div class="tc-pins" hidden>
+		<p class="tc-hint">{T.pinHint}</p>
+		<div class="tc-pinset" data-for="area" role="group" aria-label={T.areas}>
+			{areas.map((a) => <button type="button" class={`a-${a.area}`} data-pin-area={a.area} aria-pressed="false" aria-label={T.pin(a.title)}><i aria-hidden="true" />{a.title}</button>)}
+		</div>
+		<div class="tc-pinset" data-for="level" role="group" aria-label={T.levels}>
+			{levels.map((l) => <button type="button" class={`l-${l.level}`} data-pin-level={l.level} aria-pressed="false" aria-label={T.pin(l.name)}><i aria-hidden="true" />{l.name}</button>)}
+		</div>
+	</div>
 	<div class="tc-legends">
 		<p class="tc-axis">{T.axis(levels[0].level, levels[levels.length - 1].level)}</p>
 		<ul class="tc-legend tc-legend-area" aria-label={T.areas}>
@@ -264,11 +285,64 @@ const palette = [
 		}
 
 		// District / street highlight from the painted labels and the legends.
-		const highlight = (key: string | null, attr: 'area' | 'level') => {
-			fig.classList.toggle('has-hl', key !== null);
+		type Pick = Partial<Record<'area' | 'level', string>>;
+		/** What stays lit when nothing is hovered: a pinned area or level, or the building picked by a tap. */
+		let pinned: Pick | null = null;
+		const light = (pick: Pick | null) => {
+			fig.classList.toggle('has-hl', pick !== null);
 			for (const el of fig.querySelectorAll<SVGElement>('.tc-col, .tc-strip, .tc-shadows polygon'))
-				el.classList.toggle('is-hl', key !== null && el.dataset[attr] === key);
+				el.classList.toggle('is-hl', pick !== null && Object.entries(pick).every(([k, v]) => el.dataset[k] === v));
 		};
+		const highlight = (key: string | null, attr: 'area' | 'level') => light(key === null ? pinned : { [attr]: key });
+
+		// Pin an area or a level: the other buildings fade and let the pointer through, so floors behind them can be
+		// clicked. The same button, or Escape, releases it.
+		const pick = fig.querySelector<HTMLElement>('.tc-pick')!;
+		const pins = [...fig.querySelectorAll<HTMLButtonElement>('.tc-pinset button')];
+		const setPin = (next: Pick | null) => {
+			pinned = next;
+			pick.hidden = true;
+			for (const b of pins) {
+				const on = next !== null && Object.keys(next).length === 1 && (next.area !== undefined ? b.dataset.pinArea === next.area : b.dataset.pinLevel === next.level);
+				b.setAttribute('aria-pressed', String(on));
+			}
+			light(next);
+		};
+		fig.querySelector<HTMLElement>('.tc-pins')!.hidden = false;
+		for (const b of pins)
+			b.addEventListener('click', () => {
+				if (b.getAttribute('aria-pressed') === 'true') setPin(null);
+				else setPin(b.dataset.pinArea !== undefined ? { area: b.dataset.pinArea } : { level: b.dataset.pinLevel! });
+			});
+		fig.addEventListener('keydown', (e) => {
+			if (e.key === 'Escape' && pinned) setPin(null);
+		});
+
+		// Touch: a floor is about 24 x 12 px on a phone, so a tap picks the building and lists its topics as links.
+		const hoverNone = matchMedia('(hover: none)');
+		let lastPointer = '';
+		fig.addEventListener('pointerdown', (e) => (lastPointer = e.pointerType), { capture: true });
+		fig.querySelector('.tc-city')!.addEventListener('click', (ev) => {
+			const e = ev as MouseEvent;
+			const touch = e.detail !== 0 && (lastPointer === 'touch' || (lastPointer !== 'mouse' && hoverNone.matches));
+			const col = (e.target as Element).closest<SVGGElement>('.tc-col');
+			if (!touch || !col) return;
+			e.preventDefault();
+			hide();
+			setPin({ area: col.dataset.area!, level: col.dataset.level! });
+			pick.querySelector('strong')!.textContent = (col.getAttribute('aria-label') ?? '').replace(/:.*$/, '');
+			pick.querySelector('ul')!.replaceChildren(
+				...[...col.querySelectorAll<SVGAElement>('.tc-fl')].map((a) => {
+					const li = document.createElement('li');
+					const link = document.createElement('a');
+					link.href = a.getAttribute('href')!;
+					link.textContent = a.getAttribute('aria-label');
+					li.append(link);
+					return li;
+				}),
+			);
+			pick.hidden = false;
+		});
 		for (const el of fig.querySelectorAll<HTMLElement | SVGElement>('.tc-label, .tc-legend [data-area], .tc-legend [data-level]')) {
 			const attr = el.dataset.area !== undefined ? 'area' : 'level';
 			const on = () => highlight(el.dataset[attr]!, attr);
@@ -574,6 +648,10 @@ const palette = [
 	.has-hl .tc-col:not(.is-hl) {
 		opacity: 0.16;
 	}
+	/* Faded buildings let the pointer through to the ones behind them. */
+	.has-hl .tc-col:not(.is-hl) .tc-fl {
+		pointer-events: none;
+	}
 	.has-hl .tc-shadows polygon:not(.is-hl) {
 		opacity: 0.2;
 	}
@@ -644,6 +722,111 @@ const palette = [
 			opacity: 1;
 			transform: none;
 		}
+	}
+
+	/* Print: buildings the reader has not scrolled to yet stand in their place. */
+	@media print {
+		.is-armed .tc-b,
+		.is-armed .tc-shadows polygon {
+			opacity: 1;
+			transform: none;
+		}
+		.tc-pins,
+		.tc-pick,
+		.tc-hint {
+			display: none;
+		}
+	}
+
+	/* Pins, and the topics of a tapped building */
+	.tc-hint {
+		margin: 0.4rem 0 0.35rem;
+		color: var(--sl-color-gray-3);
+		font-size: var(--sl-text-xs);
+	}
+	.tc-hint-touch {
+		display: none;
+	}
+	@media (hover: none) {
+		.tc-hint-touch {
+			display: block;
+		}
+	}
+	.tc-pins[hidden],
+	.tc-pick[hidden] {
+		display: none;
+	}
+	.tc-pinset {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+	}
+	.tcity[data-mode='area'] .tc-pinset[data-for='level'],
+	.tcity[data-mode='level'] .tc-pinset[data-for='area'] {
+		display: none;
+	}
+	.tc-pinset button {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		min-height: 1.75rem;
+		padding: 0.1rem 0.65rem;
+		border: 1px solid var(--sl-color-gray-5);
+		border-radius: 999px;
+		background: transparent;
+		color: var(--sl-color-gray-2);
+		font: inherit;
+		font-size: var(--sl-text-xs);
+		cursor: pointer;
+	}
+	.tc-pinset button:hover {
+		color: var(--sl-color-white);
+		border-color: var(--sl-color-gray-3);
+	}
+	.tc-pinset button[aria-pressed='true'] {
+		background: var(--sl-color-gray-5);
+		border-color: var(--c);
+		color: var(--sl-color-white);
+	}
+	.tc-pinset button:focus-visible {
+		outline: 2px solid var(--sl-color-accent);
+		outline-offset: 1px;
+	}
+	.tc-pinset i {
+		width: 0.6rem;
+		height: 0.6rem;
+		border-radius: 2px;
+		background: var(--c);
+	}
+	@media (pointer: coarse) {
+		.tc-pinset button {
+			min-height: 2.75rem;
+		}
+	}
+	.tc-pick {
+		margin-top: 0.5rem;
+		padding: 0.6rem 0.8rem;
+		border: 1px solid var(--sl-color-gray-5);
+		border-radius: 0.6rem;
+	}
+	.tc-pick strong {
+		color: var(--sl-color-white);
+		font-size: var(--sl-text-sm);
+	}
+	.tc-pick ul {
+		margin: 0.2rem 0 0;
+		padding: 0;
+		list-style: none;
+	}
+	.tc-pick li {
+		margin: 0;
+	}
+	.tc-pick a {
+		display: flex;
+		align-items: center;
+		min-height: 2.75rem;
+		color: var(--sl-color-text-accent);
+		font-size: var(--sl-text-sm);
 	}
 
 	/* Tooltip */

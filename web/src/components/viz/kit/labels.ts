@@ -22,6 +22,9 @@ export const playerLabels = {
 		copied: 'Link copied',
 		input: 'Input',
 		invalidInput: 'Invalid input',
+		visualizer: 'Visualizer',
+		roleDescription: 'algorithm visualizer',
+		noScript: 'Turn on JavaScript to step through this example.',
 	},
 	vi: {
 		prev: 'Bước trước',
@@ -43,6 +46,9 @@ export const playerLabels = {
 		copied: 'Đã sao chép link',
 		input: 'Dữ liệu',
 		invalidInput: 'Dữ liệu không hợp lệ',
+		visualizer: 'Minh hoạ',
+		roleDescription: 'minh hoạ thuật toán',
+		noScript: 'Bật JavaScript để xem ví dụ này từng bước.',
 	},
 } satisfies Record<Lang, Record<string, string>>;
 

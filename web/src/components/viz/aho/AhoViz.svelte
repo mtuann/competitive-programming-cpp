@@ -59,6 +59,10 @@
 	let haystack = $state(EXAMPLE_TEXT);
 	let patternsText = $state(EXAMPLE_PATTERNS.join(', '));
 	let textInput = $state(EXAMPLE_TEXT);
+	const ERROR: Record<Lang, string> = {
+		en: 'Use letters a–z only: 1 to 6 patterns of 1 to 6 letters (at most 18 trie nodes in total) and a text of 1 to 12 letters. Example: he, she, his and ushers.',
+		vi: 'Chỉ dùng chữ a–z: 1 đến 6 mẫu, mỗi mẫu 1 đến 6 chữ (trie có tối đa 18 nút), và văn bản 1 đến 12 chữ. Ví dụ: he, she, his và ushers.',
+	};
 	let inputError = $state(false);
 	let startIndex = $state(0);
 	let currentIndex = 0;
@@ -135,7 +139,7 @@
 	const draw = $derived({ root: text.root });
 </script>
 
-<Player {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
 	{#snippet controls()}
 		<label class="cpv-field grow">
 			<span>{text.patterns}</span>
@@ -151,7 +155,7 @@
 			<button type="button" onclick={example}>{labels.example}</button>
 			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
-		{#if inputError}<p class="cpv-error">{labels.invalidInput}</p>{/if}
+		{#if inputError}<p class="cpv-error" role="alert">{ERROR[lang]}</p>{/if}
 	{/snippet}
 
 	{#snippet visual(s: AhoState)}

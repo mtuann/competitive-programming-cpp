@@ -240,7 +240,7 @@ export interface SimpsonInput {
 	fn: FnName;
 	k: number; // eps = 10^-k
 }
-export const SIMPSON_EXAMPLE: SimpsonInput = { fn: 'sqrt', k: 2 };
+export const SIMPSON_EXAMPLE: SimpsonInput = { fn: 'sqrt', k: 3 };
 
 export const FUNCS: Record<FnName, { f: (x: number) => number; a: number; b: number; exact: number; label: string }> = {
 	sqrt: { f: Math.sqrt, a: 0, b: 4, exact: 16 / 3, label: '√x on [0, 4]' },

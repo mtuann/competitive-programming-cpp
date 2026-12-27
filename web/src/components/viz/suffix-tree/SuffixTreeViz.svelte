@@ -60,6 +60,10 @@
 	let pattern = $state(EXAMPLE_PATTERN);
 	let wordInput = $state(EXAMPLE_TEXT);
 	let patternInput = $state(EXAMPLE_PATTERN);
+	const ERROR: Record<Lang, string> = {
+		en: 'The text and the pattern must each have 1 to 12 lowercase letters a–z, for example banana and ana.',
+		vi: 'Văn bản và mẫu đều phải có 1 đến 12 chữ thường a–z, ví dụ banana và ana.',
+	};
 	let inputError = $state(false);
 	let startIndex = $state(0);
 	let currentIndex = 0;
@@ -143,7 +147,7 @@
 	}
 </script>
 
-<Player {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
 	{#snippet controls()}
 		<label class="cpv-field">
 			<span>{text.text}</span>
@@ -159,7 +163,7 @@
 			<button type="button" onclick={() => set(EXAMPLE_TEXT, EXAMPLE_PATTERN)}>{labels.example}</button>
 			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
-		{#if inputError}<p class="cpv-error">{labels.invalidInput}</p>{/if}
+		{#if inputError}<p class="cpv-error" role="alert">{ERROR[lang]}</p>{/if}
 	{/snippet}
 
 	{#snippet visual(s: StState)}

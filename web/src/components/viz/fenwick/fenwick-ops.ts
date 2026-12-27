@@ -14,6 +14,7 @@ import type { ApBracket, ApFrame } from '../engines/array-pointers/types';
 import type { Mark } from '../kit/marks';
 import { extractBlock, lineTable, randInt, type EngineDemo, type ParseResult } from '../kit/stepper/demo';
 import type { Lang, Messages, Step } from '../kit/types';
+import { plural } from '../kit/types';
 
 export const FW_CODE = extractBlock(template, 'struct Fenwick {');
 export const L = lineTable(FW_CODE, {
@@ -169,7 +170,7 @@ export function* fenwickSteps(input: FwInput, lang: Lang = 'en'): Generator<Step
 			line: L.qRet,
 			msg: r > 0 ? `q.done${part}` : 'q.zero',
 			vars: { result },
-			args: { op, r, result, count: used.length, path: used.join(', ') },
+			args: { op, r, result, count: used.length, blocks: plural(used.length, 'block'), cells: plural(r, 'cell'), path: used.join(', ') },
 		};
 		return result;
 	}
@@ -195,7 +196,7 @@ export function* fenwickSteps(input: FwInput, lang: Lang = 'en'): Generator<Step
 			line: L.upLoop,
 			msg: 'u.done',
 			vars: { delta: d },
-			args: { op, i, count: used.length, path: used.join(', ') },
+			args: { op, i, count: used.length, cells: plural(used.length, 'cell'), path: used.join(', ') },
 		};
 	}
 
@@ -236,7 +237,7 @@ export const messages: Messages = {
 		'q.startL': '{op}: now sum_prefix({r}), the part to subtract.',
 		'q.add': 'idx = {k} = {kb}₂, lowbit = {low}: bit[{k}] = {bk} is the sum of a[{from}..{k}]. result = {result}. Remove the lowest 1: idx = {k} − {low} = {next}.',
 		'q.last': 'idx = {k} = {kb}₂, lowbit = {low}: bit[{k}] = {bk} covers a[{from}..{k}]. result = {result}. idx − lowbit = 0: the blocks cover all of [1, {r}].',
-		'q.done': 'sum_prefix({r}) = {result}: {count} blocks (bit[{path}]) instead of {r} cells.',
+		'q.done': 'sum_prefix({r}) = {result}: {blocks} (bit[{path}]) instead of {cells}.',
 		'q.doneR': 'sum_prefix({r}) = {result}, from bit[{path}].',
 		'q.doneL': 'sum_prefix({r}) = {result}, from bit[{path}].',
 		'q.zero': 'idx = 0: the empty prefix, sum_prefix(0) = 0; the loop does not run.',
@@ -245,7 +246,7 @@ export const messages: Messages = {
 		'u.start': '{op}: add({i}, {d}). a[{i}] is now {ai}; every block that contains position {i} must change by {d}.',
 		'u.add': 'idx = {k} = {kb}₂: bit[{k}] covers a[{from}..{k}], which contains {i}; bit[{k}] += {d} → {bk}. Add the lowest 1: idx = {k} + {low} = {next}.',
 		'u.last': 'idx = {k} = {kb}₂: bit[{k}] covers a[{from}..{k}]; bit[{k}] += {d} → {bk}. idx + lowbit = {next} > n = {n}: stop.',
-		'u.done': 'add({i}) touched {count} cells, bit[{path}]: exactly the blocks that contain position {i}.',
+		'u.done': 'add({i}) touched {cells}, bit[{path}]: exactly the blocks that contain position {i}.',
 		done: 'Done: {ops} operations, each walking at most ⌊log₂ n⌋ + 1 cells of bit.',
 	},
 	vi: {

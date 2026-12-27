@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseTemplateHeader } from './template-header';
+import { parseTemplateHeader, splitName } from './template-header';
 
 const files = import.meta.glob<string>('../../../../templates/**/*.cpp', { query: '?raw', import: 'default', eager: true });
 
@@ -17,6 +17,17 @@ describe('template headers', () => {
 			].join('\n'),
 		);
 		expect(h).toEqual({ name: 'BFS', signal: 'unweighted shortest path on a graph or grid.', complexity: 'O(n + m).', topics: ['topics/graphs/bfs-dfs'] });
+	});
+	it('takes "Use when" with or without a colon, and as the signal when there is none', () => {
+		const h = parseTemplateHeader('// Template: prefix sum 2D\n// Use when a grid is static\n// and queries are many.\n// Signal: many rectangles.\n');
+		expect([h.name, h.signal]).toEqual(['prefix sum 2D', 'many rectangles.']);
+		expect(parseTemplateHeader('// Template: x\n// Use when a grid is static.\n').signal).toBe('a grid is static.');
+		expect(parseTemplateHeader('// Template: x\n// Use when: a grid is static.\n').signal).toBe('a grid is static.');
+	});
+	it('splits a name into the part to scan by and the rest', () => {
+		expect(splitName('fast I/O')).toEqual(['fast I/O', '']);
+		expect(splitName('hash map (open addressing), fast')).toEqual(['hash map', ' (open addressing), fast']);
+		expect(splitName('coordinate compression, with the way back')).toEqual(['coordinate compression', ', with the way back']);
 	});
 	it('falls back to the first comment block after the includes', () => {
 		const h = parseTemplateHeader('#include <cstdio>\n\n// Builds a de Bruijn sequence\n// of order n.\nint main() {}\n');

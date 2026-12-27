@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { scrollRegion } from '../kit/scroll-region';
+	import { svgFit } from '../kit/fit';
+	import '../kit/kit.css';
 	import { onMount } from 'svelte';
 	import Player from '../kit/Player.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
@@ -254,7 +257,7 @@
 	const stageIdx = (s: FftState) => STAGES.indexOf(s.stage);
 </script>
 
-<Player {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
 	{#snippet controls()}
 		<label class="cpv-field">
 			<span>{text.a}</span>
@@ -315,7 +318,8 @@
 			{:else if s.diagram}
 				{@const g = diagramView(s)}
 				<div bind:clientWidth={boxWidth}>
-				<svg class="cpv-svg" viewBox={`0 0 ${g.width} ${g.height}`} style={`max-width:${g.width}px`} role="img" aria-label={s.diagram.which === 'a' ? text.diagramA : s.diagram.which === 'b' ? text.diagramB : text.diagramInv}>
+				<div class="cpv-scroll cpv-fit" use:scrollRegion>
+				<svg class="cpv-svg" viewBox={`0 0 ${g.width} ${g.height}`} style={svgFit(g.width)} role="img" aria-label={s.diagram.which === 'a' ? text.diagramA : s.diagram.which === 'b' ? text.diagramB : text.diagramInv}>
 					<!-- column headers -->
 					{#each Array.from({ length: g.C }, (_, c) => c) as c (c)}
 						<text class="cpv-title" x={colX(c) + CW / 2} y="12" text-anchor="middle" style="text-transform:none">{colHeader(c, s)}</text>
@@ -324,7 +328,7 @@
 					<!-- row labels: index and its binary form -->
 					{#each Array.from({ length: g.n }, (_, r) => r) as r (r)}
 						<text class="cpv-sub" x={LEFT - 8} y={mid(r) - 1} text-anchor="end">{r}</text>
-						<text class="cpv-sub" x={LEFT - 8} y={mid(r) + 10} text-anchor="end" style="font-size:8px">{binary(r, g.n)}</text>
+						<text class="cpv-sub" x={LEFT - 8} y={mid(r) + 10} text-anchor="end" style="font-size:10px">{binary(r, g.n)}</text>
 					{/each}
 					<!-- bit-reversal lines -->
 					{#each g.perm as p (p.to)}
@@ -345,7 +349,7 @@
 									{@const lw = 12 + String(bf.w).length * 7}
 									<g data-mark={bf.mark === 'muted' ? 'muted' : undefined}>
 										<rect class="cpv-edge-label-bg" x={x1 + 3} y={mid(bf.bot) - 8} width={lw} height="16" rx="5" />
-										<text class="cpv-edge-label" x={x1 + 3 + lw / 2} y={mid(bf.bot) + 4} text-anchor="middle" style="font-size:10px">×{bf.w}</text>
+										<text class="cpv-edge-label" x={x1 + 3 + lw / 2} y={mid(bf.bot) + 4} text-anchor="middle">×{bf.w}</text>
 									</g>
 								{/if}
 							{/each}
@@ -372,6 +376,7 @@
 						{/each}
 					{/if}
 				</svg>
+				</div>
 				</div>
 				<Legend
 					{lang}

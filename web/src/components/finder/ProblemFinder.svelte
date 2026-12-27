@@ -1,8 +1,5 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	// `?url`: the catalogs (~580 KB raw) ship as separate cached static files, not inside the JS bundle.
-	import repoUrl from '../../../../data/problem-catalog.json?url';
-	import externalUrl from '../../../../data/external-problem-catalog.json?url';
 	// Per-topic reference cards (sources, microtopics, related pages): fetched only once a topic is picked.
 	import topicUrl from '../../../../data/topic-catalog.json?url';
 	import {
@@ -17,16 +14,19 @@
 		applyPreset,
 		areaOptions,
 		bucketOptions,
-		buildItems,
+		cleanState,
 		clearFilters,
+		countProblems,
+		crumbsOf,
 		emptyKind,
 		difficultyOptions,
 		docHref,
 		filterAndSort,
+		linksOf,
 		logCounts,
+		markItem,
 		parseLog,
 		presetCount,
-		setStatus,
 		sizeLimit,
 		sourceOptions,
 		VI_SOURCE,
@@ -36,17 +36,16 @@
 		topicCardName,
 		topicOptions,
 		yearOptions,
-		type ContestRow,
-		type ExternalRow,
 		type FinderState,
 		type Item,
 		type Lang,
 		type PresetName,
-		type RepoRow,
 		type Status,
 		type StatusLog,
 		type TopicCard,
 	} from './finder';
+	import { loadItems } from './load';
+	import { PROGRESS_EVENT } from './progress';
 	import { STRINGS, fmt } from './strings';
 	import EmptyState from '../visual/empty-state/EmptyState.svelte';
 
@@ -54,7 +53,8 @@
 	const t = $derived(STRINGS[lang]);
 	const uid = Math.random().toString(36).slice(2, 8);
 
-	let items = $state<Item[]>([]);
+	// raw: thousands of rows, replaced as a whole and never edited in place
+	let items = $state.raw<Item[]>([]);
 	let phase = $state<'loading' | 'ready' | 'error'>('loading');
 	let f = $state<FinderState>({ ...DEFAULT_STATE });
 	// Phones: the eight dropdowns fold behind one button so the results start on the first screen (CSS shows the
@@ -63,17 +63,20 @@
 	const activeFilters = $derived(
 		[f.area, f.topic, f.difficulty, f.status, f.kind, f.source, f.bucket, f.year].filter((v) => v !== '').length,
 	);
-	let log = $state<StatusLog>({});
+	let log = $state.raw<StatusLog>({});
+	// The marks the list was last filtered and sorted by. A new mark shows on its card at once, and the card moves only
+	// with the next change of filters, so it does not jump away from the pointer or drop the keyboard focus.
+	let listLog = $state.raw<StatusLog>({});
 	let storageOk = $state(true);
+	let memoryOnly = $state(false); // storage blocked: the head script keeps the marks in memory for this visit
 	let pages = $state(1);
 	let contestError = $state(false);
 
-	function readLog(): StatusLog {
+	function readLog() {
 		try {
-			return parseLog(window.localStorage.getItem(LOG_KEY));
+			log = parseLog(window.localStorage.getItem(LOG_KEY));
 		} catch {
-			storageOk = false;
-			return {};
+			storageOk = false; // keep the marks of this visit
 		}
 	}
 	function writeLog(next: StatusLog) {
@@ -91,25 +94,32 @@
 		} catch {
 			/* keep defaults */
 		}
-		log = readLog();
+		memoryOnly = document.documentElement.dataset.storage === 'off';
+		readLog();
+		listLog = log;
 		const onStorage = (e: StorageEvent) => {
-			if (e.key === LOG_KEY) log = parseLog(e.newValue);
+			if (e.key === LOG_KEY || e.key === null) readLog();
 		};
+		// Back from a topic page: the browser may show this page as it was before the reader ticked a problem there.
+		const onVisible = () => document.visibilityState === 'visible' && storageOk && readLog();
 		window.addEventListener('storage', onStorage);
-		// Official contest tasks: a separate lazy chunk. If it fails, the Finder still works without them.
-		const contest = import('./contest-data')
-			.then((m) => m.CONTEST_ROWS)
-			.catch(() => {
-				contestError = true;
-				return [] as ContestRow[];
-			});
-		Promise.all([fetch(repoUrl).then((r) => r.json()), fetch(externalUrl).then((r) => r.json()), contest])
-			.then(([repo, external, rows]: [RepoRow[], ExternalRow[], ContestRow[]]) => {
-				items = buildItems(repo, external, import.meta.env.BASE_URL, lang, rows);
+		window.addEventListener('pageshow', onVisible);
+		window.addEventListener(PROGRESS_EVENT, readLog);
+		document.addEventListener('visibilitychange', onVisible);
+		loadItems(lang)
+			.then((data) => {
+				items = data.items;
+				contestError = data.contestError;
+				if (!contestError) f = cleanState(f, items);
 				phase = 'ready';
 			})
 			.catch(() => (phase = 'error'));
-		return () => window.removeEventListener('storage', onStorage);
+		return () => {
+			window.removeEventListener('storage', onStorage);
+			window.removeEventListener('pageshow', onVisible);
+			window.removeEventListener(PROGRESS_EVENT, readLog);
+			document.removeEventListener('visibilitychange', onVisible);
+		};
 	});
 
 	// Keep the URL shareable: ?area=graphs&difficulty=easy …
@@ -124,13 +134,16 @@
 		}
 	});
 
-	// New filters → start again from the first page of results.
+	// New filters → start again from the first page of results, ordered by the marks of now.
 	$effect(() => {
 		JSON.stringify(f);
-		untrack(() => (pages = 1));
+		untrack(() => {
+			pages = 1;
+			listLog = log;
+		});
 	});
 
-	const results = $derived(filterAndSort(items, f, log));
+	const results = $derived(filterAndSort(items, f, listLog));
 	const limit = $derived(sizeLimit(f.size, results.length));
 	const visible = $derived(results.slice(0, limit * pages));
 	const remaining = $derived(results.length - visible.length);
@@ -142,7 +155,8 @@
 	const topics = $derived(topicOptions(items, f.area));
 	const difficulties = $derived(difficultyOptions(items));
 	const sources = $derived(sourceOptions(items));
-	const viCount = $derived(items.filter((i) => i.vi).length);
+	const total = $derived(countProblems(items));
+	const viCount = $derived(countProblems(items.filter((i) => i.vi)));
 	const buckets = $derived(bucketOptions(items.filter((i) => i.kind === 'external')));
 	const years = $derived(yearOptions(items));
 
@@ -154,8 +168,26 @@
 		if (f.kind && f.kind !== 'contest') f.year = '';
 	}
 	function mark(item: Item, value: string) {
-		log = setStatus(log, item.id, value as Status | '');
+		if (storageOk) readLog(); // another tab may have written since
+		log = markItem(log, item, value as Status | '');
 		writeLog(log);
+		if (storageOk) window.dispatchEvent(new Event(PROGRESS_EVENT));
+	}
+
+	// ---------------------------------------------------------------- search field
+	let searchInput: HTMLInputElement | undefined;
+	let typing: ReturnType<typeof setTimeout> | undefined;
+	/** With a very long list on screen, wait for a pause in the typing before drawing it again. */
+	function onSearch(value: string) {
+		clearTimeout(typing);
+		if (visible.length > 500) typing = setTimeout(() => (f.q = value), 150);
+		else f.q = value;
+	}
+	/** Replaces all filters (a preset or "Clear filters"), and the text of the search field with them. */
+	function setFilters(next: FinderState) {
+		clearTimeout(typing);
+		f = next;
+		if (searchInput) searchInput.value = next.q;
 	}
 	function shuffle() {
 		f.seed = (Math.floor(Math.random() * 1e9) % 999_983) + 2;
@@ -193,7 +225,7 @@
 	const diffLabel = (d: string) => t.difficulties[d] ?? d;
 	const bucketLabel = (b: string) => t.buckets[b] ?? b;
 	const solvedish = $derived(counts.solved + counts.reviewed);
-	const pct = $derived(items.length ? (100 * solvedish) / items.length : 0);
+	const pct = $derived(total ? (100 * solvedish) / total : 0);
 </script>
 
 <div class="pf not-content" lang={lang}>
@@ -202,8 +234,9 @@
 			<h2 id="pf-quick-{uid}">{t.quickStart}</h2>
 			{#if phase === 'ready'}
 				<div class="pf-progress" title={t.savedLocal}>
-					<span>{fmt(t.progress, { solved: counts.solved, reviewed: counts.reviewed, total: items.length })}</span>
+					<span>{fmt(t.progress, { solved: counts.solved, reviewed: counts.reviewed, total })}</span>
 					<span class="pf-bar" aria-hidden="true"><span style="width: {pct}%"></span></span>
+					{#if Object.keys(log).length}<a href={t.progressHref}>{t.progressLink}</a>{/if}
 				</div>
 			{/if}
 		</div>
@@ -215,7 +248,7 @@
 					data-preset={p}
 					aria-pressed={preset === p}
 					disabled={phase !== 'ready'}
-					onclick={() => (f = preset === p ? clearFilters(f) : applyPreset(p, f))}
+					onclick={() => setFilters(preset === p ? clearFilters(f) : applyPreset(p, f))}
 				>
 					<span class="pf-preset-top">
 						<span class="pf-preset-title">{t.presets[p].title}</span>
@@ -230,7 +263,7 @@
 	<section class="pf-filters" role="search" aria-label={t.filters}>
 		<label class="cpv-field pf-search">
 			<span>{t.search}</span>
-			<input type="search" bind:value={f.q} placeholder={t.searchPlaceholder} autocomplete="off" spellcheck="false" />
+			<input type="search" bind:this={searchInput} value={f.q} oninput={(e) => onSearch(e.currentTarget.value)} placeholder={t.searchPlaceholder} autocomplete="off" spellcheck="false" />
 		</label>
 		<button
 			type="button"
@@ -317,7 +350,7 @@
 				<div class="pf-topic-head">
 					<h3>
 						<span class="pf-topic-area">{areaLabel(f.topic.split('/')[0])} ›</span>
-						{topicCardName(card, f.topic)}
+						{topics.find((o) => o.value === f.topic)?.label ?? topicCardName(card, f.topic)}
 					</h3>
 					<div class="pf-links">
 						{#if card.topic_path}<a href={site(card.topic_path)}>{t.links.tutorial}</a>{/if}
@@ -371,7 +404,7 @@
 	<div class="pf-bar-row">
 		<p class="pf-count" aria-live="polite">
 			{#if phase === 'ready'}
-				<strong>{fmt(t.matching, { m: results.length })}</strong>
+				<strong>{results.length === 1 ? t.matchingOne : fmt(t.matching, { m: results.length })}</strong>
 				{#if results.length > visible.length}<span> · {fmt(t.showing, { n: visible.length })}</span>{/if}
 			{/if}
 		</p>
@@ -390,7 +423,7 @@
 			</label>
 			<div class="cpv-buttons">
 				<button type="button" onclick={shuffle}>{t.shuffle}</button>
-				<button type="button" onclick={() => (f = clearFilters(f))} disabled={activeFilterCount(f) === 0}>
+				<button type="button" onclick={() => setFilters(clearFilters(f))} disabled={activeFilterCount(f) === 0}>
 					{t.clear}{activeFilterCount(f) ? ` (${activeFilterCount(f)})` : ''}
 				</button>
 			</div>
@@ -402,16 +435,17 @@
 	{:else if phase === 'error'}
 		<p class="cpv-error">{t.error}</p>
 	{:else if results.length === 0}
-		{#if emptyKind(f, log) === 'empty'}
-			<EmptyState kind="empty" {lang} actionLabel={t.clear} onaction={() => (f = clearFilters(f))} />
+		{#if emptyKind(f, listLog) === 'empty'}
+			<EmptyState kind="empty" {lang} hint={t.emptyList[f.status as keyof typeof t.emptyList]} actionLabel={t.showAll} onaction={() => setFilters(clearFilters(f))} />
 		{:else}
-			<EmptyState kind="no-results" {lang} hint={t.empty} onaction={() => (f = clearFilters(f))} />
+			<EmptyState kind="no-results" {lang} hint={t.empty} onaction={() => setFilters(clearFilters(f))} />
 		{/if}
 	{:else}
 		<ol class="pf-list">
 			{#each visible as item (item.id)}
 				{@const status = statusOf(item, log)}
-				{@const primary = item.links[0]}
+				{@const links = linksOf(item)}
+				{@const primary = links[0]}
 				<li class="pf-card" data-status={status || undefined}>
 					<div class="pf-card-head">
 						<h3 class="pf-title">
@@ -437,24 +471,18 @@
 						{:else if item.stat?.teams}<span class="pf-tag" title={t.statSolvedTitle}>{fmt(t.statSolved, { solved: item.stat.solved ?? 0, teams: item.stat.teams })}</span>{/if}
 						{#if item.bucketGroup}<span class="pf-tag">{bucketLabel(item.bucketGroup === 'other' ? item.bucket : item.bucketGroup)}</span>{/if}
 						<span class="pf-where">
-							{#if item.kind === 'contest'}
-								{#each item.slugs as s, i (s)}
-									<button type="button" class="pf-crumb" onclick={() => ((f.area = s.split('/')[0]), (f.topic = s))}
-										>{areaLabel(s.split('/')[0])} › {item.topics?.[i] ?? s}</button
-									>
-								{:else}
-									<span class="pf-notopic" title={t.noTopicTitle}>{t.noTopic}</span>
-								{/each}
-							{:else}
-								<button type="button" class="pf-crumb" onclick={() => ((f.area = item.area), (f.topic = item.slug))}
-									>{areaLabel(item.area)} › {item.topic}</button
+							{#each crumbsOf(item) as c (c.slug)}
+								<button type="button" class="pf-crumb" onclick={() => ((f.area = c.slug.split('/')[0]), (f.topic = c.slug))}
+									>{areaLabel(c.slug.split('/')[0])} › {c.label}</button
 								>
-							{/if}
+							{:else}
+								<span class="pf-notopic" title={t.noTopicTitle}>{t.noTopic}</span>
+							{/each}
 							<span class="pf-dot">·</span>
 							<span>{item.source}</span>
 						</span>
 						<div class="pf-links">
-							{#each item.links.slice(1) as l (l.key)}
+							{#each links.slice(1) as l (l.key)}
 								<a href={l.href} target={l.external ? '_blank' : undefined} rel={l.external ? 'noopener' : undefined}
 									>{t.links[l.key]}{#if l.external}<svg class="pf-ext" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3h7v7M13 3 5 11" /></svg>{/if}</a
 								>
@@ -462,7 +490,7 @@
 						</div>
 					</div>
 					{#if item.why}<p class="pf-why">{item.why}</p>{/if}
-									</li>
+				</li>
 			{/each}
 		</ol>
 		{#if remaining > 0}
@@ -472,7 +500,7 @@
 		{/if}
 	{/if}
 	{#if contestError}<p class="pf-note">{t.contestError}</p>{/if}
-	<p class="pf-note">{storageOk ? t.savedLocal : t.noStorage}</p>
+	<p class="pf-note">{storageOk && !memoryOnly ? t.savedLocal : t.noStorage}</p>
 </div>
 
 <style>
@@ -592,10 +620,14 @@
 	}
 	.pf-progress {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.6rem;
 		color: var(--sl-color-gray-2);
 		font-size: var(--sl-text-xs);
+	}
+	.pf-progress a {
+		white-space: nowrap;
 	}
 	.pf-bar {
 		display: inline-block;
@@ -716,6 +748,14 @@
 		min-width: 0;
 		text-overflow: ellipsis;
 	}
+	.pf-filters input::placeholder {
+		color: var(--sl-color-gray-3);
+		opacity: 1;
+	}
+	.pf-filters select,
+	.pf-filters input {
+		border-color: var(--sl-color-gray-4);
+	}
 	.pf-filters select:disabled {
 		opacity: 0.5;
 	}
@@ -768,6 +808,9 @@
 		gap: 0.5rem;
 	}
 	.pf-card {
+		/* cards off screen cost no layout or paint ("All" lists thousands) */
+		content-visibility: auto;
+		contain-intrinsic-size: auto 6.5rem;
 		display: grid;
 		gap: 0.4rem;
 		padding: 0.7rem 0.85rem;
@@ -952,6 +995,11 @@
 		font-size: var(--sl-text-xs);
 	}
 
+	@media (max-width: 50rem) {
+		.pf-filters {
+			order: -1;
+		}
+	}
 	@media (max-width: 40rem) {
 		.pf-presets {
 			grid-template-columns: 1fr 1fr;

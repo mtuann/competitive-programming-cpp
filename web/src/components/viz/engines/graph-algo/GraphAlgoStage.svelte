@@ -61,6 +61,8 @@
 	}
 	.ga-stage {
 		display: grid;
+		/* Not wider than the player: on phones the drawing scrolls, the legend wraps. */
+		grid-template-columns: minmax(0, 1fr);
 		gap: 1rem;
 		margin: 0;
 	}

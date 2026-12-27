@@ -4,6 +4,9 @@
 	 * cells with their bits, the domino of each transition, a dashed ghost column m outside the board), the mask
 	 * bits, and the dp / nxt rows over all 2^n profiles. Pure SVG + Matrix: renders server-side.
 	 */
+	import { scrollRegion } from '../kit/scroll-region';
+	import { svgFit } from '../kit/fit';
+	import '../kit/kit.css';
 	import Matrix from '../kit/Matrix.svelte';
 	import type { Mark } from '../kit/marks';
 	import type { Lang } from '../kit/types';
@@ -75,7 +78,8 @@
 </script>
 
 <div class="profile-view">
-	<svg class="cpv-svg board" viewBox={`0 0 ${width} ${height}`} style={`max-width:${width}px`} role="img" aria-label={text.board}>
+	<div class="cpv-scroll cpv-fit" use:scrollRegion>
+	<svg class="cpv-svg board" viewBox={`0 0 ${width} ${height}`} style={svgFit(width)} role="img" aria-label={text.board}>
 		{#each Array.from({ length: cols }, (_, c) => c) as c (c)}
 			<text class={c === s.m ? 'cpv-sub' : s.phase === 'cell' && c === s.j ? 'cpv-pointer' : 'cpv-sub'} x={cx(c) + CELL / 2} y={TOP - 7} text-anchor="middle">{c === s.m ? text.out : c}</text>
 		{/each}
@@ -120,6 +124,7 @@
 			{/each}
 		{/if}
 	</svg>
+	</div>
 	{#if showTable}
 		<Matrix
 			rows={tableRows}

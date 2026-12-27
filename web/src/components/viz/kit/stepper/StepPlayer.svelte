@@ -78,6 +78,7 @@
 			onindex?.(k);
 		}}
 		onshare={hashKey ? share : undefined}
+		shareKey={hashKey}
 		controls={controls && !readonly ? controls : undefined}
 		{visual}
 	/>

@@ -63,6 +63,10 @@
 	let edges = $state<Edge[]>(EXAMPLE_EDGES.map((e) => [...e] as Edge));
 	let mod = $state(EXAMPLE_MOD);
 	let edgesText = $state(formatEdges(EXAMPLE_EDGES));
+	const ERROR: Record<Lang, string> = {
+		en: 'Write each edge as u-v with both ends from 1 to n, for example 1-2 2-3; up to 12 edges.',
+		vi: 'Viết mỗi cạnh dạng u-v, hai đầu từ 1 đến n, ví dụ 1-2 2-3; tối đa 12 cạnh.',
+	};
 	let inputError = $state(false);
 
 	const code = $derived(extractCode(template, isPrime(mod)));
@@ -136,7 +140,7 @@
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={example}>{labels.example}</button>
 		</div>
-		{#if inputError}<p class="cpv-error">{labels.invalidInput}</p>{/if}
+		{#if inputError}<p class="cpv-error" role="alert">{ERROR[lang]}</p>{/if}
 	{/snippet}
 
 	{#snippet visual(s: KState)}

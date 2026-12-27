@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { scrollRegion } from '../kit/scroll-region';
+	import { svgFit } from '../kit/fit';
+	import '../kit/kit.css';
 	import { onMount } from 'svelte';
 	import Player from '../kit/Player.svelte';
 	import Legend from '../kit/Legend.svelte';
@@ -221,7 +224,7 @@
 </script>
 
 {#key playerKey}
-<Player {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
 	{#snippet controls()}
 		<label class="cpv-field">
 			<span>{text.key}</span>
@@ -266,8 +269,8 @@
 		{@const rowsEnd = TOP + s.movies.length * ROW}
 		{@const height = rowsEnd + 18}
 		<div class="cpv-stack">
-			<div class="box" bind:clientWidth={boxW}>
-			<svg class="cpv-svg timeline" viewBox="0 0 {LABEL_W + axisW + RIGHT_W} {height}" role="img" aria-label={s.phase === 'input' ? text.titleInput : text.titleSorted}>
+			<div class="box cpv-scroll cpv-fit" bind:clientWidth={boxW} use:scrollRegion>
+			<svg class="cpv-svg timeline" viewBox="0 0 {LABEL_W + axisW + RIGHT_W} {height}" style={svgFit(LABEL_W + axisW + RIGHT_W, undefined, 736)} role="img" aria-label={s.phase === 'input' ? text.titleInput : text.titleSorted}>
 				<text class="cpv-title" x="0" y="12">{s.phase === 'input' ? text.titleInput : text.titleSorted}</text>
 				{#each ax.ticks as t (t)}
 					<line class="grid" x1={ax.x(t)} x2={ax.x(t)} y1={TOP - 6} y2={rowsEnd} />

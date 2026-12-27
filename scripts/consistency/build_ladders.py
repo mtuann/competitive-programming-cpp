@@ -76,8 +76,11 @@ def q(s: str) -> str:
     return json.dumps(s, ensure_ascii=False)
 
 
-def page(title: str, description: str, body: str, source_hash: str | None = None) -> str:
+def page(title: str, description: str, body: str, source_hash: str | None = None, searchable: bool = False) -> str:
+    """Ladder pages repeat the title of their topic, so site search leaves them out (`pagefind: false`), except the index."""
     lines = ["---", f"title: {q(title)}", f"description: {q(description)}"]
+    if not searchable:
+        lines.append("pagefind: false")
     if source_hash is not None:
         lines += ["translation:", f'  sourceHash: "{source_hash}"', "  status: checked"]
     lines += ["---", "", body.rstrip("\n"), ""]
@@ -106,16 +109,16 @@ def index_body(lang: str, area: str | None) -> str:
                      "problem list and gathers its hot sheet, templates and solved notes.")
         else:
             intro = (f"Mỗi chủ đề thuộc lĩnh vực {name} có một thang bài, theo thứ tự của thanh bên Học. Trang thang bài dẫn tới danh sách bài "
-                     "theo mức của chủ đề và gom hot sheet, template cùng các bài ghi chú đã giải.")
+                     "theo mức của chủ đề và gom hot sheet, template cùng các ghi chú lời giải.")
         return imp + intro + f'\n\n<LadderIndex area="{area}" />\n'
     if lang == "en":
         intro = ("A ladder page belongs to one topic: it links the topic's tiered problem list (its Practice Ladder section) "
-                 "and gathers the topic's hot sheet, templates and solved notes. [All Problem Notes](../notes/) lists every "
+                 "and gathers the topic's hot sheet, templates and solved notes. [All Solved Notes](../notes/) lists every "
                  "solved note on one page, and the [Problem Finder](../../docs/problem-finder/) searches every problem.")
     else:
         intro = ("Mỗi trang thang bài thuộc về một chủ đề: nó dẫn tới danh sách bài theo mức của chủ đề (mục Thang bài) và gom "
-                 "hot sheet, template cùng các bài ghi chú đã giải của chủ đề đó. [Tất cả bài ghi chú](../notes/) liệt kê mọi "
-                 "bài ghi chú trên một trang, còn [Tìm bài](../../docs/problem-finder/) tìm trong mọi bài.")
+                 "hot sheet, template cùng các ghi chú lời giải của chủ đề đó. [Tất cả ghi chú lời giải](../notes/) liệt kê "
+                 "mọi ghi chú trên một trang, còn [Tìm bài](../../docs/problem-finder/) tìm trong mọi bài.")
     return imp + intro + "\n\n<LadderIndex />\n"
 
 
@@ -124,10 +127,10 @@ def index_description(lang: str, area: str | None) -> str:
         name = AREA_NAMES[area][0 if lang == "en" else 1]
         return (f"Every ladder of the {name} area, one per topic, in Learn sidebar order, with the number of solved notes."
                 if lang == "en" else
-                f"Mọi thang bài của lĩnh vực {name}, mỗi chủ đề một thang, theo thứ tự thanh bên Học, kèm số bài ghi chú đã giải.")
+                f"Mọi thang bài của lĩnh vực {name}, mỗi chủ đề một thang, theo thứ tự thanh bên Học, kèm số ghi chú lời giải.")
     return ("Index of the practice ladders: one ladder page per topic, grouped by area, with the number of ladders and "
             "solved notes." if lang == "en" else
-            "Mục lục các thang bài: mỗi chủ đề một trang thang bài, xếp theo lĩnh vực, kèm số thang bài và số bài ghi chú đã giải.")
+            "Mục lục các thang bài: mỗi chủ đề một trang thang bài, xếp theo lĩnh vực, kèm số thang bài và số ghi chú lời giải.")
 
 
 def planned() -> dict[Path, str]:
@@ -162,9 +165,9 @@ def planned() -> dict[Path, str]:
             continue
         en_title = front(en_path.read_text()).get("title") if en_path.exists() else None
         vi_title = front(vi_path.read_text()).get("title") if vi_path.exists() else None
-        en_text = page(en_title or rel, index_description("en", area), index_body("en", area))
+        en_text = page(en_title or rel, index_description("en", area), index_body("en", area), searchable=not area)
         out[en_path] = en_text
-        out[vi_path] = page(vi_title or en_title or rel, index_description("vi", area), index_body("vi", area), body_hash(en_text))
+        out[vi_path] = page(vi_title or en_title or rel, index_description("vi", area), index_body("vi", area), body_hash(en_text), searchable=not area)
     return out
 
 

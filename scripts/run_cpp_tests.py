@@ -59,7 +59,7 @@ Usage:
     python3 scripts/run_cpp_tests.py                  # everything
     python3 scripts/run_cpp_tests.py solutions/graphs # a subtree or single files
     python3 scripts/run_cpp_tests.py solutions/foundations --max 3
-    CXX=g++-14 python3 scripts/run_cpp_tests.py --no-sanitize
+    CXX=g++-16 python3 scripts/run_cpp_tests.py --no-sanitize
     python3 scripts/run_cpp_tests.py --shard 2/5     # every 5th file from the 2nd (CI runs 5 shards in parallel)
 """
 

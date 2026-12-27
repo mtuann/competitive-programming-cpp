@@ -1,6 +1,7 @@
 /** Demo: Andrew's monotone chain convex hull (templates/geometry/convex-hull.cpp). */
 import type { Mark } from '../../../kit/marks';
 import type { Lang, Messages, Step } from '../../../kit/types';
+import { plural } from '../../../kit/types';
 import template from '../../../../../../../templates/geometry/convex-hull.cpp?raw';
 import { extractBlock, lineOf, randInt, type EngineDemo } from '../../../kit/stepper/demo';
 import { geoErrors, geoLabels } from '../labels';
@@ -112,7 +113,7 @@ export function* convexHull(input: Pt[], lang: Lang, code = HULL_CODE, keepColli
 	yield { state: frame({ phase: 'input' }), line: 1, msg: 'input', vars: { n: input.length } };
 	yield { state: frame({ phase: 'lower' }), line: L.sort, msg: n < input.length ? 'sorted.dup' : 'sorted', vars: { n }, args: { removed: input.length - n, last: n - 1 } };
 	if (n <= (keepCollinear ? 2 : 1)) {
-		yield { state: frame({ phase: 'done', hull: pts.map((_, i) => i) }), line: L.ret, msg: 'done.small', vars: { n } };
+		yield { state: frame({ phase: 'done', hull: pts.map((_, i) => i) }), line: L.ret, msg: 'done.small', vars: { n }, args: { points: plural(n, 'distinct point') } };
 		return;
 	}
 	if (keepCollinear && pts.every((p) => orient(pts[0], pts[1], p) === 0)) {
@@ -165,7 +166,7 @@ export const hullMessages: Messages = {
 		'pop.right': 'cross({a}→{b}, {b}→{p}) = {cross} < 0: a right turn at {b}, so {b} lies inside. Pop {b}.',
 		'pop.straight': 'cross({a}→{b}, {b}→{p}) = 0: {a}, {b}, {p} are collinear; {b} is not a corner. Pop {b}.',
 		done: 'Drop the last point of each chain (it starts the other) and join: hull {order}, counter-clockwise. O(n log n) for the sort, O(n) for the passes.',
-		'done.small': 'Only {n} distinct point(s): the hull is the input itself.',
+		'done.small': 'Only {points}: the hull is the input itself.',
 		'push.straight': 'cross({a}→{b}, {b}→{p}) = 0: {a}, {b}, {p} are collinear. This variant keeps boundary points, so {b} stays. Push {p}.',
 		'done.line': 'All {n} points are collinear: both passes would keep every point twice, so the variant returns the sorted points once.',
 	},

@@ -10,11 +10,17 @@ import {
 	areaOptions,
 	applyPreset,
 	buildItems,
+	cleanState,
 	clearFilters,
+	countProblems,
+	crumbsOf,
 	docHref,
 	emptyKind,
 	filterAndSort,
+	judgeId,
+	linksOf,
 	logCounts,
+	markItem,
 	normalizeContest,
 	normalizeDifficulty,
 	parseLog,
@@ -23,6 +29,7 @@ import {
 	sizeLimit,
 	sourceGroup,
 	sourceOptions,
+	statusOf,
 	stateFromParams,
 	stateToParams,
 	topicOptions,
@@ -123,10 +130,51 @@ describe('filter + sort', () => {
 		expect(filterAndSort(items, st({ q: 'FÉNWICK' }), {}).length).toBe(a.length);
 		expect(filterAndSort(items, st({ q: 'fenwick zzzqqq' }), {}).length).toBe(0);
 	});
+	it('matches at word starts, and words typed with accents as typed', () => {
+		const all = buildItems(repo, external, BASE, 'en', CONTEST_ROWS);
+		const n = (q: string) => filterAndSort(all, st({ q }), {});
+		expect(n('voi').some((i) => i.title === 'Missing Number')).toBe(false); // "avoid"
+		expect(n('flow').some((i) => i.title === 'Weird Algorithm')).toBe(false); // "overflow"
+		expect(n('dãy').length).toBeGreaterThan(0);
+		expect(n('dãy').length).toBeLessThan(n('day').length);
+		expect(n('duong di').length).toBeGreaterThanOrEqual(n('đường đi').length);
+	});
+	it('finds a problem by its judge id', () => {
+		for (const q of ['1646', 'cses 1646', 'CSES1646']) expect(filterAndSort(items, st({ q }), {}).map((i) => i.title), q).toContain('Static Range Sum Queries');
+		for (const q of ['CF 1398C', 'cf1398c']) expect(filterAndSort(items, st({ q }), {})[0]?.title, q).toContain('Good Subarrays');
+		expect(judgeId('https://codeforces.com/gym/103148/problem/A')).toBe('103148A');
+		expect(judgeId('https://atcoder.jp/contests/abc123/tasks/abc123_d')).toBe('abc123_d');
+		expect(judgeId('https://onlinejudge.org/external/102/10296.pdf')).toBe('10296');
+		expect(judgeId('https://usaco.org/index.php?page=viewproblem2&cpid=1453')).toBe('1453');
+		expect(judgeId('https://www.spoj.com/problems/HORRIBLE/')).toBe('HORRIBLE');
+		expect(judgeId('https://arxiv.org/abs/quant-ph/9605043')).toBe('');
+		expect(judgeId(undefined)).toBe('');
+	});
+	it('shows one card per problem: the note when it is in the list, with the topics and links of the other rows', () => {
+		const out = filterAndSort(items, st({ q: 'salary queries' }), {});
+		expect(out).toHaveLength(1);
+		expect(out[0].kind).toBe('repo');
+		expect(crumbsOf(out[0]).length).toBeGreaterThan(2);
+		expect(new Set(crumbsOf(out[0]).map((c) => c.slug)).size).toBe(crumbsOf(out[0]).length);
+		expect(filterAndSort(items, st({ q: 'salary queries', kind: 'external' }), {})[0].kind).toBe('external');
+		const all = buildItems(repo, external, BASE, 'en', CONTEST_ROWS);
+		const task = all.find((i) => i.kind === 'contest' && i.rows.some((r) => r.kind === 'external'))!;
+		const row = task.rows.find((r) => r.kind === 'external')!;
+		expect(linksOf(row).map((l) => l.key)).toContain('archive');
+		expect(linksOf(row).filter((l) => l.key === 'judge')).toEqual([]); // the same link as `problem`
+	});
+	it('finds and names topics in Vietnamese on the Vietnamese page', () => {
+		const vi = buildItems(repo, external, BASE, 'vi', CONTEST_ROWS, new Map([['graphs/shortest-paths', 'Đường đi ngắn nhất']]));
+		const find = (q: string) => filterAndSort(vi, st({ q }), {});
+		expect(find('đường đi ngắn nhất').length).toBeGreaterThan(10);
+		expect(find('duong di ngan nhat').length).toBe(find('đường đi ngắn nhất').length);
+		for (const q of ['quy hoạch động', 'tham lam', 'shortest paths']) expect(find(q).length, q).toBeGreaterThan(10);
+		expect(topicOptions(vi, 'graphs').find((o) => o.value === 'graphs/shortest-paths')?.label).toBe('Đường đi ngắn nhất');
+	});
 	it('status filter uses the personal log', () => {
 		const log = setStatus({}, items[3].id, 'attempted');
 		expect(filterAndSort(items, st({ status: 'attempted' }), log).map((i) => i.id)).toEqual([items[3].id]);
-		expect(filterAndSort(items, st({ status: 'new' }), log).length).toBe(items.length - 1);
+		expect(filterAndSort(items, st({ status: 'new' }), log).length).toBe(countProblems(items) - 1);
 		expect(filterAndSort(items, st({ status: 'logged' }), log).length).toBe(1);
 	});
 	it('queue order puts attempted work first, then easier problems', () => {
@@ -186,9 +234,45 @@ describe('status log', () => {
 		log = setStatus(log, items[0].id, '');
 		expect(items[0].id in log).toBe(false);
 	});
+	it('counts a problem once and shares its status between its rows', () => {
+		const row = items.find((i) => i.rows.length >= 5 && i.kind === 'external')!;
+		expect(new Set(row.rows.map((i) => i.key)).size).toBe(1);
+		const log = markItem({}, row, 'solved');
+		for (const i of row.rows) expect(statusOf(i, log)).toBe('solved');
+		expect(log[`u:${row.key}`]).toBe('solved'); // what the Done box of a page reads
+		expect(logCounts(log, items).solved).toBe(1);
+		expect(filterAndSort(items, st({ status: 'solved' }), log)).toHaveLength(1);
+		expect(markItem(log, row, '')).toEqual({});
+	});
+	it('reads logs saved before rows shared a status', () => {
+		const row = items.find((i) => i.rows.length >= 3)!;
+		const [a, b] = row.rows;
+		// one mark on one row; two different marks (the stronger wins); the relative link of a Done box
+		expect(statusOf(b, { [a.id]: 'attempted' })).toBe('attempted');
+		expect(statusOf(row, { [a.id]: 'todo', [b.id]: 'reviewed' })).toBe('reviewed');
+		const quantum = items.find((i) => i.id === 'r:DEUTSCHJOZSA')!;
+		const old = { 'u:../../../practice/ladders/advanced/quantum-algorithms/deutschjozsa/': 'solved' } as const;
+		expect(statusOf(quantum, old)).toBe('solved');
+		expect(markItem(old, quantum, '')).toEqual({});
+		// a later mark replaces every old one
+		const next = markItem({ [a.id]: 'solved', keep: 'todo' }, b, 'todo');
+		expect(statusOf(a, next)).toBe('todo');
+		expect(next.keep).toBe('todo');
+	});
 });
 
 describe('URL state', () => {
+	it('drops values no option offers and keeps the rest of the link', () => {
+		const clean = (q: string) => stateToParams(cleanState(stateFromParams(new URLSearchParams(q)), items)).toString();
+		expect(clean('area=zzz&difficulty=EASY')).toBe('difficulty=easy');
+		expect(clean('source=cses')).toBe('source=CSES');
+		expect(clean('source=VI')).toBe('source=vi');
+		expect(clean('area=dp&topic=dp/zzz')).toBe('area=dp');
+		expect(clean('area=dp&topic=graphs/flow')).toBe('area=graphs&topic=graphs%2Fflow');
+		expect(clean('kind=repo&bucket=core')).toBe('kind=repo');
+		expect(clean('kind=external&year=2023')).toBe('kind=external');
+		expect(clean('topic=graphs/flow&bucket=core&q=x')).toBe('q=x&topic=graphs%2Fflow&bucket=core');
+	});
 	it('round-trips and drops defaults', () => {
 		const s = st({ q: 'dp', kind: 'external', bucket: 'core', size: '20' });
 		const params = stateToParams(s);
@@ -269,7 +353,7 @@ describe('official contest tasks', () => {
 		expect(filterAndSort(all, st({ q: `ioi ${t.year}` }), {}).length).toBeGreaterThan(0);
 	});
 	it('filters by kind, series source and year', () => {
-		expect(filterAndSort(all, st({ kind: 'contest' }), {}).length).toBe(contest.length);
+		expect(filterAndSort(all, st({ kind: 'contest' }), {}).length).toBe(countProblems(contest)); // WF 2022 and 2023 share five problems
 		expect(sourceOptions(all).map((o) => o.value)).toEqual(expect.arrayContaining(['IOI', 'APIO', 'ICPC APC', 'ICPC WF']));
 		const ioi = filterAndSort(all, st({ source: 'IOI' }), {});
 		expect(ioi.length).toBe(contest.filter((i) => i.id.startsWith('c:ioi-')).length);
@@ -296,14 +380,16 @@ describe('official contest tasks', () => {
 });
 
 describe('empty state', () => {
-	const state = (status: FinderState['status']): FinderState => ({ ...DEFAULT_STATE, status });
-	it('says "nothing marked yet" when the reader filters by their own marks and has none', () => {
-		for (const s of ['todo', 'attempted', 'logged'] as const) expect(emptyKind(state(s), {})).toBe('empty');
+	const state = (patch: Partial<FinderState>): FinderState => ({ ...DEFAULT_STATE, ...patch });
+	const own = ['todo', 'attempted', 'solved', 'reviewed', 'logged'] as const;
+	it('says "nothing here yet" for an own list with nothing in it', () => {
+		for (const status of own) expect(emptyKind(state({ status }), {})).toBe('empty');
+		expect(emptyKind(state({ status: 'todo' }), { x: 'solved' })).toBe('empty');
+		expect(emptyKind(state({ status: 'solved', area: 'dp' }), { x: 'todo' })).toBe('empty');
 	});
-	it('says "no results" once anything is marked, or for other filters', () => {
-		expect(emptyKind(state('todo'), { x: 'solved' })).toBe('no-results');
-		expect(emptyKind(state('logged'), { x: 'todo' })).toBe('no-results');
-		for (const s of ['', 'new', 'solved', 'reviewed'] as const) expect(emptyKind(state(s), {})).toBe('no-results');
+	it('says "no results" when other filters are the reason', () => {
+		for (const status of ['solved', 'logged'] as const) expect(emptyKind(state({ status, area: 'dp' }), { x: 'solved' })).toBe('no-results');
+		for (const status of ['', 'new'] as const) expect(emptyKind(state({ status }), {})).toBe('no-results');
 	});
 });
 
@@ -313,7 +399,7 @@ describe('Vietnamese statement filter', () => {
 
 	it('keeps VNOJ / VN SPOJ notes and pool problems and VOI, VOI TST, VNOI Cup tasks, nothing else', () => {
 		const vi = filterAndSort(items, state, {});
-		expect(vi.length).toBe(items.filter((i) => i.vi).length);
+		expect(vi.length).toBe(countProblems(items.filter((i) => i.vi)));
 		expect(vi.length).toBeGreaterThan(50);
 		const groups = new Set(vi.map((i) => i.sourceGroup));
 		for (const g of ['VNOJ', 'VNOI', 'VOI', 'VOI TST', 'VNOI Cup']) expect(groups).toContain(g);

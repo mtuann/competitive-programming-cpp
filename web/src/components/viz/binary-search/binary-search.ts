@@ -1,4 +1,5 @@
 import type { Messages, Step } from '../kit/types';
+import { plural } from '../kit/types';
 
 /** Which template is being traced: first index where good(i) holds, or last index where it fails. */
 export type Variant = 'first' | 'last';
@@ -104,7 +105,7 @@ export function* search(a: number[], x: number, variant: Variant, code: string):
 		line: lines.ret,
 		msg: `${variant}.${found ? 'found' : 'none'}`,
 		vars: { [variant === 'first' ? 'return r' : 'return l']: answer },
-		args: { x, answer, n, probes: Object.keys(checked).length, value: found ? a[answer] : '' },
+		args: { x, answer, n, probes: Object.keys(checked).length, probesText: plural(Object.keys(checked).length, 'probe'), sizeText: plural(n, 'element'), value: found ? a[answer] : '' },
 	};
 }
 
@@ -119,9 +120,9 @@ export const messages: Messages = {
 		'move.r': 'mid is good, so every index after it is good too: move r = {mid}. The right half is discarded.',
 		'move.l': 'mid is bad, so every index before it is bad too: move l = {mid}. The left half is discarded.',
 		stop: 'r − l = 1: l and r are neighbors, so the boundary between bad and good is exactly between them.',
-		'first.found': 'Return r = {answer}: a[{answer}] = {value} is the first value ≥ {x}. Only {probes} probes for {n} elements.',
+		'first.found': 'Return r = {answer}: a[{answer}] = {value} is the first value ≥ {x}. Only {probesText} for {sizeText}.',
 		'first.none': 'Return r = {n} = n: no element is ≥ {x}, so the answer is "past the end" (like lower_bound returning end()).',
-		'last.found': 'Return l = {answer}: a[{answer}] = {value} is the last value < {x}. Only {probes} probes for {n} elements.',
+		'last.found': 'Return l = {answer}: a[{answer}] = {value} is the last value < {x}. Only {probesText} for {sizeText}.',
 		'last.none': 'Return l = −1: no element is < {x}, so there is no bad index inside the array.',
 	},
 	vi: {

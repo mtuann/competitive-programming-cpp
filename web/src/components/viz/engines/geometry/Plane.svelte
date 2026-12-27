@@ -4,6 +4,9 @@
 	 * half-planes and signed-area triangles, colored by the shared marks. Equal scale on both axes,
 	 * y up. Pure SVG: renders on the server, scales down to phone width.
 	 */
+	import { scrollRegion } from '../../kit/scroll-region';
+	import { svgFit } from '../../kit/fit';
+	import '../../kit/kit.css';
 	import type { Mark } from '../../kit/marks';
 	import type { Lang } from '../../kit/types';
 	import { geoLabels } from './labels';
@@ -69,7 +72,8 @@
 	);
 </script>
 
-<svg class="cpv-svg plane" viewBox={`0 0 ${W.toFixed(1)} ${H.toFixed(1)}`} style={`max-width:${Math.min(maxWidth, W)}px`} role="img" aria-label={aria}>
+<div class="cpv-scroll cpv-fit" use:scrollRegion>
+<svg class="cpv-svg plane" viewBox={`0 0 ${W.toFixed(1)} ${H.toFixed(1)}`} style={svgFit(W, undefined, Math.min(maxWidth, W))} role="img" aria-label={aria}>
 	<defs>
 		<clipPath id={clipId}>
 			<rect x={M.l} y={M.t} width={sx * k} height={sy * k} />
@@ -176,6 +180,7 @@
 		{/if}
 	{/each}
 </svg>
+</div>
 
 <style>
 	.plane {

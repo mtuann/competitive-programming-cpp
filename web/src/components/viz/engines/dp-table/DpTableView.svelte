@@ -3,6 +3,9 @@
 	 * Draws one DpTableState as SVG: a Matrix-style grid plus transition arrows.
 	 * Pure render (no state, no effects): works server-side without client:*.
 	 */
+	import { scrollRegion } from '../../kit/scroll-region';
+	import { svgFit } from '../../kit/fit';
+	import '../../kit/kit.css';
 	import ArrowMarkers from '../../kit/ArrowMarkers.svelte';
 	import { arrowUrl } from '../../kit/arrows';
 	import type { Mark } from '../../kit/marks';
@@ -75,10 +78,11 @@
 	}
 </script>
 
+<div class="cpv-scroll cpv-fit" use:scrollRegion>
 <svg
 	class="cpv-svg dpt"
 	viewBox={`0 0 ${width} ${height}`}
-	style={`max-width:${width}px`}
+	style={svgFit(width)}
 	role="img"
 	aria-label={label ?? s.title ?? 'DP table'}
 >
@@ -109,7 +113,7 @@
 	{/each}
 	{#each arrows as a, k (k)}
 		{#if a.label}
-			{@const w = 10 + a.label.length * 6.4}
+			{@const w = 10 + a.label.length * 7.2}
 			{@const [lx] = mid(a.from)}
 			{@const ly = cy(a.from[0])}
 			<rect class="cpv-edge-label-bg" x={lx - w / 2} y={ly - BADGE_H / 2 - 1} width={w} height={BADGE_H} rx={BADGE_H / 2} />
@@ -117,6 +121,7 @@
 		{/if}
 	{/each}
 </svg>
+</div>
 
 <style>
 	.empty .cpv-shape {

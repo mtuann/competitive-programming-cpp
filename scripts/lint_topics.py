@@ -9,6 +9,8 @@ Rules (see web/src/lib/levels.json for the level definitions):
 - prerequisites form no cycle (the homepage map orders chips by prerequisite depth);
 - a page does not list itself, and a route is not both a prerequisite and related;
 - a translated twin (vi/topics/...) has the same level, prerequisites, related and pageType as its English page.
+- every topic page linked in the bullets of "Before You Start" is a prerequisite of the page (direct or through other
+  prerequisites), unless the bullet says it is optional ("optional", "only for", "needed only", "not needed");
 - every topic page and area overview sits exactly once in the sidebar "Learn" group: the levels.json `sidebarGroups`
   table names no missing page and no page twice, a regrouped area lists all its pages, and inside one group every
   prerequisite comes before the page that needs it (scripts/build_sidebar.py).
@@ -25,6 +27,7 @@ front matter has `review.status: reviewed` and a `pageType` (English page and it
 - At A Glance has the bullet labels in the fixed order;
 - the At A Glance Complexity line states memory as well as time (EN "memory", VI "bộ nhớ"): a warning, an error under
   `--strict` (except for the pages listed in MEMORY_PENDING, which stay warnings while they are being revised);
+- the minutes of the reading-route line equal `estimatedMinutes` and `fullMinutes`;
 - no empty heading: an H2 or H3 with nothing under it except a TeacherNote (hidden from students).
 
 Reviewed pages without `pageType` were reviewed against the previous standard: they are listed as warnings until
@@ -38,6 +41,7 @@ Usage:
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 import sys
 from pathlib import Path
@@ -52,6 +56,14 @@ LOCALES = ["vi"]
 MEMORY_WORD = {"en": "memory", "vi": "bộ nhớ"}
 # Reviewed pages (English route) whose memory analysis is still being written: listed as warnings even under --strict.
 MEMORY_PENDING: set[str] = set()
+
+# "Before You Start" bullets with one of these words name a page that helps but is not a prerequisite.
+OPTIONAL_START = re.compile(r"\boptional\b|\bonly for\b|\bneeded only\b|\bnot needed\b", re.I)
+# (page, linked page) pairs that cannot be a prerequisite yet, with the reason.
+START_PENDING = {
+    # Big Integers sits in the last Math sub-group ("More"), after Transforms; a prerequisite must come first in the sidebar.
+    ("topics/math/karatsuba-and-fast-multiplication", "topics/math/big-integer"),
+}
 
 
 def front_matter(text: str) -> str:
@@ -194,6 +206,16 @@ def check_structure(rel: str, text: str, lang: str, page_type: str, structure: d
     return errors
 
 
+def check_route_minutes(rel: str, text: str) -> str | None:
+    """A problem message when the reading-route line and the time chip (front matter minutes) disagree, else None."""
+    fm = front_matter(text)
+    want = (fm_scalar(fm, "estimatedMinutes"), fm_scalar(fm, "fullMinutes"))
+    m = re.search(r"^\*(?:Core route|Lộ trình cốt lõi) \((\d+)[^)]*\):\*.*?\*(?:Full route|Lộ trình đầy đủ) \((\d+)[^)]*\):\*", body_of(text), re.M | re.S)
+    if m and m.groups() != want:
+        return f"{rel}: the reading-route line says {m[1]} / {m[2]} minutes, the front matter {want[0]} / {want[1]}"
+    return None
+
+
 def check_glance_memory(rel: str, text: str, lang: str, structure: dict) -> str | None:
     """A problem message when the At A Glance Complexity bullet does not mention memory, else None."""
     sections = {s["id"]: s for s in structure["sections"]}
@@ -248,6 +270,9 @@ def lint_structure(root: Path = DOCS, structure_json: Path = STRUCTURE_JSON) -> 
         if date is None or not re.fullmatch(r"([\"'])\d{4}-\d{2}-\d{2}\1", date):
             errors.append(f"{rel}: review.date must be a quoted ISO date, e.g. \"2026-12-01\"")
         errors += check_structure(rel, text, "en", page_type, structure)
+        route_problem = check_route_minutes(rel, text)
+        if route_problem:
+            errors.append(route_problem)
         problem = check_glance_memory(rel, text, "en", structure)
         if problem:
             memory.append((route, problem))
@@ -263,6 +288,9 @@ def lint_structure(root: Path = DOCS, structure_json: Path = STRUCTURE_JSON) -> 
             if not re.search(r"^translation:", tfm, re.M):
                 errors.append(f"{trel}: front matter needs `translation` (sourceHash, status)")
             errors += check_structure(trel, ttext, locale, page_type, structure)
+            route_problem = check_route_minutes(trel, ttext)
+            if route_problem:
+                errors.append(route_problem)
             problem = check_glance_memory(trel, ttext, locale, structure)
             if problem:
                 memory.append((route, problem))
@@ -295,6 +323,48 @@ def load_topics(root: Path = DOCS) -> dict[str, dict]:
             "path": path,
         }
     return out
+
+
+def start_links(text: str, route: str) -> list[tuple[int, str]]:
+    """(line, linked route) of every internal link in the bullets of "Before You Start" that are not marked optional."""
+    lines = text.split("\n")
+    start = next((i for i, line in enumerate(lines) if line.strip() == "## Before You Start"), None)
+    if start is None:
+        return []
+    bullets: list[tuple[int, str]] = []
+    for i in range(start + 1, len(lines)):
+        line = lines[i]
+        if line.startswith(("## ", "**")):  # next section, or "**Can you start?**" / "**Key terms**"
+            break
+        if line.startswith("- "):
+            bullets.append((i + 1, line))
+        elif line.startswith("  ") and bullets:
+            bullets[-1] = (bullets[-1][0], bullets[-1][1] + " " + line.strip())
+    out = []
+    for number, bullet in bullets:
+        if OPTIONAL_START.search(bullet):
+            continue
+        for url in re.findall(r"\]\(([^)#\s]+)", bullet):
+            if "://" not in url:
+                out.append((number, posixpath.normpath(posixpath.join(route, url))))
+    return out
+
+
+def before_start_errors(topics: dict[str, dict]) -> list[str]:
+    """Pages that "Before You Start" tells the reader to know and that the prerequisite graph does not contain."""
+    errors = []
+    for r, t in topics.items():
+        closure: set[str] = set()
+        todo = [r]
+        while todo:
+            for q in topics.get(todo.pop(), {}).get("prerequisites", []):
+                if q.strip("/") not in closure:
+                    closure.add(q.strip("/"))
+                    todo.append(q.strip("/"))
+        for line, q in start_links(t["path"].read_text(encoding="utf-8"), r):
+            if q in topics and q != r and q not in closure and (r, q) not in START_PENDING:
+                errors.append(f"{r}:{line}: Before You Start needs {q}, which is not a prerequisite (add it, or mark the bullet optional)")
+    return errors
 
 
 def find_cycles(graph: dict[str, list[str]]) -> list[tuple[list[str], list[str]]]:
@@ -402,6 +472,8 @@ def lint(root: Path = DOCS, levels_json: Path = LEVELS_JSON) -> list[str]:
         if len(members) > len(cycle) - 1:
             msg += f" (one of the cycles among these {len(members)} pages: {', '.join(members)})"
         errors.append(msg)
+
+    errors += before_start_errors(topics)
 
     for locale in LOCALES:
         base = root / locale / "topics"

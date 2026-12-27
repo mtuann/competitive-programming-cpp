@@ -155,7 +155,7 @@ export function* tourRun(pts: Pt[], lang: Lang): Generator<Step<GeoFrame>> {
 	yield {
 		state: frame(closeWalk.length > 2 ? { upto: n - 1, done: true, walk: closeWalk, shortcut: [tour[n - 1], 0] } : { upto: n - 1, done: true }),
 		line: L.ret,
-		msg: 'done',
+		msg: opt === 0 ? 'done.zero' : 'done',
 		vars: {},
 		args: { order: tour.join(' '), len: r2(len), w: r2(weight), w2: r2(2 * weight), opt: r2(opt), ratio: r2(len / opt) },
 	};
@@ -168,6 +168,7 @@ export const tourMessages: Messages = {
 		child: 'Visit {b}, a child of {a}: the tour uses the tree edge {a}–{b} (length {d}).',
 		short: 'Visit {b} next in preorder. The walk around the doubled tree goes {walk} (length {wl}); the tour jumps straight from {a} to {b} (length {d}), never longer by the triangle inequality.',
 		done: 'Back to 0. Tour {order}: length {len} ≤ 2·MST = {w2}. The optimum (Held-Karp) is {opt}, so this tour is {ratio} times the optimum.',
+		'done.zero': 'Back to 0. Tour {order}. All points are the same, so the tour and the optimum (Held-Karp) both have length 0.',
 	},
 	vi: {
 		mst: 'Prim dựng cây khung nhỏ nhất của {n} điểm: {edges} cạnh, trọng số {w}. Mọi chu trình đều dài ít nhất chừng này (xóa một cạnh của chu trình là được một đường đi khung).',
@@ -175,6 +176,7 @@ export const tourMessages: Messages = {
 		child: 'Thăm {b}, con của {a}: chu trình dùng cạnh cây {a}–{b} (dài {d}).',
 		short: 'Thăm {b}, đỉnh kế tiếp theo thứ tự tiền thứ tự. Đường đi quanh cây nhân đôi là {walk} (dài {wl}); chu trình nhảy thẳng từ {a} tới {b} (dài {d}), theo bất đẳng thức tam giác không bao giờ dài hơn.',
 		done: 'Quay về 0. Chu trình {order}: dài {len} ≤ 2·MST = {w2}. Tối ưu (Held-Karp) là {opt}, nên chu trình này gấp {ratio} lần tối ưu.',
+		'done.zero': 'Quay về 0. Chu trình {order}. Mọi điểm trùng nhau, nên chu trình này và chu trình tối ưu (Held-Karp) đều dài 0.',
 	},
 };
 

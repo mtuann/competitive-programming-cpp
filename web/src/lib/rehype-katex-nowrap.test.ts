@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { wrapKatexPunctuation } from './rehype-katex-nowrap.mjs';
+import { unified } from 'unified';
+import remarkParse from 'remark-parse';
+import remarkMath from 'remark-math';
+import remarkRehype from 'remark-rehype';
+import rehypeKatex from 'rehype-katex';
+import rehypeStringify from 'rehype-stringify';
+import rehypeKatexNowrap, { wrapKatexPunctuation } from './rehype-katex-nowrap.mjs';
 
 const katex = (cls = ['katex']) => ({ type: 'element', tagName: 'span', properties: { className: cls }, children: [] });
 const p = (children: unknown[]) => ({ type: 'root', children: [{ type: 'element', tagName: 'p', properties: {}, children }] });
@@ -29,5 +35,15 @@ describe('rehype-katex-nowrap', () => {
 		const tree: any = p([katex(), { type: 'text', value: ')' }]);
 		wrapKatexPunctuation(tree);
 		expect(tree.children[0].children).toHaveLength(1);
+	});
+	it('lets a long comma list wrap after its commas, outside brackets first', () => {
+		const render = (md: string) =>
+			String(unified().use(remarkParse).use(remarkMath).use(remarkRehype).use(rehypeKatex).use(rehypeKatexNowrap).use(rehypeStringify).processSync(md));
+		const bases = (md: string) => render(md).split('class="base"').length - 1;
+		expect(bases('$(1,3), (3,2), (1,1), (4,5), (6,3)$')).toBe(5);
+		expect(bases('$1, 1, 2, 5, 15, 52, 203, 877, 4140$')).toBe(9);
+		expect(bases('$A = (12345, 678, 90123, \\dots)$')).toBe(5); // "A =" plus four pieces
+		expect(bases('$f(a, b)$')).toBe(1); // short: stays whole
+		expect(bases('$$\n(1,3), (3,2), (1,1), (4,5), (6,3)\n$$')).toBe(1); // display math is left alone
 	});
 });

@@ -12,6 +12,8 @@
  *
  * The name carries a page-wide number so several regions on one page stay distinct (axe: landmark-unique).
  */
+import { openSharedPlayer } from './share-scroll';
+
 const WORD: Record<string, string> = { en: 'Scrollable drawing', vi: 'Hình vẽ cuộn ngang' };
 
 export function updateScrollRegion(node: HTMLElement) {
@@ -30,8 +32,12 @@ export function updateScrollRegion(node: HTMLElement) {
 	}
 }
 
-/** Observe every `.cpv-scroll` under `root` (sizes change with the viewport, fonts and hydration). */
+/**
+ * Page start-up of the kit, called once by overrides/MarkdownContent: scrolls to the player of a share link, then
+ * observes every `.cpv-scroll` under `root` (sizes change with the viewport, fonts and hydration).
+ */
 export function watchScrollRegions(root: ParentNode = document) {
+	openSharedPlayer();
 	if (typeof ResizeObserver !== 'function') return;
 	const ro = new ResizeObserver((entries) => {
 		for (const { target } of entries) {

@@ -41,6 +41,9 @@ const NAME_SCROLL_REGIONS = `try {
 }`;
 
 export default defineEcConfig({
+	// Long lines wrap (with their indent) instead of scrolling sideways: most code blocks of the topic pages have a
+	// line wider than the column, often the comment that explains the bug (reviews U1 and U2, 2026-12-27).
+	defaultProps: { wrap: true, preserveIndent: true },
 	plugins: [
 		{
 			name: 'cp: name scrollable code regions',

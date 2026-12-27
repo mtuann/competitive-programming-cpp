@@ -18,14 +18,24 @@ describe('presentation mode: URL parameter', () => {
 });
 
 describe('presentation mode: slides', () => {
-	it('puts the blocks before the first H2 on the title slide and starts a slide at every H2', () => {
+	it('puts the blocks before the first H2 on the title slide and starts a slide at every H2 and H3', () => {
 		// intro p, intro p, H2, p, H3, p, H2, p
-		expect(assignSlides([false, false, true, false, false, false, true, false])).toEqual([0, 0, 1, 1, 1, 1, 2, 2]);
+		const { slides, slideOf } = assignSlides([0, 0, 2, 0, 3, 0, 2, 0]);
+		expect(slideOf).toEqual([0, 0, 1, 1, 2, 2, 3, 3]);
+		expect(slides).toEqual([
+			{ heading: -1, section: -1 },
+			{ heading: 2, section: 2 },
+			{ heading: 4, section: 2 },
+			{ heading: 6, section: 6 },
+		]);
+	});
+	it('keeps an H3 that directly follows its H2 on the slide of the H2', () => {
+		expect(assignSlides([2, 3, 0, 3, 0]).slideOf).toEqual([1, 1, 1, 2, 2]);
 	});
 	it('handles a page that starts with an H2 or has none', () => {
-		expect(assignSlides([true, false, true])).toEqual([1, 1, 2]);
-		expect(assignSlides([false, false])).toEqual([0, 0]);
-		expect(assignSlides([])).toEqual([]);
+		expect(assignSlides([2, 0, 2]).slideOf).toEqual([1, 1, 2]);
+		expect(assignSlides([0, 0]).slideOf).toEqual([0, 0]);
+		expect(assignSlides([]).slides).toHaveLength(1);
 	});
 	it('clamps indices', () => {
 		expect(clampSlide(-3, 5)).toBe(0);

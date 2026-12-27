@@ -84,7 +84,7 @@
 			empty: {
 				title: 'Ở đây chưa có gì',
 				hint: 'Đánh dấu một bài là "Cần làm", bài đó sẽ hiện ở đây.',
-				action: 'Mở Problem Finder',
+				action: 'Mở trang Tìm bài',
 			},
 		},
 	};

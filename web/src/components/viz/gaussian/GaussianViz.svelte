@@ -40,6 +40,10 @@
 	let rows = $state(EXAMPLE_ROWS.map((r) => [...r]));
 	let mod = $state(EXAMPLE_MOD);
 	let rowsText = $state(formatMatrix(EXAMPLE_ROWS));
+	const ERROR: Record<Lang, string> = {
+		en: 'Every row needs the same count of integers (2 to 6 per row, from −999 to 999), rows split by “;”, up to 5 rows. Example: 2 1 5; 1 3 6.',
+		vi: 'Mỗi hàng phải có cùng số lượng số nguyên (2 đến 6 số, từ −999 đến 999), các hàng cách nhau bởi “;”, tối đa 5 hàng. Ví dụ: 2 1 5; 1 3 6.',
+	};
 	let inputError = $state(false);
 	let startIndex = $state(0);
 	let currentIndex = 0;
@@ -107,7 +111,7 @@
 	}
 </script>
 
-<Player {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
 	{#snippet controls()}
 		<label class="cpv-field narrow">
 			<span>{text.mod}</span>
@@ -125,7 +129,7 @@
 			<button type="button" onclick={example}>{labels.example}</button>
 			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
-		{#if inputError}<p class="cpv-error">{labels.invalidInput}</p>{/if}
+		{#if inputError}<p class="cpv-error" role="alert">{ERROR[lang]}</p>{/if}
 	{/snippet}
 
 	{#snippet visual(s: GaussState)}

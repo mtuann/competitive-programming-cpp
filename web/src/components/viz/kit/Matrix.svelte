@@ -16,6 +16,8 @@
 	import type { Snippet } from 'svelte';
 	import type { Mark } from './marks';
 	import { scrollRegion } from './scroll-region';
+	import { svgFit } from './fit';
+	import './kit.css';
 
 	interface Props {
 		/** rows[r][c]; use '' for an empty cell. */
@@ -56,7 +58,7 @@
 	const cy = (r: number) => titleH + headH + 1 + r * (cellHeight + GAP);
 	const markOf = (r: number, c: number) => marks[`${r},${c}`] ?? rowMarks[r] ?? colMarks[c];
 	const viewW = $derived(width + (separatorBefore !== undefined ? 6 : 0));
-	const svgStyle = $derived(`max-width:${width + 6}px${minScale ? `;min-width:${Math.ceil(viewW * minScale)}px` : ''}`);
+	const svgStyle = $derived(svgFit(viewW, minScale, width + 6));
 	const geometry = $derived<MatrixGeometry>({ x: cx, y: cy, cellWidth: CW, cellHeight, width: viewW, height });
 </script>
 
@@ -89,10 +91,10 @@
 {/snippet}
 
 {#snippet body()}
-	{#if minScale}
-		<div class="cpv-scroll" use:scrollRegion>{@render drawing()}</div>
-	{:else}
+	{#if minScale === 0}
 		{@render drawing()}
+	{:else}
+		<div class="cpv-scroll" class:cpv-fit={!minScale} use:scrollRegion>{@render drawing()}</div>
 	{/if}
 {/snippet}
 

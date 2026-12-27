@@ -4,7 +4,9 @@ A C++ algorithms and competitive programming curriculum that ties together theor
 
 This repo is meant to be more than a template dump and more than a solutions archive. The goal is a source-backed learning path shaped by strong university algorithms courses, major contest systems, and practical community references.
 
-Project site: [mtuann.github.io/competitive-programming-cpp](https://mtuann.github.io/competitive-programming-cpp/)
+Project site: [mtuann.github.io/competitive-programming-cpp](https://mtuann.github.io/competitive-programming-cpp/). The site is in English and Vietnamese: [Tiếng Việt](https://mtuann.github.io/competitive-programming-cpp/vi/).
+
+It holds more than 200 topic pages with interactive visualizers, more than 400 solved notes with test kits, more than 300 tested C++ templates, and the archives of official contests with links from each task to the topics it needs.
 
 <p align="center">
   <a href="https://mtuann.github.io/competitive-programming-cpp/"><img alt="The Algorithm Galaxy: every topic as a star; distance from the center is the level, the sector is the area, and arcs join each topic to its prerequisites" src="web/public/showcase/galaxy/galaxy.gif" width="480"></a>
@@ -15,13 +17,14 @@ The [algorithm map on the homepage](https://mtuann.github.io/competitive-program
 
 ## Start Here
 
-| If you are... | Start with | Goal |
+| If you are... | Start with | What you get |
 | --- | --- | --- |
-| New to competitive programming | [Start Here](https://mtuann.github.io/competitive-programming-cpp/docs/start-here/) | Build C++ fluency, asymptotics, and the core toolkit without self-routing too early |
-| Comfortable with basics but inconsistent in contests | [Algorithm map](https://mtuann.github.io/competitive-programming-cpp/) + [Practice](https://mtuann.github.io/competitive-programming-cpp/practice/) | Turn weak topics into focused ladder/note loops and start retrieval work |
-| Preparing for `USACO` / olympiad-style contests | [Contest Playbooks](https://mtuann.github.io/competitive-programming-cpp/practice/contest-playbooks/) + [Practice](https://mtuann.github.io/competitive-programming-cpp/practice/) | Train topic by topic, then move into solo-track drills and archive follow-up |
-| Preparing for `ICPC` / team contests | [Contest Playbooks](https://mtuann.github.io/competitive-programming-cpp/practice/contest-playbooks/) + [Practice](https://mtuann.github.io/competitive-programming-cpp/practice/) | Build breadth, switching, and one-machine/team workflows |
-| Contributing content later | [About And Contribute](https://mtuann.github.io/competitive-programming-cpp/docs/contributing/) + [Topic Review Standard](https://mtuann.github.io/competitive-programming-cpp/docs/authoring/topic-review-standard/) | Follow one stable teaching format instead of adding ad hoc notes |
+| New to programming | [C++ From Zero](https://mtuann.github.io/competitive-programming-cpp/docs/cpp-from-zero/) | Short lessons from the first program to arrays and functions |
+| New to competitive programming | [Start Here](https://mtuann.github.io/competitive-programming-cpp/docs/start-here/) | The Level 0 pages in order, and how levels, ladders and testing work |
+| Preparing for a provincial olympiad, VOI, ICPC, or Codeforces 1200 → 1600 | [Learning Paths](https://mtuann.github.io/competitive-programming-cpp/practice/paths/) | One ordered list of topics and problems per goal |
+| Looking for past official contests | [Contest Archives](https://mtuann.github.io/competitive-programming-cpp/contests/) | Tasks by year, each with its statement, judge, solution and topics |
+| Teaching a class | [For Teachers](https://mtuann.github.io/competitive-programming-cpp/docs/for-teachers/) | How to use the paths, self-checks and presentation mode with a class |
+| Contributing content | [About And Contribute](https://mtuann.github.io/competitive-programming-cpp/docs/contributing/) | How pages are written, and the checks to run |
 
 ## Curriculum Map By Level
 
@@ -42,13 +45,17 @@ Every topic page has a `level` (0-4) set by difficulty, not by folder: a graph p
 
 Rules for front matter: `prerequisites` lists only what a student must know first, at the same or a lower level, with no cycles; other useful links go to `related`. `python3 scripts/lint_topics.py` checks this in CI.
 
-Levels are the only difficulty scale on the site. Contest tracks such as `USACO`, `IOI/OI`, and `ICPC` sit on top of these levels. They change emphasis, not the core learning path. Notebooks, drills and contest playbooks (the old `Level 5`) are not a level: they sit beside every level in `notebook/` and `practice/contest-playbooks/`.
+Levels are the only difficulty scale on the site. Contest tracks such as `USACO`, `IOI/OI`, and `ICPC` sit on top of these levels. They change emphasis, not the core learning path. Notebooks, drills and contest playbooks are not a level: they sit beside every level in `notebook/` and `practice/contest-playbooks/`.
 
 ## How This Repo Works
 
+- [C++ From Zero](https://mtuann.github.io/competitive-programming-cpp/docs/cpp-from-zero/): the first lessons, for readers who have never programmed
 - [Learning Areas](https://mtuann.github.io/competitive-programming-cpp/topics/): layered topic tutorials and area hubs
+- [Learning Paths](https://mtuann.github.io/competitive-programming-cpp/practice/paths/): the topics and problems for one goal, in order
 - [Practice](https://mtuann.github.io/competitive-programming-cpp/practice/): topic-first ladders, mixed rounds, and contest playbooks
 - [Start Here](https://mtuann.github.io/competitive-programming-cpp/docs/start-here/): the Level 0 order, how levels work, and the practice and testing workflow
+- [Contest Archives](https://mtuann.github.io/competitive-programming-cpp/contests/): official contests year by year
+- [For Teachers](https://mtuann.github.io/competitive-programming-cpp/docs/for-teachers/): using the site with a class
 - [Problem Finder](https://mtuann.github.io/competitive-programming-cpp/docs/problem-finder/): every solved note, Practice Ladder problem, curated external problem and official contest task, filtered by topic, difficulty and source; pick a topic for its sources and related pages
 - [Templates](https://mtuann.github.io/competitive-programming-cpp/template-library/): reusable contest-ready code
 - [Notebook](https://mtuann.github.io/competitive-programming-cpp/notebook/): dense reference material for contest use: area cheatsheets, hot sheets and workflows
@@ -84,11 +91,9 @@ npm run check      # type checks
 npm run build      # full static build, also validates internal links
 ```
 
-Review progress (which topic pages have been checked against the review standard) and translation progress:
+List the Vietnamese pages whose English source changed after they were translated:
 
 ```bash
-python3 scripts/review_status.py            # summary per area
-python3 scripts/review_status.py --next 5   # next pages to review, in curriculum order
 python3 scripts/translation_status.py
 ```
 
@@ -126,7 +131,7 @@ solutions/foundations/two-pointers/sumoftwovalues.check.cpp  # ./check <in> <sol
 
 `./gen <seed> small` prints a random small input, `./gen <k> edge` the k-th hand-picked edge case (exit code 3 after the last), `./gen <seed> max` an input at the real limits. The runner compares the solution with the brute force on every edge case and 100 small seeds; `--max N` also builds the solution with `-O2` and times it on N max inputs.
 
-Run the same check locally (use `CXX=g++-14` or similar on macOS to cover the GCC-only PBDS files):
+Run the same check locally (use `CXX=g++-16` or similar on macOS to cover the GCC-only PBDS files):
 
 ```bash
 python3 scripts/run_cpp_tests.py                 # everything (what CI runs)
@@ -146,8 +151,6 @@ Freshness-sensitive external links and workflow recommendations in learner-facin
 - How to contribute: [About And Contribute](https://mtuann.github.io/competitive-programming-cpp/docs/contributing/)
 - Topic-page contract: [Topic Review Standard](https://mtuann.github.io/competitive-programming-cpp/docs/authoring/topic-review-standard/)
 - Roadmap and backlog: [Roadmap](https://mtuann.github.io/competitive-programming-cpp/docs/roadmap/)
-
-This repo is still growing from scaffold to full curriculum, so the highest-value work is not adding more philosophy pages. It is writing stronger topic pages, cleaner templates, and better practice ladders.
 
 ## License
 

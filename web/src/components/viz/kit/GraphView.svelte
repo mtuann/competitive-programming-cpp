@@ -3,6 +3,9 @@
 	import { arrowUrl } from './arrows';
 	import type { Mark } from './marks';
 	import { edgeBends } from './layout';
+	import { scrollRegion } from './scroll-region';
+	import { svgFit } from './fit';
+	import './kit.css';
 
 	interface GNode {
 		id: string | number;
@@ -40,9 +43,14 @@
 		 * split, edges that would cross a node curve around it.
 		 */
 		autoBend?: boolean;
+		/**
+		 * Smallest scale before the drawing scrolls sideways, as in TreeView. Default: 0.85 on phones (kit/fit.ts),
+		 * no floor on wide screens; 0 = shrink freely.
+		 */
+		minScale?: number;
 	}
 
-	let { nodes, edges, directed = false, title, width = 560, height = 300, radius = 20, autoBend = false }: Props = $props();
+	let { nodes, edges, directed = false, title, width = 560, height = 300, radius = 20, autoBend = false, minScale }: Props = $props();
 
 	const PAD = $derived(radius + 8);
 	const titleH = $derived(title ? 20 : 0);
@@ -95,7 +103,8 @@
 	}
 </script>
 
-<svg class="cpv-svg" viewBox={`0 0 ${width} ${totalH}`} style={`max-width:${width}px`} role="img" aria-label={title ?? 'graph'}>
+{#snippet drawing()}
+<svg class="cpv-svg" viewBox={`0 0 ${width} ${totalH}`} style={svgFit(width, minScale)} role="img" aria-label={title ?? 'graph'}>
 	<ArrowMarkers {uid} prefix="cpv-arrow" size={HEAD} />
 	{#if title}<text class="cpv-title" x="1" y="12">{title}</text>{/if}
 
@@ -131,3 +140,10 @@
 		</g>
 	{/each}
 </svg>
+{/snippet}
+
+{#if minScale === 0}
+	{@render drawing()}
+{:else}
+	<div class="cpv-scroll" class:cpv-fit={!minScale} use:scrollRegion>{@render drawing()}</div>
+{/if}

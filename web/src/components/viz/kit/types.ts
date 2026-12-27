@@ -25,6 +25,9 @@ export function format(template: string, vars: Record<string, string | number> =
 	return template.replace(/\{(\w+)\}/g, (_, name: string) => (name in vars ? String(vars[name]) : `{${name}}`));
 }
 
+/** English count noun for a message argument: `plural(1, 'block')` = "1 block". Vietnamese has no plural form. */
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
 export function collect<S>(gen: Iterable<Step<S>>, limit = 10_000): Step<S>[] {
 	const out: Step<S>[] = [];
 	for (const step of gen) {

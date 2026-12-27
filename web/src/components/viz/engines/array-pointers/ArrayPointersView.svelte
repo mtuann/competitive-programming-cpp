@@ -3,6 +3,9 @@
 	 * Draws one ApFrame: aligned rows of cells in ONE svg (so columns line up across rows), then chip
 	 * panels, counters and a legend. Pure function of its props: renders on the server without JS.
 	 */
+	import { scrollRegion } from '../../kit/scroll-region';
+	import { svgFit } from '../../kit/fit';
+	import '../../kit/kit.css';
 	import Legend from '../../kit/Legend.svelte';
 	import type { Lang } from '../../kit/types';
 	import Chips from '../../kit/Chips.svelte';
@@ -98,7 +101,8 @@
 </script>
 
 <div class="cpv-stack">
-	<svg class="cpv-svg ap" viewBox={`0 0 ${width} ${layout.height}`} style={`max-width:${width}px`} role="img" aria-label={`${t.figure}. ${aria}`}>
+	<div class="cpv-scroll cpv-fit" use:scrollRegion>
+	<svg class="cpv-svg ap" viewBox={`0 0 ${width} ${layout.height}`} style={svgFit(width)} role="img" aria-label={`${t.figure}. ${aria}`}>
 		{#each layout.rows as L, r (r)}
 			{@const row = L.row}
 			{#if row.title}<text class="cpv-title" x={PAD} y={L.titleY}>{row.title}</text>{/if}
@@ -153,6 +157,7 @@
 			{/each}
 		{/each}
 	</svg>
+	</div>
 
 	{#if frame.panels?.length}
 		<div class="cpv-row">

@@ -3,6 +3,9 @@
 	 * The de Bruijn graph of (n-1)-bit states for n = 2, 3, 4, hand-placed, with loops (kit/GraphView draws no loops).
 	 * Each edge is labeled with its n-bit word. Pure render; marks as in kit/marks.ts.
 	 */
+	import { scrollRegion } from '../kit/scroll-region';
+	import { svgFit } from '../kit/fit';
+	import '../kit/kit.css';
 	import ArrowMarkers from '../kit/ArrowMarkers.svelte';
 	import { arrowUrl } from '../kit/arrows';
 	import type { Mark } from '../kit/marks';
@@ -85,7 +88,8 @@
 	}
 </script>
 
-<svg class="cpv-svg" viewBox={`0 ${-titleH} ${W} ${H + titleH}`} style={`max-width:${W}px`} role="img" aria-label={title ?? 'de Bruijn graph'}>
+<div class="cpv-scroll cpv-fit" use:scrollRegion>
+<svg class="cpv-svg" viewBox={`0 ${-titleH} ${W} ${H + titleH}`} style={svgFit(W)} role="img" aria-label={title ?? 'de Bruijn graph'}>
 	<ArrowMarkers {uid} prefix="db-arrow" size={9} refX={10} />
 	{#if title}<text class="cpv-title" x="1" y={-titleH + 12}>{title}</text>{/if}
 	{#each edges as e, i (i)}
@@ -107,3 +111,4 @@
 		</g>
 	{/each}
 </svg>
+</div>

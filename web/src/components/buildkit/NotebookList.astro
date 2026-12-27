@@ -2,31 +2,60 @@
 /**
  * Every notebook page, grouped as cheatsheets, hot sheets and workflows (rule in notebook-pages.ts), with its
  * description. Generated from the docs collection, so a new notebook page shows up here without editing the page.
+ * Hot sheets (section id `hot-sheets`, linked from the sidebar) stand under the areas of the Learn sidebar, in its order,
+ * each with the title of its topic when the sheet has another name, and with a filter box (needs JavaScript).
  * Vietnamese pages link to the Vietnamese version when it exists.
  * Usage: <NotebookList />
  */
 import { getCollection } from 'astro:content';
+import levels from '../../lib/levels.json';
+import sidebar from '../../sidebar.json';
 import { notebookKind, notebookSort, type NotebookKind } from './notebook-pages';
+import { foldText } from './terminology';
 
 const lang = Astro.locals.starlightRoute?.locale === 'vi' ? 'vi' : 'en';
 const base = import.meta.env.BASE_URL.replace(/\/+$/, '');
 const entries = await getCollection('docs', (e) => /^(vi\/)?notebook\/[^/]+$/.test(e.id.replace(/\/+$/, '')) && !e.data.draft);
+const topics = new Map((await getCollection('docs', (e) => /^(vi\/)?topics\/.+\/.+/.test(e.id))).map((e) => [e.id, e.data.title]));
 const trim = (id: string) => id.replace(/\/+$/, '');
 const en = entries.filter((e) => !e.id.startsWith('vi/'));
 const vi = new Map(entries.filter((e) => e.id.startsWith('vi/')).map((e) => [trim(e.id).slice(3), e]));
 
 const KINDS: NotebookKind[] = ['cheatsheet', 'hot-sheet', 'workflow'];
 const T = {
-	en: { cheatsheet: 'Cheatsheets', 'hot-sheet': 'Hot sheets', workflow: 'Workflows', fallback: '' },
-	vi: { cheatsheet: 'Bảng tra cứu nhanh (cheatsheet)', 'hot-sheet': 'Bảng tra cứu nhanh theo chủ đề (hot sheet)', workflow: 'Quy trình', fallback: 'Chưa có bản tiếng Việt; mở bản tiếng Anh' },
+	en: { cheatsheet: 'Cheatsheets', 'hot-sheet': 'Hot sheets', workflow: 'Workflows', fallback: '', topic: 'topic', filter: 'Filter hot sheets', shown: '{n} of {t} hot sheets', other: 'Other' },
+	vi: { cheatsheet: 'Bảng tra cứu nhanh (cheatsheet)', 'hot-sheet': 'Bảng tra cứu nhanh theo chủ đề (hot sheet)', workflow: 'Quy trình', fallback: 'Chưa có bản tiếng Việt; mở bản tiếng Anh', topic: 'chủ đề', filter: 'Lọc hot sheet', shown: '{n} / {t} hot sheet', other: 'Khác' },
 }[lang];
+
+// The Learn sidebar: its areas, each with its topic routes in learning order.
+interface Item {
+	label?: string;
+	slug?: string;
+	items?: Item[];
+}
+const slugs = (i: Item): string[] => (i.slug ? [i.slug] : (i.items ?? []).flatMap(slugs));
+const learn = ((sidebar as Item[]).find((g) => g.label === 'Learn')?.items ?? [])
+	.filter((g) => g.items)
+	.map((g) => ({ label: (lang === 'vi' && levels.areas.find((a) => a.en === g.label)?.vi) || g.label!, topics: slugs(g).filter((s) => /^topics\/.+\/.+/.test(s)) }));
+/** Topic route of a hot sheet: the topic its Code Core renders, else the topic with the same last part. */
+const allTopics = learn.flatMap((a) => a.topics);
+const topicOf = (name: string, body = '') => {
+	const [area, ...rest] = (/<TopicCore\b[^>]*\btopic=["'](?:topics\/)?([^"']+?)\/?["']/.exec(body)?.[1] ?? '').split('/');
+	const ends = (t: string, leaf: string) => t.endsWith(`/${leaf}`);
+	return allTopics.find((t) => rest.length > 0 && t.startsWith(`topics/${area}/`) && ends(t, rest.join('/'))) ?? allTopics.find((t) => ends(t, name.replace(/-hot-sheet$/, '')));
+};
+
 const groups = KINDS.map((kind) => {
 	const byName = new Map(en.map((e) => [trim(e.id).split('/')[1], e]).filter(([n]) => notebookKind(n as string) === kind) as [string, (typeof en)[number]][]);
 	const rows = notebookSort(kind, [...byName.keys()]).map((name) => {
 		const page = byName.get(name)!;
 		const translated = lang === 'vi' ? vi.get(trim(page.id)) : undefined;
 		const shown = translated ?? page;
+		const topic = kind === 'hot-sheet' ? topicOf(name, page.body) : undefined;
+		const topicTitle = topic && ((lang === 'vi' && topics.get(`vi/${topic}`)) || topics.get(topic));
 		return {
+			topic,
+			topicTitle,
 			href: `${base}/${translated ? 'vi/' : ''}${trim(page.id)}/`,
 			title: shown.data.title,
 			description: shown.data.description ?? '',
@@ -35,12 +64,20 @@ const groups = KINDS.map((kind) => {
 	});
 	return { kind, rows };
 });
+type Row = (typeof groups)[number]['rows'][number];
+const cheatAndFlow = groups.filter((g) => g.kind !== 'hot-sheet');
+const sheets = groups.find((g) => g.kind === 'hot-sheet')!.rows;
+const byTopic = (a: Row, b: Row) => allTopics.indexOf(a.topic!) - allTopics.indexOf(b.topic!);
+const sheetAreas = [
+	...learn.map((a) => ({ label: a.label, rows: sheets.filter((r) => r.topic && a.topics.includes(r.topic)).sort(byTopic) })),
+	{ label: T.other, rows: sheets.filter((r) => !r.topic) },
+].filter((a) => a.rows.length > 0);
 ---
 
 <div class="nb not-content">
 	{
-		groups.map((g) => (
-			<details class="nb-group" open={g.kind !== 'hot-sheet'}>
+		cheatAndFlow.map((g) => (
+			<details class="nb-group" open>
 				<summary>
 					{T[g.kind]} <span class="nb-count">{g.rows.length}</span>
 				</summary>
@@ -57,7 +94,68 @@ const groups = KINDS.map((kind) => {
 			</details>
 		))
 	}
+	<section class="nb-group nb-sheets" id="hot-sheets" aria-labelledby="hot-sheets-title" data-hot-sheets>
+		<h3 id="hot-sheets-title">
+			{T['hot-sheet']} <span class="nb-count">{sheets.length}</span>
+		</h3>
+		<p class="nb-filter" hidden data-filter-bar>
+			<input type="search" placeholder={T.filter} aria-label={T.filter} data-filter />
+			<span aria-live="polite" data-count data-template={T.shown.replace('{t}', String(sheets.length))} />
+		</p>
+		{
+			sheetAreas.map((a) => (
+				<div data-area>
+					<h4>
+						{a.label} <span class="nb-count">{a.rows.length}</span>
+					</h4>
+					<ul>
+						{a.rows.map((r) => (
+							<li data-text={foldText(`${r.title} ${r.topicTitle ?? ''} ${topics.get(r.topic ?? '') ?? ''}`)}>
+								<a href={r.href} hreflang={r.fallback ? 'en' : undefined} title={r.fallback ? T.fallback : undefined}>
+									<span lang={r.fallback ? 'en' : undefined}>{r.title}</span>
+								</a>
+								{r.topicTitle && !foldText(r.title).includes(foldText(r.topicTitle)) && (
+									<span class="nb-desc">
+										{T.topic}: {r.topicTitle}
+									</span>
+								)}
+							</li>
+						))}
+					</ul>
+				</div>
+			))
+		}
+	</section>
 </div>
+
+<script>
+	import { foldText } from './terminology';
+
+	for (const root of document.querySelectorAll<HTMLElement>('[data-hot-sheets]')) {
+		const bar = root.querySelector<HTMLElement>('[data-filter-bar]')!;
+		const input = bar.querySelector<HTMLInputElement>('[data-filter]')!;
+		const count = bar.querySelector<HTMLElement>('[data-count]')!;
+		bar.hidden = false;
+		const apply = () => {
+			const words = foldText(input.value).split(/\s+/).filter(Boolean);
+			let shown = 0;
+			for (const area of root.querySelectorAll<HTMLElement>('[data-area]')) {
+				let any = false;
+				for (const li of area.querySelectorAll<HTMLElement>('li')) {
+					li.hidden = !words.every((w) => li.dataset.text!.includes(w));
+					if (!li.hidden) {
+						any = true;
+						shown++;
+					}
+				}
+				area.hidden = !any;
+			}
+			count.textContent = words.length ? count.dataset.template!.replace('{n}', String(shown)) : '';
+		};
+		input.addEventListener('input', apply);
+		if (input.value) apply(); // a value the browser restored
+	}
+</script>
 
 <style>
 	.nb {
@@ -80,6 +178,43 @@ const groups = KINDS.map((kind) => {
 		font-size: var(--sl-text-xs);
 		color: var(--sl-color-gray-2);
 		margin-inline-start: 0.3rem;
+	}
+	.nb h3,
+	.nb h4 {
+		margin: 0;
+		font-size: inherit;
+		font-weight: 600;
+		color: var(--sl-color-white);
+	}
+	.nb h4 {
+		margin-top: 1rem;
+	}
+	.nb-sheets ul {
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+		align-items: start;
+	}
+	.nb-filter {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem 0.75rem;
+		margin: 0.5rem 0 0;
+		font-size: var(--sl-text-xs);
+		color: var(--sl-color-gray-2);
+	}
+	.nb-filter input {
+		flex: 0 1 22rem;
+		min-width: 0;
+		padding: 0.35rem 0.6rem;
+		border: 1px solid var(--sl-color-gray-5);
+		border-radius: 0.375rem;
+		background: var(--sl-color-bg-nav);
+		color: var(--sl-color-text);
+		font: inherit;
+		font-size: max(1rem, var(--sl-text-sm));
+	}
+	.nb [hidden] {
+		display: none;
 	}
 	.nb ul {
 		list-style: none;

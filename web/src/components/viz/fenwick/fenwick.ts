@@ -1,4 +1,5 @@
 import type { Messages, Step } from '../kit/types';
+import { plural } from '../kit/types';
 
 export const EXAMPLE_VALUES = [2, 1, 3, 4, 5, 7, 6, 8];
 
@@ -110,6 +111,7 @@ export function* prefixQuery(values: number[], r: number, code: string): Generat
 		line: lines.ret,
 		msg: 'q.done',
 		vars: { r, result, touched: path.length },
+		args: { blocks: plural(path.length, 'block'), cells: plural(r, 'array cell') },
 	};
 }
 
@@ -158,6 +160,7 @@ export function* pointAdd(values: number[], i: number, delta: number, code: stri
 		state: snapshot(a, bit, { path: [...path], changed: i }),
 		msg: 'u.done',
 		vars: { i, delta, touched: path.length },
+		args: { blocks: plural(path.length, 'block') },
 	};
 }
 
@@ -168,13 +171,13 @@ export const messages: Messages = {
 		'q.add': 'Add bit[{idx}]: result = {result}. Positions [{left}, …] of the prefix are now accounted for.',
 		'q.jump': 'Strip that block: idx = {idx} − {lowbit} = {next}. The next block ends right before it.',
 		'q.jumpEnd': 'idx = {idx} − {lowbit} = 0, so the whole prefix is covered.',
-		'q.done': 'sum(1..{r}) = {result}, using only {touched} blocks instead of {r} array cells.',
+		'q.done': 'sum(1..{r}) = {result}, using only {blocks} instead of {cells}.',
 		'u.start': 'Point update: a[{i}] += {delta}. Every block that contains position {i} must change too.',
 		'u.visit': 'bit[{idx}] covers [{left}, {right}], which contains position {i}.',
 		'u.add': 'bit[{idx}] += {delta} → {value}.',
 		'u.jump': 'Climb to the next block that also contains it: idx = {idx} + {lowbit} = {next}.',
 		'u.jumpEnd': 'idx = {idx} + {lowbit} = {next} > n = {n}: no larger block exists. Done.',
-		'u.done': 'Updated {touched} blocks. Every later prefix query sees the change.',
+		'u.done': 'Updated {blocks}. Every later prefix query sees the change.',
 	},
 	vi: {
 		'q.start': 'Truy vấn tổng tiền tố sum(1..{r}): bắt đầu với result = 0 và idx = {r}.',

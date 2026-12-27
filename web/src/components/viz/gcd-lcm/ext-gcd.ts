@@ -72,13 +72,13 @@ export function worstPair(N: bigint) {
 export const messages: Messages = {
 	en: {
 		call: 'Call ext_gcd({a}, {b}). b ≠ 0, so recurse on (b, a % b) = ({b}, {r}); here a / b = {q}.',
-		base: 'b = 0: the gcd is |a| = {g}. Base case: {a}·1 + 0·0 = {a}, so x = {x}, y = 0.',
+		base: 'b = 0: the gcd is |a| = {g}. Base case: {a}·{xp} + 0·0 = {g}, so x = {x}, y = 0.',
 		back: 'Back in ext_gcd({a}, {b}) with x1 = {x1}, y1 = {y1}: x = y1 = {x}, y = x1 − (a / b)·y1 = {x1} − {q}·{y1} = {y}.',
 		done: 'Done: gcd({a}, {b}) = {g} and {a}·({x}) + {b}·({y}) = {g}.',
 	},
 	vi: {
 		call: 'Gọi ext_gcd({a}, {b}). b ≠ 0, nên đệ quy với (b, a % b) = ({b}, {r}); ở đây a / b = {q}.',
-		base: 'b = 0: ƯCLN là |a| = {g}. Trường hợp cơ sở: {a}·1 + 0·0 = {a}, nên x = {x}, y = 0.',
+		base: 'b = 0: ƯCLN là |a| = {g}. Trường hợp cơ sở: {a}·{xp} + 0·0 = {g}, nên x = {x}, y = 0.',
 		back: 'Quay về ext_gcd({a}, {b}) với x1 = {x1}, y1 = {y1}: x = y1 = {x}, y = x1 − (a / b)·y1 = {x1} − {q}·{y1} = {y}.',
 		done: 'Xong: gcd({a}, {b}) = {g} và {a}·({x}) + {b}·({y}) = {g}.',
 	},
@@ -117,7 +117,8 @@ export function* extGcd(a: number, b: number, code = EXT_CODE): Generator<Step<D
 				line: L.baseX,
 				msg: 'base',
 				vars: { a: r.a, b: 0, x: r.x, y: 0 },
-				args: { g },
+				// the product that is really used: x = 1, or -1 when a is negative
+				args: { g, xp: r.x < 0 ? `(${r.x})` : r.x },
 			};
 		}
 	}

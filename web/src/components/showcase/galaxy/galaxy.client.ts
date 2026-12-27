@@ -1,6 +1,6 @@
 /**
  * Client side of the Algorithm Galaxy (the picture itself is static SVG from Galaxy.astro):
- * - hover / focus a star: light up its prerequisite chain and what it unlocks, show a tooltip;
+ * - hover / focus a star (with a mouse: the nearest one within MOUSE_REACH, so none is covered by a neighbor): light up its prerequisite chain and what it unlocks, show a tooltip;
  * - touch: the first tap selects the nearest star (within TAP_REACH px) and pins its card with an Open link; a second
  *   tap on the same star, or Open, goes there (a tap away clears it);
  * - hover / focus an area (rim label or legend): light up that area;
@@ -23,6 +23,8 @@ export const STOP_MS = Math.round((WAVE_END + 0.1) * WAVE_MS);
 
 /** How far from a tap (CSS px) a star still counts as tapped: the dots are 5-16 px, a fingertip about 40. */
 const TAP_REACH = 24;
+/** The same for a mouse pointer. */
+const MOUSE_REACH = 10;
 
 const ids = (s?: string) => (s ? s.split(' ') : []);
 
@@ -136,6 +138,8 @@ function init(root: HTMLElement) {
 	const starOf = (t: EventTarget | null) => (t instanceof Element ? t.closest<SVGAElement>('.g-star') : null);
 	const areaOf = (t: EventTarget | null) => (t instanceof Element ? t.closest<HTMLElement>('.g-area, .g-legend a') : null);
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	/** The star under (or next to) the mouse pointer. */
+	let hovered: SVGAElement | undefined;
 	const settle = () => {
 		clearTimeout(timer);
 		timer = setTimeout(() => {
@@ -148,19 +152,45 @@ function init(root: HTMLElement) {
 	};
 
 	root.addEventListener('pointerover', (e) => {
-		if (e.pointerType === 'touch') return; // a tap simply opens the topic
-		const s = starOf(e.target);
+		if (e.pointerType === 'touch') return; // taps: see below
 		const a = areaOf(e.target);
-		if (s) {
-			clearTimeout(timer);
-			showStar(s, true);
-		} else if (a) {
+		if (a && !hovered) {
 			clearTimeout(timer);
 			showArea(a.dataset.area!);
 		}
 	});
 	root.addEventListener('pointerout', (e) => {
-		if ((starOf(e.target) || areaOf(e.target)) && !starOf(e.relatedTarget) && !areaOf(e.relatedTarget)) settle();
+		if (areaOf(e.target) && !hovered && !areaOf(e.relatedTarget)) settle();
+	});
+	/** The star nearest to a point of the screen. */
+	const starNear = (x: number, y: number, reach: number): SVGAElement | undefined => {
+		const centers = stars.map((s) => {
+			const r = s.querySelector('.g-core')!.getBoundingClientRect();
+			return [r.left + r.width / 2, r.top + r.height / 2] as const;
+		});
+		return stars[nearestPoint(centers, x, y, reach)];
+	};
+	const setHovered = (star: SVGAElement | undefined) => {
+		if (star === hovered) return;
+		hovered = star;
+		stage.style.cursor = star ? 'pointer' : '';
+		if (star) {
+			clearTimeout(timer);
+			showStar(star, true);
+		} else settle();
+	};
+	let moveFrame = 0;
+	stage.addEventListener('pointermove', (e) => {
+		if (e.pointerType === 'touch' || moveFrame) return;
+		moveFrame = requestAnimationFrame(() => {
+			moveFrame = 0;
+			setHovered(starNear(e.clientX, e.clientY, MOUSE_REACH));
+		});
+	});
+	stage.addEventListener('pointerleave', () => {
+		cancelAnimationFrame(moveFrame);
+		moveFrame = 0;
+		setHovered(undefined);
 	});
 	root.addEventListener('focusin', (e) => {
 		if (lastPointer === 'touch') return; // a tap focuses the star too; the click handler below decides
@@ -191,15 +221,20 @@ function init(root: HTMLElement) {
 		placeTip(star); // again: the Open link made the card taller
 	};
 	stage.addEventListener('click', (e) => {
-		// Mouse, keyboard (detail 0) and the card itself keep their normal behavior.
+		// Keyboard (detail 0) and the card itself keep their normal behavior.
 		const touch = lastPointer === 'touch' || (lastPointer !== 'mouse' && hoverNone.matches);
 		lastPointer = '';
-		if (!touch || e.detail === 0 || (e.target instanceof Element && e.target.closest('.g-tip'))) return;
-		const centers = stars.map((s) => {
-			const r = s.querySelector('.g-core')!.getBoundingClientRect();
-			return [r.left + r.width / 2, r.top + r.height / 2] as const;
-		});
-		const star = stars[nearestPoint(centers, e.clientX, e.clientY, TAP_REACH)];
+		if (e.detail === 0 || (e.target instanceof Element && e.target.closest('.g-tip'))) return;
+		if (!touch) {
+			// Mouse: the star whose card shows opens, also when the click landed beside it or on a neighbor.
+			const near = starNear(e.clientX, e.clientY, MOUSE_REACH);
+			if (!near || near === starOf(e.target)) return;
+			e.preventDefault();
+			const { ctrlKey, metaKey, shiftKey, altKey } = e;
+			near.dispatchEvent(new MouseEvent('click', { ctrlKey, metaKey, shiftKey, altKey, cancelable: true, view: window }));
+			return;
+		}
+		const star = starNear(e.clientX, e.clientY, TAP_REACH);
 		if (!star) {
 			if (pinned) {
 				e.preventDefault();

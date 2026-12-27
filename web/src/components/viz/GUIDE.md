@@ -144,10 +144,14 @@ Imports use relative paths (`../kit/...`) or the `~/` alias. Templates are impor
 | --- | --- |
 | `kit/ArrayStrip.svelte` | arrays, strings, DP rows: `values` (`null` = not computed yet, a dashed empty cell), `marks`, `indexBase`, `pointers` (lo/mid/hi, l/r; optional `mark`), `bracket` / `brackets` (stacked), `arcs` (curved arrows), `box` (`{ from, to, label?, mark? }`: shaded window / Z-box behind the cells, default mark `range`; a label goes on a bracket above), `offset` (shift right), `empty` (text when no values), `subs`, `title`, `minScale`, `caption` |
 | `kit/TreeView.svelte` | rooted trees and tries: tidy layout, `sub` line, `badge` (lazy tags), `edgeMark`, `edgeLabel`, per-node `width`, dashed `extraEdges` with arrow heads in the mark color, `directed` (`'down'` / `'up'` = child → parent, DSU), `slotGap`, `levelHeight`, `minScale`, `caption` |
-| `kit/GraphView.svelte` | graphs: nodes in [0,1]² (`kit/layout.ts`: `circleLayout`, `layeredLayout`), `directed`, edge `label` (weight, flow/cap), `bend`, or `autoBend` (layout `edgeBends`: split antiparallel pairs, curve around nodes) |
+| `kit/GraphView.svelte` | graphs: nodes in [0,1]² (`kit/layout.ts`: `circleLayout`, `layeredLayout`), `directed`, edge `label` (weight, flow/cap), `bend`, or `autoBend` (layout `edgeBends`: split antiparallel pairs, curve around nodes), `minScale` |
 | `kit/Matrix.svelte` | tables: DP tables, Gaussian elimination, profile masks: `rowHeaders`, `colHeaders`, cell/row/col marks, `separatorBefore`, `overlay` snippet (gets `MatrixGeometry`: `x(c)`, `y(r)`, cell size), `minScale`, `caption` |
 | `kit/Panels.svelte` | side panels of an engine (queue, stack, pq, array, table, forest, chips, text) |
 | `kit/Legend.svelte` | always put one under the visual listing the marks it uses |
+
+On a phone these pictures never shrink below 0.85 of their drawn size (`kit/fit.ts`): a wider one scrolls sideways inside
+its figure, never the page. `minScale` raises or lowers that floor; `0` turns it off (the parent then scrolls).
+In a bespoke SVG use `style={svgFit(width)}` inside a `cpv-scroll` box, and text of 12 px or more.
 
 `minScale` (e.g. `0.8`): below that scale the drawing scrolls sideways instead of shrinking, so 11+ cells
 stay readable at 390 px. `caption`: HTML text under the drawing (wraps; never clipped like an SVG title).
@@ -196,6 +200,7 @@ Run: `npx vitest run src/components/viz/<name>` and `npx svelte-check --threshol
 - [ ] Dark and light screenshots look clean at 1200 px and 390 px wide; nothing overlaps or is clipped.
 - [ ] Every step's message reads well in English and Vietnamese.
 - [ ] Highlighted code line matches what the picture shows.
-- [ ] Keyboard: ← → Space Home End work (Player handles this; don't steal keys in inputs).
+- [ ] Keyboard: ← → Space Home End work, also after a click on a button (Player handles this; don't steal keys in inputs).
+- [ ] A bespoke `<Player>` with share links passes `shareKey`, so that an opened link scrolls to it (`StepPlayer` does it).
 - [ ] Random input never produces an error or a degenerate picture.
 - [ ] No console errors.

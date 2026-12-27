@@ -5,6 +5,8 @@
 	 * indices and pointers; then an optional trie (kit TreeView), panels, counters and a legend.
 	 * Pure function of its props: renders on the server without JS.
 	 */
+	import { svgFit } from '../../kit/fit';
+	import '../../kit/kit.css';
 	import Legend from '../../kit/Legend.svelte';
 	import Panels from '../../kit/Panels.svelte';
 	import Stats from '../../kit/Stats.svelte';
@@ -57,7 +59,7 @@
 			<svg
 				class="cpv-svg"
 				viewBox={`0 0 ${L.width} ${L.height}`}
-				style={`max-width:${L.width}px;min-width:${Math.ceil(L.width * minScale)}px`}
+				style={svgFit(L.width, minScale)}
 				role="img"
 				aria-label={`${t.figure}. ${aria}`}
 			>
@@ -142,8 +144,8 @@
 
 	{#if frame.trie}
 		<div class="cpv-scroll" use:scrollRegion>
-			<div class="str-trie" style={`min-width:${Math.ceil(trieWidth * minScale)}px;max-width:${Math.max(trieWidth, 160)}px`}>
-				<TreeView title={frame.trie.title ?? t.trie} nodes={frame.trie.nodes} levelHeight={64} />
+			<div class="str-trie cpv-fitbox" style={svgFit(trieWidth, minScale, Math.max(trieWidth, 160))}>
+				<TreeView title={frame.trie.title ?? t.trie} nodes={frame.trie.nodes} levelHeight={64} minScale={0} />
 			</div>
 		</div>
 	{/if}
@@ -165,7 +167,7 @@
 		filter: none;
 	}
 	.str-idx {
-		font-size: 9.5px;
+		font-size: 12px;
 	}
 	/* the mark's color (theme.css --cp-mark-color) for box tint, brackets, pointers and labels */
 	.str-box rect {

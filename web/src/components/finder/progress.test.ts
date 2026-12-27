@@ -2,7 +2,24 @@ import { describe, expect, it } from 'vitest';
 import repoData from '../../../../data/problem-catalog.json';
 import externalData from '../../../../data/external-problem-catalog.json';
 import { normalizeExternal, normalizeRepo, type ExternalRow, type RepoRow } from './finder';
-import { LEARNED_KEY, LOG_KEY, buildUrlIndex, canonicalUrl, externalId, pageKey, parseLog, problemIds, repoId, setDone } from './progress';
+import {
+	LEARNED_KEY,
+	LOG_KEY,
+	buildUrlIndex,
+	canonicalUrl,
+	externalId,
+	mergeLearned,
+	mergeLog,
+	pageKey,
+	parseLearned,
+	parseLog,
+	parseProgressFile,
+	problemIds,
+	progressFile,
+	repoId,
+	setDone,
+} from './progress';
+import { doneIds } from './url-index';
 
 const repo = repoData as RepoRow[];
 const external = externalData as ExternalRow[];
@@ -71,5 +88,46 @@ describe('pageKey', () => {
 		expect(pageKey('/competitive-programming-cpp/vi/topics/data-structures/dsu/', '/competitive-programming-cpp/')).toBe('topics/data-structures/dsu');
 		expect(pageKey('/competitive-programming-cpp/topics/graphs/lca/', '/competitive-programming-cpp')).toBe('topics/graphs/lca');
 		expect(pageKey('/competitive-programming-cpp/video/', '/competitive-programming-cpp/')).toBe('video');
+	});
+});
+
+describe('doneIds', () => {
+	it('gives a ladder entry that links to a repo note the ids of the note', () => {
+		const url = '../../../practice/ladders/advanced/quantum-algorithms/deutschjozsa/';
+		const ids = doneIds(url, 'topics/advanced/quantum-algorithms')!;
+		expect(ids[0]).toBe('r:DEUTSCHJOZSA');
+		expect(ids.at(-1)).toBe(`u:${url}`); // marks saved before
+		expect(doneIds(url, 'vi/topics/advanced/quantum-algorithms')).toEqual(ids);
+	});
+	it('keeps the ids of a judge link, plus its u: id', () => {
+		const url = 'https://cses.fi/problemset/task/1144';
+		const ids = doneIds(url, 'topics/data-structures/fenwick-tree')!;
+		expect(ids).toEqual([...problemIds(url, buildUrlIndex(repo, external)), `u:${url}`]);
+		expect(doneIds('https://example.com/none', 'topics/graphs/lca')).toBeUndefined();
+	});
+});
+
+describe('progress file', () => {
+	const log = { 'r:A': 'solved', 'x:a|b|c': 'todo' } as const;
+	const learned = { 'topics/graphs/lca': '2026-12-01' };
+	it('round-trips both logs in their stored form', () => {
+		const text = progressFile(log, learned, '2026-12-27');
+		expect(parseProgressFile(text)).toEqual({ log, learned });
+		expect(JSON.parse(text)[LOG_KEY]).toEqual(log);
+	});
+	it('refuses other files and drops bad entries', () => {
+		for (const text of ['', 'x', 'null', '[]', '{}', '{"version":1}']) expect(parseProgressFile(text)).toBeUndefined();
+		const text = JSON.stringify({ version: 1, [LOG_KEY]: { a: 'solved', b: 'hacked', c: 1 }, [LEARNED_KEY]: { p: '2026-12-01', q: 5 } });
+		expect(parseProgressFile(text)).toEqual({ log: { a: 'solved' }, learned: { p: '2026-12-01' } });
+	});
+	it('merges without losing a mark', () => {
+		expect(mergeLog({ a: 'reviewed', b: 'todo', c: 'solved' }, { a: 'solved', b: 'attempted', d: 'todo' })).toEqual({
+			a: 'reviewed',
+			b: 'attempted',
+			c: 'solved',
+			d: 'todo',
+		});
+		expect(mergeLearned({ p: '2026-12-05', q: '2026-12-01' }, { p: '2026-12-02', r: '2026-12-03' })).toEqual({ p: '2026-12-02', q: '2026-12-01', r: '2026-12-03' });
+		expect(parseLearned('junk')).toEqual({});
 	});
 });

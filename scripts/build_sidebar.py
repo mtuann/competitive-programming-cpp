@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Generate the "Learn" group and the Build Kit notebook groups of web/src/sidebar.json.
+"""Generate the "Learn" group and the Reference notebook groups of web/src/sidebar.json.
 
-Everything else in sidebar.json (Start Here, Practice, the first links of Build Kit, About And Contribute) is
+Everything else in sidebar.json (Start Here, Practice, the first links of Reference, About And Contribute) is
 edited by hand. This script rewrites:
 
 1. the "Learn" group: the "Learning Areas" link, then one collapsed group per sidebar group with
@@ -23,7 +23,7 @@ Learning order is the order of the homepage algorithm map (web/src/components/ov
 web/src/lib/levels.json `learningOrder` list first, then the shorter prerequisite chain, then the route.
 A new topic page therefore lands in the right place as soon as it has `level` and `prerequisites`.
 
-2. the "Cheatsheets" and "Workflows" groups inside "Build Kit", from the files in web/src/content/docs/notebook/:
+2. the "Cheatsheets" and "Workflows" groups inside "Reference", from the files in web/src/content/docs/notebook/:
 `*-cheatsheet` pages are cheatsheets, other pages that are not `*-hot-sheet` are workflows (hot sheets are listed
 on the Notebook page only). Order: web/src/lib/notebook-order.json, then alphabetically. The Notebook page
 (components/buildkit/NotebookList.astro) uses the same rule.
@@ -47,7 +47,7 @@ from lint_topics import DOCS, LEVELS_JSON, front_matter, load_topics, prerequisi
 ROOT = Path(__file__).resolve().parents[1]
 SIDEBAR = ROOT / "web" / "src" / "sidebar.json"
 LEARN = "Learn"
-BUILD_KIT = "Build Kit"
+REFERENCE = "Reference"
 NOTEBOOK_ORDER = ROOT / "web" / "src" / "lib" / "notebook-order.json"
 NOTEBOOK_GROUPS = (("cheatsheet", "Cheatsheets"), ("workflow", "Workflows"))
 FURTHER = "Further (Level 4)"
@@ -280,8 +280,8 @@ def notebook_groups() -> list[dict]:
 
 
 def update_build_kit(sidebar: list) -> None:
-    """Replace the generated notebook groups of the Build Kit group; its other (hand-edited) links stay."""
-    group = next((g for g in sidebar if g.get("label") == BUILD_KIT), None)
+    """Replace the generated notebook groups of the Reference group; its other (hand-edited) links stay."""
+    group = next((g for g in sidebar if g.get("label") == REFERENCE), None)
     if group is None:
         return
     labels = {label for _, label in NOTEBOOK_GROUPS}

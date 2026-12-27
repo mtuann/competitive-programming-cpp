@@ -53,6 +53,10 @@
 	let word = $state(EXAMPLE_TEXT);
 	let regexInput = $state(EXAMPLE_REGEX);
 	let wordInput = $state(EXAMPLE_TEXT);
+	const ERROR: Record<Lang, string> = {
+		en: 'The regex must be well formed (brackets closed, no empty part) with at most 14 characters from a–z . | * + ? ( ), for example (a|b)*abb; the text has at most 12 letters a–z.',
+		vi: 'Biểu thức phải đúng cú pháp (ngoặc đóng đủ, không có phần rỗng), tối đa 14 ký tự trong a–z . | * + ? ( ), ví dụ (a|b)*abb; văn bản có tối đa 12 chữ a–z.',
+	};
 	let inputError = $state(false);
 	let startIndex = $state(0);
 	let currentIndex = 0;
@@ -168,7 +172,7 @@
 	}
 </script>
 
-<Player {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
 	{#snippet controls()}
 		<label class="cpv-field">
 			<span>{text.regex}</span>
@@ -184,7 +188,7 @@
 			<button type="button" onclick={example}>{labels.example}</button>
 			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
-		{#if inputError}<p class="cpv-error">{labels.invalidInput}</p>{/if}
+		{#if inputError}<p class="cpv-error" role="alert">{ERROR[lang]}</p>{/if}
 	{/snippet}
 
 	{#snippet visual(s: RxState)}

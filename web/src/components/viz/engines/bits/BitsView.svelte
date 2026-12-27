@@ -3,6 +3,9 @@
 	 * Draws one BitsState: bit columns (highest bit on the left), one row per number, optional extra cells
 	 * and an optional array strip. Pure render: works server-side without client:*.
 	 */
+	import { scrollRegion } from '../../kit/scroll-region';
+	import { svgFit } from '../../kit/fit';
+	import '../../kit/kit.css';
 	import ArrayStrip from '../../kit/ArrayStrip.svelte';
 	import type { Lang } from '../../kit/types';
 	import { bitsText } from './labels';
@@ -22,7 +25,7 @@
 	const RG = 7;
 	const showWeights = $derived(s.weights !== false && s.width <= 10);
 	const titleH = $derived(s.title ? 20 : 0);
-	const headH = $derived(showWeights ? 30 : 17);
+	const headH = $derived(showWeights ? 33 : 17);
 	const labelW = $derived(14 + Math.max(2, ...s.rows.map((r) => r.label.length)) * 7.4);
 	const notes = $derived(s.rows.map((r) => (r.note === undefined ? String(r.value) : String(r.note))));
 	const hasNotes = $derived(notes.some((n) => n !== ''));
@@ -43,14 +46,15 @@
 </script>
 
 <div class="bits">
-	<svg class="cpv-svg" viewBox={`0 0 ${width} ${height}`} style={`max-width:${width}px`} role="img" aria-label={label ?? s.title ?? text.table}>
+	<div class="cpv-scroll cpv-fit" use:scrollRegion>
+	<svg class="cpv-svg" viewBox={`0 0 ${width} ${height}`} style={svgFit(width)} role="img" aria-label={label ?? s.title ?? text.table}>
 		{#if s.title}<text class="cpv-title" x="1" y="12">{s.title}</text>{/if}
 		<!-- bit-position header: index i, and 2^i -->
 		<text class="cpv-sub" x={labelW - 8} y={titleH + 12} text-anchor="end">{text.bit}</text>
 		{#each positions as i (i)}
 			<text class="cpv-sub" x={colX(i) + BW / 2} y={titleH + 12} text-anchor="middle">{i}</text>
 			{#if showWeights}
-				<text class="cpv-sub weight" x={colX(i) + BW / 2} y={titleH + 24} text-anchor="middle">{2 ** i}</text>
+				<text class="cpv-sub weight" x={colX(i) + BW / 2} y={titleH + 27} text-anchor="middle">{2 ** i}</text>
 			{/if}
 		{/each}
 		{#if s.cellHeaders}
@@ -98,6 +102,7 @@
 			</g>
 		{/each}
 	</svg>
+	</div>
 	{#if s.strip && s.strip.values.length}
 		<ArrayStrip title={s.strip.title} values={s.strip.values} marks={s.strip.marks ?? {}} subs={s.strip.subs} indexBase={null} />
 	{/if}

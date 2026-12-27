@@ -1,5 +1,7 @@
 <script lang="ts">
 	/** Draws one SkipFrame: the towers (level 0 at the bottom) with their forward links, update[] as chips, a legend. */
+	import { svgFit } from '../kit/fit';
+	import '../kit/kit.css';
 	import ArrowMarkers from '../kit/ArrowMarkers.svelte';
 	import { arrowUrl } from '../kit/arrows';
 	import Chips from '../kit/Chips.svelte';
@@ -29,7 +31,7 @@
 		const m = cellMark(a.from, a.level);
 		return m === 'visited' ? 'visited' : undefined;
 	};
-	const svgStyle = $derived(`max-width:${width}px;min-width:${Math.ceil(width * minScale)}px`);
+	const svgStyle = $derived(svgFit(width, minScale));
 </script>
 
 <div class="cpv-stack">

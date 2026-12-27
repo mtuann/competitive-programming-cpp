@@ -4,6 +4,8 @@
 	import type { Mark } from './marks';
 	import { layoutTree, layoutTreeSized } from './layout';
 	import { scrollRegion } from './scroll-region';
+	import { svgFit } from './fit';
+	import './kit.css';
 
 	interface TreeNode {
 		id: string | number;
@@ -85,7 +87,7 @@
 	const height = $derived(titleH + badgeH + depth * levelHeight + NH + 4);
 	const px = (id: string | number) => centers.get(id)?.x ?? 1 + NW / 2;
 	const py = (id: string | number) => titleH + badgeH + 1 + (centers.get(id)?.depth ?? 0) * levelHeight;
-	const svgStyle = $derived(`max-width:${width}px${minScale ? `;min-width:${Math.ceil(width * minScale)}px` : ''}`);
+	const svgStyle = $derived(svgFit(width, minScale));
 	const hasParent = (n: TreeNode) => n.parent !== undefined && n.parent !== null && byId.has(n.parent);
 
 	/** Tree edge parent -> child; with `dir` it stops HEAD short of the node the arrow points at. */
@@ -168,10 +170,10 @@
 {/snippet}
 
 {#snippet body()}
-	{#if minScale}
-		<div class="cpv-scroll" use:scrollRegion>{@render drawing()}</div>
-	{:else}
+	{#if minScale === 0}
 		{@render drawing()}
+	{:else}
+		<div class="cpv-scroll" class:cpv-fit={!minScale} use:scrollRegion>{@render drawing()}</div>
 	{/if}
 {/snippet}
 

@@ -29,12 +29,19 @@ export interface Strings {
 	sizeAll: string;
 	sizeN: string;
 	matching: string;
+	matchingOne: string;
 	showing: string;
 	showMore: string;
 	clear: string;
 	shuffle: string;
 	/** Hint under the "nothing matches" empty state (the title comes from EmptyState). */
 	empty: string;
+	/** Hint under an own list (a status filter) with nothing in it yet. */
+	emptyList: Record<Status | 'logged', string>;
+	showAll: string;
+	/** Link next to the counters, to the progress block of the page (heading "Your Status"). */
+	progressLink: string;
+	progressHref: string;
 	loading: string;
 	error: string;
 	links: Record<LinkKey, string>;
@@ -92,8 +99,8 @@ const en: Strings = {
 	sort: 'Sort',
 	size: 'Per session',
 	all: 'All',
-	kinds: { repo: 'Repo notes (with solution)', external: 'External practice', contest: 'Official contest tasks' },
-	kindsOne: { repo: 'Repo note', external: 'External', contest: 'Official contest' },
+	kinds: { repo: 'Solved notes (with solution)', external: 'External practice', contest: 'Official contest tasks' },
+	kindsOne: { repo: 'Solved note', external: 'External', contest: 'Official contest' },
 	statusFilter: { new: 'Not marked yet', logged: 'Anything I marked' },
 	statuses: { todo: 'To do', attempted: 'Attempted', solved: 'Solved', reviewed: 'Reviewed' },
 	mark: 'Mark…',
@@ -102,11 +109,22 @@ const en: Strings = {
 	sizeAll: 'All',
 	sizeN: '{n} problems',
 	matching: '{m} matching problems',
+	matchingOne: '1 matching problem',
 	showing: 'showing {n}',
 	showMore: 'Show {k} more',
 	clear: 'Clear filters',
 	shuffle: 'Shuffle',
 	empty: 'Remove one filter, or search with fewer words.',
+	emptyList: {
+		todo: "Choose 'To do' on a problem you want to solve, and it waits here.",
+		attempted: "Choose 'Attempted' on a problem you started, and it waits here.",
+		solved: "Tick Done on a topic page or choose 'Solved' here; solved problems come back here for a second look.",
+		reviewed: "Choose 'Reviewed' after you solve a problem for the second time, and it is kept here.",
+		logged: "Tick Done on a topic page or choose a status here, and the problem shows up in this list.",
+	},
+	showAll: 'Show all problems',
+	progressLink: 'My progress',
+	progressHref: '#your-status',
 	loading: 'Loading problems…',
 	error: 'Could not load the problem catalog.',
 	links: {
@@ -133,7 +151,7 @@ const en: Strings = {
 	contestError: 'Could not load the official contest tasks; the other problems are shown.',
 	topicCard: {
 		label: 'Topic',
-		counts: '{r} repo notes · {x} external problems',
+		counts: '{r} solved notes · {x} external problems',
 		microtopics: 'Microtopics',
 		more: 'Sources and related pages ({n})',
 		learning: 'Learning sources',
@@ -150,11 +168,11 @@ const en: Strings = {
 		graphs: 'Graphs',
 		dp: 'Dynamic programming',
 		math: 'Math',
-		combinatorics: 'Combinatorics',
+		combinatorics: 'Combinatorics (in Math)',
 		strings: 'Strings',
 		geometry: 'Geometry',
 		greedy: 'Greedy',
-		advanced: 'Advanced',
+		advanced: 'Advanced (Contest Techniques, Theory And Breadth)',
 	},
 	difficulties: {
 		easy: 'Easy',
@@ -208,8 +226,8 @@ const vi: Strings = {
 	sort: 'Sắp xếp',
 	size: 'Số bài mỗi lượt',
 	all: 'Tất cả',
-	kinds: { repo: 'Bài ghi chú (có lời giải)', external: 'Bài luyện thêm', contest: 'Bài từ kỳ thi chính thức' },
-	kindsOne: { repo: 'Bài ghi chú', external: 'Luyện thêm', contest: 'Kỳ thi chính thức' },
+	kinds: { repo: 'Ghi chú lời giải', external: 'Bài luyện thêm', contest: 'Bài từ kỳ thi chính thức' },
+	kindsOne: { repo: 'Ghi chú lời giải', external: 'Luyện thêm', contest: 'Kỳ thi chính thức' },
 	statusFilter: { new: 'Chưa đánh dấu', logged: 'Đã đánh dấu (mọi loại)' },
 	statuses: { todo: 'Cần làm', attempted: 'Đang làm', solved: 'Đã giải', reviewed: 'Đã ôn' },
 	mark: 'Đánh dấu…',
@@ -218,11 +236,22 @@ const vi: Strings = {
 	sizeAll: 'Tất cả',
 	sizeN: '{n} bài',
 	matching: '{m} bài phù hợp',
+	matchingOne: '1 bài phù hợp',
 	showing: 'đang hiện {n}',
 	showMore: 'Xem thêm {k} bài',
 	clear: 'Xóa bộ lọc',
 	shuffle: 'Xáo lại',
 	empty: 'Bạn bỏ bớt một bộ lọc, hoặc tìm với ít từ hơn.',
+	emptyList: {
+		todo: 'Bạn chọn "Cần làm" ở một bài muốn giải, bài đó sẽ chờ bạn ở đây.',
+		attempted: 'Bạn chọn "Đang làm" ở một bài đã bắt đầu, bài đó sẽ chờ bạn ở đây.',
+		solved: 'Bạn tích ô "Đã làm" ở trang chủ đề hoặc chọn "Đã giải" ở đây; bài đã giải sẽ nằm trong danh sách này để bạn ôn lại.',
+		reviewed: 'Bạn chọn "Đã ôn" sau khi giải lại một bài, bài đó sẽ được giữ ở đây.',
+		logged: 'Bạn tích ô "Đã làm" ở trang chủ đề hoặc chọn một trạng thái ở đây, bài đó sẽ hiện trong danh sách này.',
+	},
+	showAll: 'Hiện mọi bài',
+	progressLink: 'Tiến độ của tôi',
+	progressHref: '#trạng-thái-của-bạn',
 	loading: 'Đang tải danh sách bài…',
 	error: 'Không tải được danh sách bài.',
 	links: {
@@ -249,7 +278,7 @@ const vi: Strings = {
 	contestError: 'Không tải được các bài từ kỳ thi chính thức; các bài khác vẫn hiện bình thường.',
 	topicCard: {
 		label: 'Chủ đề',
-		counts: '{r} bài ghi chú · {x} bài luyện thêm',
+		counts: '{r} ghi chú lời giải · {x} bài luyện thêm',
 		microtopics: 'Ý nhỏ trong chủ đề',
 		more: 'Nguồn tham khảo và trang liên quan ({n})',
 		learning: 'Nguồn để học',
@@ -266,17 +295,17 @@ const vi: Strings = {
 		graphs: 'Đồ thị',
 		dp: 'Quy hoạch động',
 		math: 'Toán',
-		combinatorics: 'Tổ hợp',
+		combinatorics: 'Tổ hợp (trong Toán)',
 		strings: 'Xâu',
 		geometry: 'Hình học',
 		greedy: 'Tham lam',
-		advanced: 'Nâng cao',
+		advanced: 'Nâng cao (Kỹ thuật thi đấu, Lý thuyết và mở rộng)',
 	},
 	difficulties: {
 		easy: 'Dễ',
-		'easy-medium': 'Dễ–Vừa',
-		medium: 'Vừa',
-		'medium-hard': 'Vừa–Khó',
+		'easy-medium': 'Dễ–Trung bình',
+		medium: 'Trung bình',
+		'medium-hard': 'Trung bình–Khó',
 		hard: 'Khó',
 		'very-hard': 'Rất khó',
 		theory: 'Lý thuyết',

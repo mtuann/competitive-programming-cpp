@@ -33,7 +33,7 @@ TAG_TO_TOPIC = {
     "Bitmasks": "foundations/bit-tricks",
     "Bitwise": "foundations/bit-tricks",
     "Combinatorics": "combinatorics/counting-basics",
-    "Complete Search": "foundations/recursion-backtracking",
+    "Complete Search": "foundations/simulation-complete-search",
     "Connected Components": "graphs/bfs-dfs",
     "Constructive": "advanced/constructive",
     "Convex": "geometry/convex-hull",

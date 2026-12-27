@@ -4,6 +4,7 @@
  * on topic pages. Topics on a problem always carry their source; see the rules on contests/ (the hub page).
  */
 import usaco from '../../../data/usaco-index.json';
+import topicResources from '../../../data/topic-resources.json';
 
 export type Lang = 'en' | 'vi';
 
@@ -232,6 +233,8 @@ export const USACO_SERIES = {
 
 /** One row of the "From official contests" block on a topic page. */
 export interface ContestRef {
+	/** Task id inside its archive (USACO: the cpid). */
+	id: string;
 	series: string;
 	short: string;
 	page: string;
@@ -249,7 +252,9 @@ export function contestRefsByTopic(): Map<string, ContestRef[]> {
 	const map = new Map<string, ContestRef[]>();
 	const add = (slug: string, ref: ContestRef) => {
 		const list = map.get(slug) ?? [];
-		if (!list.some((r) => r.series === ref.series && r.name === ref.name && r.year === ref.year)) list.push(ref);
+		// A USACO problem set in two divisions counts once; an archive task counts once per id, as in the Problem Finder.
+		const same = (r: ContestRef) => r.series === ref.series && (r.id === ref.id || (ref.series === 'usaco' && r.name === ref.name && r.year === ref.year));
+		if (!list.some(same)) list.push(ref);
 		map.set(slug, list);
 	};
 	for (const s of SERIES) {
@@ -262,7 +267,7 @@ export function contestRefsByTopic(): Map<string, ContestRef[]> {
 			const round = ed && (ed.rounds.length > 1 || ed.section) ? ` ${ed.rounds.find((r) => r.id === p.round)!.label}` : '';
 			const label = `${ed?.short ?? s.short} ${ed?.season ?? p.year}${round}`;
 			for (const t of p.topics)
-				add(t.slug, { series: s.key, short: s.short, page: s.page, year: p.year, label, name: p.name, url: p.links.judge ?? p.links.statement, source: t.source });
+				add(t.slug, { id: p.id, series: s.key, short: s.short, page: s.page, year: p.year, label, name: p.name, url: p.links.judge ?? p.links.statement, source: t.source });
 		}
 	}
 	type UsacoProblem = { cpid: number; name: string; division: string; year: number; contest: string; topics: string[] };
@@ -270,6 +275,7 @@ export function contestRefsByTopic(): Map<string, ContestRef[]> {
 	for (const p of (usaco as { contests: { problems: UsacoProblem[] } }).contests.problems)
 		for (const slug of p.topics)
 			add(slug, {
+				id: String(p.cpid),
 				series: 'usaco',
 				short: 'USACO',
 				page: USACO_SERIES.page,
@@ -282,6 +288,25 @@ export function contestRefsByTopic(): Map<string, ContestRef[]> {
 	for (const list of map.values()) list.sort((a, b) => b.year - a.year || a.series.localeCompare(b.series));
 	reverse = map;
 	return map;
+}
+
+/** The "From official contests" block of a topic page: its anchor and its title. */
+export const CONTEST_BLOCK = {
+	id: 'contest-links-title',
+	title: { en: 'From Official Contests', vi: 'Bài từ các kỳ thi chính thức' },
+};
+
+/** The topic slug (data/topic-resources.json) of a topic page id, EN or VI. */
+export function topicSlugOfPage(id: string): string | undefined {
+	const route = id.replace(/^vi\//, '').replace(/\/$/, '');
+	if (!route.startsWith('topics/')) return undefined;
+	return Object.entries(topicResources as Record<string, { topic_path: string }>).find(([, r]) => r.topic_path === route)?.[0];
+}
+
+/** Contest problems of a topic page (EN or VI id), newest first; [] for any other page. */
+export function contestRefsOfPage(id: string): ContestRef[] {
+	const slug = topicSlugOfPage(id);
+	return (slug && contestRefsByTopic().get(slug)) || [];
 }
 
 /** Problems of a series with at least one topic. */

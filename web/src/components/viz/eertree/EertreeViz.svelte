@@ -45,6 +45,10 @@
 
 	let word = $state(EXAMPLE_STRING);
 	let wordInput = $state(EXAMPLE_STRING);
+	const ERROR: Record<Lang, string> = {
+		en: 'The string must have 1 to 10 letters a–z, for example abaabab.',
+		vi: 'Xâu phải có 1 đến 10 chữ a–z, ví dụ abaabab.',
+	};
 	let inputError = $state(false);
 	let startIndex = $state(0);
 	let currentIndex = 0;
@@ -197,7 +201,7 @@
 	}
 </script>
 
-<Player {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
 	{#snippet controls()}
 		<label class="cpv-field">
 			<span>{text.input}</span>
@@ -217,7 +221,7 @@
 				{/each}
 			</div>
 		</div>
-		{#if inputError}<p class="cpv-error">{labels.invalidInput}</p>{/if}
+		{#if inputError}<p class="cpv-error" role="alert">{ERROR[lang]}</p>{/if}
 	{/snippet}
 
 	{#snippet visual(s: EerState)}

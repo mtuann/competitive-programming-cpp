@@ -45,6 +45,10 @@
 
 	let net = $state<Network>(parseNetwork(EXAMPLE)!);
 	let netText = $state(EXAMPLE);
+	const ERROR: Record<Lang, string> = {
+		en: 'Write each edge as from-to:capacity, for example s-a:3. Capacities are 1 to 99; s has an edge out, t has an edge in; no edge twice; up to 8 vertices and 14 edges.',
+		vi: 'Viết mỗi cạnh dạng từ-đến:sức chứa, ví dụ s-a:3. Sức chứa từ 1 đến 99; s có cạnh đi ra, t có cạnh đi vào; không lặp cạnh; tối đa 8 đỉnh và 14 cạnh.',
+	};
 	let inputError = $state(false);
 	let startIndex = $state(0);
 	let currentIndex = 0;
@@ -171,7 +175,7 @@
 	}
 </script>
 
-<Player {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
 	{#snippet controls()}
 		<label class="cpv-field grow">
 			<span>{labels.input} ({text.hint})</span>
@@ -184,7 +188,7 @@
 			<button type="button" onclick={templateExample}>{text.templateExample}</button>
 			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
-		{#if inputError}<p class="cpv-error">{labels.invalidInput}</p>{/if}
+		{#if inputError}<p class="cpv-error" role="alert">{ERROR[lang]}</p>{/if}
 	{/snippet}
 
 	{#snippet visual(s: FlowState)}

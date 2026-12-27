@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { scrollRegion } from '../kit/scroll-region';
+	import { svgFit } from '../kit/fit';
+	import '../kit/kit.css';
 	import { onMount } from 'svelte';
 	import Player from '../kit/Player.svelte';
 	import { playerLabels } from '../kit/labels';
@@ -20,6 +23,10 @@
 
 	let values = $state([...EXAMPLE_VALUES]);
 	let valuesText = $state(EXAMPLE_VALUES.join(', '));
+	const ERROR: Record<Lang, string> = {
+		en: 'Enter 1 to 16 integers from −999 to 999, separated by spaces or commas.',
+		vi: 'Nhập 1 đến 16 số nguyên từ −999 đến 999, cách nhau bởi dấu cách hoặc dấu phẩy.',
+	};
 	let inputError = $state(false);
 	let op = $state<'query' | 'update'>('query');
 	let r = $state(6);
@@ -125,7 +132,7 @@
 	}
 </script>
 
-<Player {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
 	{#snippet controls()}
 		<label class="cpv-field">
 			<span>{text.op}</span>
@@ -168,11 +175,12 @@
 			<button type="button" onclick={example}>{labels.example}</button>
 			<button type="button" onclick={share} title={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
-		{#if inputError}<p class="cpv-error">{labels.invalidInput}</p>{/if}
+		{#if inputError}<p class="cpv-error" role="alert">{ERROR[lang]}</p>{/if}
 	{/snippet}
 
 	{#snippet visual(s: FenwickState)}
-		<svg viewBox={`0 0 ${width} ${height}`} style={`max-width: ${width}px`} role="img" aria-label={text.blocks}>
+		<div class="cpv-scroll cpv-fit" use:scrollRegion>
+		<svg class="cpv-svg" viewBox={`0 0 ${width} ${height}`} style={svgFit(width)} role="img" aria-label={text.blocks}>
 			<text class="label" x={GAP} y={14}>{text.array}</text>
 			{#each Array.from({ length: n }, (_, k) => k + 1) as pos}
 				<g class={`cell ${cellClass(s, pos)}`}>
@@ -202,6 +210,7 @@
 				</g>
 			{/each}
 		</svg>
+		</div>
 		<Legend {lang} items={[{ mark: 'active', label: lang === 'vi' ? 'đang xét' : 'current' }, { mark: 'visited', label: lang === 'vi' ? 'khối đã đi qua' : 'blocks visited' }, { mark: 'range', label: lang === 'vi' ? 'phần đã cộng vào kết quả' : 'covered by the answer' }]} />
 	{/snippet}
 </Player>
@@ -215,7 +224,7 @@
 	}
 	.label {
 		fill: var(--sl-color-gray-2);
-		font-size: 11px;
+		font-size: 12px;
 		font-family: var(--sl-font);
 	}
 	rect {
@@ -231,7 +240,7 @@
 	.index,
 	.tag {
 		fill: var(--sl-color-gray-2);
-		font-size: 10px;
+		font-size: 12px;
 	}
 	.cell.covered rect {
 		fill: var(--cp-viz-range);

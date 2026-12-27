@@ -2,7 +2,8 @@
  * Problem Finder: pure data logic (normalize catalogs, filter, sort, presets, training log, URL state).
  * The Svelte component only renders what these functions return.
  */
-import { externalId, repoId } from './progress';
+import { canonicalUrl, externalId, legacyNoteIds, repoId, stronger } from './progress';
+import { STRINGS } from './strings';
 
 export type Lang = 'en' | 'vi';
 export type Kind = 'repo' | 'external' | 'contest';
@@ -80,6 +81,14 @@ export interface Link {
 
 export interface Item {
 	id: string;
+	/** The problem behind the row: its canonical judge URL, else the row id. Rows with the same key are one problem. */
+	key: string;
+	/** Every id a status of this problem is saved under: all rows with this key, plus the `u:` id of the Done boxes. */
+	ids: string[];
+	/** Ids an older version of the site saved: read, never written. */
+	oldIds: string[];
+	/** Every row of the problem, this one included (buildItems). */
+	rows: Item[];
 	kind: Kind;
 	title: string;
 	area: string;
@@ -98,6 +107,8 @@ export interface Item {
 	tags: string[];
 	href: string;
 	links: Link[];
+	/** Search text: lower case with accents (for words typed with accents), and folded to plain letters. */
+	searchRaw: string;
 	search: string;
 	/** Official contest tasks only: the contest year (season), topic labels parallel to `slugs`, difficulty signal. */
 	year?: number;
@@ -194,21 +205,80 @@ function topicLabel(topic: string | undefined, slug: string): string {
 	return text || slug.split('/').pop() || slug;
 }
 
-function buildSearch(parts: (string | undefined)[]): string {
-	return fold(parts.filter(Boolean).join(' '));
+function buildSearch(parts: (string | undefined)[]): { searchRaw: string; search: string } {
+	const text = parts.filter(Boolean).join(' ');
+	return { searchRaw: text.normalize('NFC').toLowerCase(), search: fold(text) };
+}
+
+/** Judge host → the short names readers type besides the full source name. */
+const JUDGE_SHORT: [RegExp, string][] = [
+	[/(^|\.)codeforces\.com$/, 'CF'],
+	[/(^|\.)atcoder\.jp$/, 'AC'],
+	[/(^|\.)cses\.fi$/, 'CSES'],
+	[/(^|\.)judge\.yosupo\.jp$/, 'Yosupo'],
+	[/(^|\.)leetcode\.com$/, 'LC'],
+	[/(^|\.)oj\.vnoi\.info$/, 'VNOJ'],
+	[/(^|\.)onlinejudge\.org$/, 'UVa'],
+	[/(^|\.)luogu\.com\.cn$/, 'Luogu'],
+	[/(^|\.)hdu\.edu\.cn$/, 'HDU'],
+	[/(^|\.)poj\.org$/, 'POJ'],
+	[/(^|\.)spoj\.com$/, 'SPOJ'],
+];
+
+/** The id of a problem on its judge: ".../task/1646" → "1646", ".../problem/1398/C" → "1398C"; '' when the URL has none. */
+export function judgeId(url: string | undefined): string {
+	let u: URL;
+	try {
+		u = new URL(url ?? '');
+	} catch {
+		return '';
+	}
+	const path = u.pathname.replace(/\/+$/, '');
+	const cf = /\/problemset\/problem\/(\d+)\/(\w+)$/.exec(path) ?? /\/(?:contest|gym)\/(\d+)\/problem\/(\w+)$/.exec(path);
+	if (cf) return cf[1] + cf[2];
+	const uva = /onlinejudge\.org$/.test(u.host) && /\/external\/\d+\/p?(\d+)\.pdf$/.exec(path);
+	if (uva) return uva[1];
+	const param = ['cpid', 'pid', 'num', 'id'].map((k) => u.searchParams.get(k)).find(Boolean);
+	if (param) return param;
+	return /\/(?:problem|problems|problem\/view|task|tasks|p)\/([\w-]+)(?:\/problem)?$/.exec(path)?.[1] ?? '';
+}
+
+/** Search words of a judge link: the id, the short judge name, and both in one word ("CF1398C"). */
+function judgeWords(url: string | undefined): string[] {
+	const id = judgeId(url);
+	if (!id) return [];
+	const host = new URL(url!).host.toLowerCase();
+	const short = JUDGE_SHORT.find(([re]) => re.test(host))?.[1];
+	return short ? [id, short, short + id] : [id];
+}
+
+/** Names of topics and areas in the reader's language when it is not English (page titles, STRINGS areas). */
+export interface Names {
+	titles: Map<string, string>;
+	areas: Record<string, string>;
+}
+
+const areaOf = (slug: string) => slug.split('/')[0];
+const nameWords = (slug: string, names?: Names): (string | undefined)[] => (names ? [names.titles.get(slug), names.areas[areaOf(slug)]] : []);
+
+/** Status ids of a row on its own; buildItems joins the rows of one problem. */
+function identity(id: string, url: string | undefined): Pick<Item, 'id' | 'key' | 'ids' | 'oldIds' | 'rows'> {
+	const key = url ? canonicalUrl(url) : id;
+	return { id, key, ids: url ? [id, `u:${key}`] : [id], oldIds: [], rows: [] };
 }
 
 function link(key: LinkKey, href: string | undefined, external: boolean): Link[] {
 	return href ? [{ key, href, external }] : [];
 }
 
-export function normalizeRepo(row: RepoRow, base: string, lang: Lang): Item {
+export function normalizeRepo(row: RepoRow, base: string, lang: Lang, names?: Names): Item {
 	const slug = row.primary_slug;
 	const note = docHref(row.note_path, base, lang);
 	const source = row.judge ?? '';
-	const topic = topicLabel(row.main_topic, slug);
+	const topic = names?.titles.get(slug) ?? topicLabel(row.main_topic, slug);
 	return {
-		id: repoId(row),
+		...identity(repoId(row), row.judge_url),
+		oldIds: legacyNoteIds(row.note_path),
 		kind: 'repo',
 		title: row.title,
 		area: slug.split('/')[0],
@@ -231,10 +301,12 @@ export function normalizeRepo(row: RepoRow, base: string, lang: Lang): Item {
 			...link('judge', row.judge_url, true),
 			...link('code', row.solution_url, true),
 		],
-		search: buildSearch([
+		...buildSearch([
 			row.title,
 			row.full_title,
 			row.code,
+			...judgeWords(row.judge_url),
+			...[slug, ...(row.topic_tags ?? [])].flatMap((s) => nameWords(s, names)),
 			row.main_topic,
 			slug,
 			source,
@@ -246,18 +318,18 @@ export function normalizeRepo(row: RepoRow, base: string, lang: Lang): Item {
 }
 
 /** External problems link only to their judge; the topic card in the Finder replaces the old topic-map link. */
-export function normalizeExternal(row: ExternalRow): Item {
+export function normalizeExternal(row: ExternalRow, names?: Names): Item {
 	const slug = row.slug;
 	const source = row.source ?? '';
 	const bucket = (row.bucket ?? '').trim().toLowerCase();
 	return {
-		id: externalId(row),
+		...identity(externalId(row), row.url),
 		kind: 'external',
 		title: row.title,
 		area: slug.split('/')[0],
 		slug,
 		slugs: [slug],
-		topic: topicLabel(row.topic, slug),
+		topic: names?.titles.get(slug) ?? topicLabel(row.topic, slug),
 		difficulty: normalizeDifficulty(row.difficulty),
 		source,
 		sourceGroup: sourceGroup(source),
@@ -268,8 +340,10 @@ export function normalizeExternal(row: ExternalRow): Item {
 		vi: row.vi,
 		href: row.url ?? '',
 		links: link('problem', row.url, true),
-		search: buildSearch([
+		...buildSearch([
 			row.title,
+			...judgeWords(row.url),
+			...nameWords(slug, names),
 			row.topic,
 			slug,
 			source,
@@ -392,14 +466,17 @@ function titleCase(slug: string): string {
  * A task without topics gets no area and no topic, so area and topic filters (and the topic queues) never show it;
  * it is still found by name, series, year and source.
  */
-export function normalizeContest(row: ContestRow, base: string, lang: Lang, labels: Map<string, string> = new Map()): Item {
+export function normalizeContest(row: ContestRow, base: string, lang: Lang, labels: Map<string, string> = new Map(), names?: Names): Item {
 	const slug = row.topics[0] ?? '';
 	const topics = row.topics.map((s) => labels.get(s) ?? titleCase(s.split('/').pop() ?? s));
 	const archive = docHref(row.page, base, lang);
 	const round = lang === 'vi' ? row.round.replace(/^Day /, 'Ngày ').replace(/^Round (\d+)$/, 'Vòng loại $1').replace(/^Final$/, 'Chung kết') : row.round;
 	const source = [`${row.contestShort ?? row.short} ${row.year}`, round].filter(Boolean).join(' ');
 	return {
-		id: `c:${row.id}`,
+		// Only a judge link names one problem; a statement PDF often holds the whole set. With a judge link the `u:` id
+		// is the one a Done box can clear, so `c:` marks are then only read.
+		...identity(`c:${row.id}`, row.judge),
+		...(row.judge ? { ids: [`u:${canonicalUrl(row.judge)}`], oldIds: [`c:${row.id}`] } : {}),
 		kind: 'contest',
 		title: row.name,
 		area: slug ? slug.split('/')[0] : '',
@@ -421,8 +498,9 @@ export function normalizeContest(row: ContestRow, base: string, lang: Lang, labe
 			...link('solution', row.solution, true),
 			...link('archive', archive && `${archive}#${row.id}`, false),
 		],
-		search: buildSearch([
+		...buildSearch([
 			row.name,
+			...judgeWords(row.judge),
 			row.short,
 			row.seriesName,
 			String(row.year),
@@ -434,6 +512,7 @@ export function normalizeContest(row: ContestRow, base: string, lang: Lang, labe
 			'official contest',
 			...row.topics,
 			...topics,
+			...row.topics.flatMap((s) => nameWords(s, names)),
 		]),
 		year: row.year,
 		topics,
@@ -441,18 +520,68 @@ export function normalizeContest(row: ContestRow, base: string, lang: Lang, labe
 	};
 }
 
-export function buildItems(repo: RepoRow[], external: ExternalRow[], base: string, lang: Lang, contest: ContestRow[] = []): Item[] {
-	const items = [...repo.map((r) => normalizeRepo(r, base, lang)), ...external.map((r) => normalizeExternal(r))];
+/** `titles` (topic slug → page title in the reader's language) replaces the English topic names on the Vietnamese page. */
+export function buildItems(
+	repo: RepoRow[],
+	external: ExternalRow[],
+	base: string,
+	lang: Lang,
+	contest: ContestRow[] = [],
+	titles?: Map<string, string>,
+): Item[] {
+	const names: Names | undefined = lang === 'en' ? undefined : { titles: titles ?? new Map(), areas: STRINGS[lang].areas };
+	const items = [...repo.map((r) => normalizeRepo(r, base, lang, names)), ...external.map((r) => normalizeExternal(r, names))];
 	// Contest tasks name their topics by the labels the notes and external problems already use.
 	const labels = new Map<string, string>();
 	for (const i of items) if (!labels.has(i.slug)) labels.set(i.slug, i.topic);
-	return [...items, ...contest.map((r) => normalizeContest(r, base, lang, labels))];
+	const all = [...items, ...contest.map((r) => normalizeContest(r, base, lang, labels, names))];
+	// One problem can be a note, a row in several topic pools and a contest task: the rows share one status.
+	const byKey = new Map<string, Item[]>();
+	for (const i of all) {
+		const rows = byKey.get(i.key);
+		if (rows) rows.push(i);
+		else byKey.set(i.key, [i]);
+	}
+	for (const rows of byKey.values()) {
+		const ids = [...new Set(rows.flatMap((i) => i.ids))];
+		const oldIds = rows.flatMap((i) => i.oldIds);
+		for (const i of rows) Object.assign(i, { ids, oldIds, rows });
+	}
+	return all;
+}
+
+/** Topics of a problem over all its rows, the shown row's own first: one crumb each on its card. */
+export function crumbsOf(item: Item): { slug: string; label: string }[] {
+	const out = new Map<string, string>();
+	for (const i of [item, ...item.rows]) {
+		if (i.kind === 'contest') i.slugs.forEach((s, k) => out.has(s) || out.set(s, i.topics?.[k] ?? s));
+		else if (!out.has(i.slug)) out.set(i.slug, i.topic);
+	}
+	return [...out].map(([slug, label]) => ({ slug, label }));
+}
+
+/** Links of a problem over all its rows, the shown row's own first, one per kind and none twice. */
+export function linksOf(item: Item): Link[] {
+	const out: Link[] = [];
+	const same = (a: Link, b: Link) => a.key === b.key || (a.external && b.external && canonicalUrl(a.href) === canonicalUrl(b.href));
+	for (const l of [item, ...item.rows].flatMap((i) => i.links)) if (!out.some((o) => same(o, l))) out.push(l);
+	return out;
 }
 
 // ------------------------------------------------------------------ filter + sort
 
 export function statusOf(item: Item, log: StatusLog): Status | '' {
-	return log[item.id] ?? '';
+	let best: Status | '' = '';
+	for (const list of [item.ids, item.oldIds]) for (const id of list) best = stronger(best, log[id] ?? '');
+	return best;
+}
+
+/** Saves a status for the problem (every row of it); '' clears it. */
+export function markItem(log: StatusLog, item: Item, status: Status | ''): StatusLog {
+	const next = { ...log };
+	for (const id of [...item.ids, ...item.oldIds]) delete next[id];
+	if (status) for (const id of item.ids) next[id] = status;
+	return next;
 }
 
 function matchStatus(filter: StatusFilter, status: Status | ''): boolean {
@@ -473,11 +602,33 @@ export function matches(item: Item, state: FinderState, log: StatusLog, terms = 
 	if (state.bucket && item.bucketGroup !== state.bucket) return false;
 	if (state.year && String(item.year ?? '') !== state.year) return false;
 	if (!matchStatus(state.status, statusOf(item, log))) return false;
-	return terms.every((t) => item.search.includes(t));
+	return terms.every((t) => startsWord(t.exact ? item.searchRaw : item.search, t.text));
 }
 
-export function searchTerms(q: string): string[] {
-	return fold(q).split(/\s+/).filter(Boolean);
+export interface SearchTerm {
+	text: string;
+	/** Typed with accents ("dãy"): matched as typed. Plain letters ("day") match with and without accents. */
+	exact: boolean;
+}
+
+export function searchTerms(q: string): SearchTerm[] {
+	return q
+		.normalize('NFC')
+		.toLowerCase()
+		.split(/\s+/)
+		.filter(Boolean)
+		.map((w) => {
+			const plain = fold(w);
+			return plain === w ? { text: w, exact: false } : { text: w, exact: true };
+		});
+}
+
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+
+/** Is `term` in `text` at the start of a word? "voi" is in "VOI 2022", not in "avoid". */
+function startsWord(text: string, term: string): boolean {
+	for (let i = text.indexOf(term); i !== -1; i = text.indexOf(term, i + 1)) if (i === 0 || !WORD_CHAR.test(text[i - 1])) return true;
+	return false;
 }
 
 function rank(list: readonly string[], value: string): number {
@@ -533,12 +684,26 @@ export function sortItems(items: Item[], state: FinderState, log: StatusLog): It
 
 export function filterAndSort(items: Item[], state: FinderState, log: StatusLog): Item[] {
 	const terms = searchTerms(state.q);
-	return sortItems(
-		items.filter((it) => matches(it, state, log, terms)),
-		state,
-		log,
-	);
+	const find = (list: SearchTerm[]) => items.filter((it) => matches(it, state, log, list));
+	let found = find(terms);
+	// Nothing has the accents as typed: look for the plain letters.
+	if (!found.length && terms.some((t) => t.exact)) found = find(terms.map((t) => ({ text: fold(t.text), exact: false })));
+	return sortItems(onePerProblem(found), state, log);
 }
+
+/** One row per problem: its note when that is in the list, else the row the suggested order puts first. */
+export function onePerProblem(items: Item[]): Item[] {
+	const best = new Map<string, Item>();
+	const better = (a: Item, b: Item) =>
+		Number(b.kind === 'repo') - Number(a.kind === 'repo') || bucketRank(a) - bucketRank(b) || difficultyRank(a.difficulty) - difficultyRank(b.difficulty);
+	for (const it of items) {
+		const old = best.get(it.key);
+		if (!old || better(it, old) < 0) best.set(it.key, it);
+	}
+	return [...best.values()];
+}
+
+export const countProblems = (items: Item[]): number => new Set(items.map((i) => i.key)).size;
 
 export function sizeLimit(size: string, total: number): number {
 	if (size === 'all') return total;
@@ -554,13 +719,18 @@ export interface Option {
 	label: string;
 }
 
-export function countBy<T>(items: T[], key: (item: T) => string): Map<string, number> {
-	const out = new Map<string, number>();
+/** Different problems per value (a problem with several rows of one value counts once, as in the results). */
+export function countBy(items: Item[], values: (item: Item) => string | string[]): Map<string, number> {
+	const keys = new Map<string, Set<string>>();
 	for (const it of items) {
-		const k = key(it);
-		if (k) out.set(k, (out.get(k) ?? 0) + 1);
+		for (const v of [values(it)].flat()) {
+			if (!v) continue;
+			const set = keys.get(v);
+			if (set) set.add(it.key);
+			else keys.set(v, new Set([it.key]));
+		}
 	}
-	return out;
+	return new Map([...keys].map(([v, set]) => [v, set.size]));
 }
 
 export function areaOptions(items: Item[]): Option[] {
@@ -574,14 +744,8 @@ export function areaOptions(items: Item[]): Option[] {
  */
 export function topicOptions(items: Item[], area: string, names: Map<string, string> = new Map()): Option[] {
 	const labels = new Map<string, string>();
-	const counts = new Map<string, number>();
-	for (const i of items) {
-		if (!labels.has(i.slug)) labels.set(i.slug, i.topic);
-		for (const s of i.slugs) {
-			if (area && s.split('/')[0] !== area) continue;
-			counts.set(s, (counts.get(s) ?? 0) + 1);
-		}
-	}
+	for (const i of items) if (!labels.has(i.slug)) labels.set(i.slug, i.topic);
+	const counts = countBy(items, (i) => i.slugs.filter((s) => !area || areaOf(s) === area));
 	return [...counts]
 		.map(([value, count]) => ({ value, count, label: labels.get(value) ?? names.get(value) ?? value.split('/').pop() ?? value }))
 		.sort((a, b) => a.label.localeCompare(b.label));
@@ -676,7 +840,7 @@ export function activePreset(state: FinderState): PresetName | '' {
 
 export function presetCount(name: PresetName, items: Item[], log: StatusLog): number {
 	const state = { ...DEFAULT_STATE, ...PRESET_FILTERS[name] };
-	return items.reduce((n, it) => n + (matches(it, state, log, []) ? 1 : 0), 0);
+	return countProblems(items.filter((it) => matches(it, state, log, [])));
 }
 
 export function activeFilterCount(state: FinderState): number {
@@ -684,13 +848,15 @@ export function activeFilterCount(state: FinderState): number {
 }
 
 /**
- * Which empty state to show when the list has no results: 'empty' when the reader filters by their own marks
- * (To do, Attempted, or anything marked) but has not marked any problem yet, so there is nothing to clear;
- * 'no-results' otherwise (a filter combination matched nothing).
+ * Which empty state to show when the list has no results: 'empty' when the reader opened one of their own lists
+ * (To do, Attempted, Solved, Reviewed, or anything marked) and that list has nothing in it, so there is nothing to
+ * clear; 'no-results' otherwise (a filter combination matched nothing).
  */
 export function emptyKind(state: FinderState, log: StatusLog): 'empty' | 'no-results' {
-	const ownList = state.status === 'todo' || state.status === 'attempted' || state.status === 'logged';
-	return ownList && Object.keys(log).length === 0 ? 'empty' : 'no-results';
+	if (state.status === '' || state.status === 'new') return 'no-results';
+	if (activeFilterCount(state) === 1) return 'empty';
+	const marks = Object.values(log);
+	return (state.status === 'logged' ? marks.length : marks.filter((s) => s === state.status).length) === 0 ? 'empty' : 'no-results';
 }
 
 // ------------------------------------------------------------------ status log
@@ -705,10 +871,16 @@ export function setStatus(log: StatusLog, id: string, status: Status | ''): Stat
 	return next;
 }
 
+/** Problems per status: a problem counts once, whatever its number of rows. */
 export function logCounts(log: StatusLog, items: Item[]): Record<Status, number> {
-	const ids = new Set(items.map((i) => i.id));
 	const out: Record<Status, number> = { todo: 0, attempted: 0, solved: 0, reviewed: 0 };
-	for (const [id, s] of Object.entries(log)) if (ids.has(id)) out[s]++;
+	const seen = new Set<string>();
+	for (const i of items) {
+		if (seen.has(i.key)) continue;
+		seen.add(i.key);
+		const s = statusOf(i, log);
+		if (s) out[s]++;
+	}
 	return out;
 }
 
@@ -734,6 +906,24 @@ export function stateFromParams(params: URLSearchParams): FinderState {
 		size: pick('size', SIZES, '10'),
 		seed: Number.parseInt(params.get('seed') ?? '', 10) || 1,
 	};
+}
+
+/**
+ * Drops the filters of a hand-typed or old link that no option offers, so a wrong value costs one filter and not the
+ * whole list. Difficulty and source also match in another case ("cses" → "CSES"); a topic brings its own area.
+ */
+export function cleanState(state: FinderState, items: Item[]): FinderState {
+	const pick = (value: string, options: Option[]) =>
+		options.find((o) => o.value === value)?.value ?? options.find((o) => o.value.toLowerCase() === value.toLowerCase())?.value ?? '';
+	const out = { ...state };
+	out.topic = pick(state.topic, topicOptions(items, ''));
+	out.area = pick(state.area, areaOptions(items));
+	if (out.topic && out.area) out.area = areaOf(out.topic);
+	out.difficulty = pick(state.difficulty, difficultyOptions(items));
+	out.source = state.source.toLowerCase() === VI_SOURCE ? VI_SOURCE : pick(state.source, sourceOptions(items));
+	out.bucket = state.kind === 'repo' || state.kind === 'contest' ? '' : pick(state.bucket, bucketOptions(items));
+	out.year = state.kind === 'repo' || state.kind === 'external' ? '' : pick(state.year, yearOptions(items));
+	return out;
 }
 
 export function stateToParams(state: FinderState): URLSearchParams {

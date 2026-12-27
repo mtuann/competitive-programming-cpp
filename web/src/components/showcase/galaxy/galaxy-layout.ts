@@ -31,6 +31,8 @@ export interface GalaxyOptions {
 	gap?: number;
 	/** Gap between neighboring sectors (radians). */
 	sectorGap?: number;
+	/** Half of the arc (radians, around north) that the painted name of a level takes on its orbit; stars stay out of it. */
+	labelHalf?: (level: number) => number;
 }
 
 export interface Star extends GalaxyChip {
@@ -82,6 +84,13 @@ export interface GalaxyLayout {
 }
 
 const TAU = Math.PI * 2;
+
+/** Size of the level names (units of the 1000-unit picture): about 12 px in the homepage hero on a laptop. */
+export const ORBIT_FONT = 21;
+/** Height of their capitals. */
+const ORBIT_CAP = ORBIT_FONT * 0.75;
+/** Baseline radius of a level's name. It rises outward; the last one stays inside its orbit, away from the rim. */
+export const orbitLabelRadius = (band: Band, last: boolean): number => (last ? band.outer - ORBIT_CAP - 5 : band.outer - 3.6);
 
 /** Point at radius r and angle a (clockwise from north). */
 export function polar(r: number, a: number): [number, number] {
@@ -185,6 +194,19 @@ export function layoutGalaxy(chips: GalaxyChip[], areaOrder: string[], options: 
 		make(c, r, (i / n) * TAU * 0.92 + 0.15);
 	});
 
+	// Under a level's painted name a star moves off the letters: outward below the next level, inward for the last one.
+	const lastBand = bands[bands.length - 1];
+	const clearOfNames = (band: Band, radius: number, angle: number, size: number): number => {
+		if (!options.labelHalf) return radius;
+		const off = Math.abs(angleDelta(0, angle));
+		const inner = bands[bands.indexOf(band) - 1];
+		const under = (b: Band) => off < options.labelHalf!(b.level) + (size + 3) / b.outer;
+		let r = radius;
+		if (under(inner)) r = Math.max(r, orbitLabelRadius(inner, false) + ORBIT_CAP + size + 3);
+		if (band === lastBand && under(band)) r = Math.min(r, orbitLabelRadius(band, true) - size - 4);
+		return r;
+	};
+
 	for (const band of bands.slice(1)) {
 		// More room on the outer side of each band: the orbit label runs there.
 		const lo = band.inner + Math.min(12, bandWidth * 0.14);
@@ -217,7 +239,8 @@ export function layoutGalaxy(chips: GalaxyChip[], areaOrder: string[], options: 
 				order.forEach(({ c }, i) => {
 					const jitterA = (hash01(c.id) - 0.5) * slot * 0.35;
 					const jitterR = (hash01(`${c.id}#r`) - 0.5) * 8 + (crowded ? (i % 2 ? 1 : -1) * Math.min(10, (hi - lo) / 6) : 0);
-					make(c, Math.min(Math.max(r + jitterR, lo - 4), hi + 3), sector.start + inset + (i + 0.5) * slot + jitterA);
+					const angle = sector.start + inset + (i + 0.5) * slot + jitterA;
+					make(c, clearOfNames(band, Math.min(Math.max(r + jitterR, lo - 4), hi + 3), angle, starSize(c.dependents.length)), angle);
 				});
 			}
 		}

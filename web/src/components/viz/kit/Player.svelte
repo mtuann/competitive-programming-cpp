@@ -1,9 +1,12 @@
 <script lang="ts" generics="S">
 	import type { Snippet } from 'svelte';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { format, type Step } from './types';
 	import type { PlayerLabels } from './labels';
 	import { scrollRegion } from './scroll-region';
+	import { playerKey } from './player-keys';
+	import { ICONS } from '../../icons/paths';
+	import './kit.css';
 
 	interface Props {
 		steps: Step<S>[];
@@ -25,9 +28,14 @@
 		 * available when `controls` are hidden). Resolve to true when the link was copied.
 		 */
 		onshare?: () => boolean | Promise<boolean>;
+		/**
+		 * Key of this visualizer's share links (`#<shareKey>=...`). It is in the server HTML, so that opening such a
+		 * link can scroll to the player before it hydrates (share-scroll.ts).
+		 */
+		shareKey?: string;
 	}
 
-	let { steps, code, messages, labels, visual, controls, initialIndex = 0, onindex, onshare }: Props = $props();
+	let { steps, code, messages, labels, visual, controls, initialIndex = 0, onindex, onshare, shareKey }: Props = $props();
 
 	let copied = $state(false);
 	async function share() {
@@ -63,6 +71,38 @@
 		ro.observe(box);
 		if (box.firstElementChild) ro.observe(box.firstElementChild);
 		update();
+		return () => ro.disconnect();
+	});
+
+	/**
+	 * Accessible name: "Visualizer 2: Dijkstra", number and nearest heading above, so that the players of one page
+	 * can be told apart (they are all tab stops). The server HTML has the plain word.
+	 */
+	let root: HTMLElement | undefined = $state();
+	let name = $state('');
+	onMount(() => {
+		if (!root) return;
+		const n = [...document.querySelectorAll('.player')].indexOf(root) + 1;
+		const heading = [...document.querySelectorAll('main :is(h1, h2, h3, h4)')]
+			.filter((h) => h.compareDocumentPosition(root!) & Node.DOCUMENT_POSITION_FOLLOWING)
+			.at(-1)
+			?.textContent?.trim();
+		name = `${labels.visualizer} ${n}${heading ? `: ${heading}` : ''}`;
+	});
+
+	/** On a phone a long caption scrolls inside the docked bar: a tab stop while it does, and each step starts at its top. */
+	let captionBox: HTMLElement | undefined = $state();
+	let captionScrolls = $state(false);
+	$effect(() => {
+		void caption;
+		const box = captionBox;
+		if (!box) return;
+		box.scrollTop = 0;
+		const update = () => (captionScrolls = box.scrollHeight > box.clientHeight + 1);
+		update();
+		if (typeof ResizeObserver !== 'function') return;
+		const ro = new ResizeObserver(update);
+		ro.observe(box);
 		return () => ro.disconnect();
 	});
 
@@ -128,10 +168,7 @@
 		}
 	}
 	function onkey(event: KeyboardEvent) {
-		const target = event.target as HTMLElement;
-		// Keys typed in the scrolling code panel or a scrolling drawing scroll it (arrows, Space, Home/End)
-		// instead of stepping.
-		if (target.closest('input, select, textarea, button, pre.code, .cpv-scroll[tabindex]')) return;
+		if (!playerKey(event)) return; // the focused control needs this key itself
 		const actions: Record<string, () => void> = {
 			ArrowRight: () => go(index + 1),
 			ArrowLeft: () => go(index - 1),
@@ -151,7 +188,16 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-<div class="player" tabindex="0" role="group" aria-roledescription="algorithm visualizer" onkeydown={onkey}>
+<div
+	class="player"
+	bind:this={root}
+	data-cpv-key={shareKey}
+	tabindex="0"
+	role="group"
+	aria-roledescription={labels.roleDescription}
+	aria-label={name || labels.visualizer}
+	onkeydown={onkey}
+>
 	{#if controls}
 		<div class="controls">{@render controls()}</div>
 	{/if}
@@ -161,37 +207,52 @@
 		{#if step}{@render visual(step.state, step)}{/if}
 	</div>
 
-	<p class="caption" aria-live="polite">{caption}</p>
-
-	<div class="transport">
-		<button type="button" onclick={() => { stop(); go(0); }} aria-label={labels.reset} title={labels.reset}>⏮</button>
-		<button type="button" onclick={() => { stop(); go(index - 1); }} disabled={index === 0} aria-label={labels.prev} title={labels.prev}>◀</button>
-		<button type="button" class="primary" onclick={toggle} aria-label={playing ? labels.pause : labels.play} title={playing ? labels.pause : labels.play}>
-			{playing ? '⏸' : '⏵'} {playing ? labels.pause : labels.play}
-		</button>
-		<button type="button" onclick={() => { stop(); go(index + 1); }} disabled={index >= last} aria-label={labels.next} title={labels.next}>▶</button>
-		<input
-			class="scrub"
-			type="range"
-			min="0"
-			max={last}
-			value={index}
-			aria-label={labels.step}
-			oninput={(e) => { stop(); go(Number((e.currentTarget as HTMLInputElement).value)); }}
-		/>
-		<span class="counter">{labels.step} {index + 1} {labels.of} {steps.length}</span>
-		<label class="speed">
-			<span>{labels.speed}</span>
-			<select value={String(speed)} onchange={(e) => setSpeed(Number((e.currentTarget as HTMLSelectElement).value))}>
-				<option value="0.5">0.5×</option>
-				<option value="1">1×</option>
-				<option value="2">2×</option>
-				<option value="4">4×</option>
-			</select>
-		</label>
-		{#if onshare}
-			<button type="button" class="share" onclick={share} aria-label={labels.share} title={labels.share}>{copied ? labels.copied : '🔗'}</button>
-		{/if}
+	<!-- On a phone the caption and the buttons stick to the bottom of the screen together (see .dock). -->
+	<!-- Previous / Next use aria-disabled: a button that becomes `disabled` loses the focus, and the next key would
+	     then scroll the page instead of stepping. -->
+	<div class="dock">
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<p class="caption" aria-live="polite" bind:this={captionBox} tabindex={captionScrolls ? 0 : undefined}>{caption}</p>
+		<!-- The page is complete without JavaScript; only the steps need it: say so instead of showing dead buttons. -->
+		<noscript>
+			<style>
+				.player .transport,
+				.player .controls {
+					display: none !important;
+				}
+			</style>
+			<p class="no-js">{labels.noScript}</p>
+		</noscript>
+		<div class="transport">
+			<button type="button" onclick={() => { stop(); go(0); }} aria-label={labels.reset} title={labels.reset}><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS.first} /></svg></button>
+			<button type="button" onclick={() => { stop(); go(index - 1); }} aria-disabled={index === 0} aria-label={labels.prev} title={labels.prev}><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS.prev} /></svg></button>
+			<button type="button" class="primary" onclick={toggle} aria-label={playing ? labels.pause : labels.play} title={playing ? labels.pause : labels.play}>
+				<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d={playing ? ICONS.pause : ICONS.play} /></svg> {playing ? labels.pause : labels.play}
+			</button>
+			<button type="button" onclick={() => { stop(); go(index + 1); }} aria-disabled={index >= last} aria-label={labels.next} title={labels.next}><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS.next} /></svg></button>
+			<input
+				class="scrub"
+				type="range"
+				min="0"
+				max={last}
+				value={index}
+				aria-label={labels.step}
+				oninput={(e) => { stop(); go(Number((e.currentTarget as HTMLInputElement).value)); }}
+			/>
+			<span class="counter">{labels.step} {index + 1} {labels.of} {steps.length}</span>
+			<label class="speed">
+				<span>{labels.speed}</span>
+				<select value={String(speed)} onchange={(e) => setSpeed(Number((e.currentTarget as HTMLSelectElement).value))}>
+					<option value="0.5">0.5×</option>
+					<option value="1">1×</option>
+					<option value="2">2×</option>
+					<option value="4">4×</option>
+				</select>
+			</label>
+			{#if onshare}
+				<button type="button" class="share" onclick={share} aria-label={labels.share} title={labels.share}>{#if copied}{labels.copied}{:else}<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS.link} /></svg>{/if}</button>
+			{/if}
+		</div>
 	</div>
 
 	<div class="panels">
@@ -231,6 +292,7 @@
 		border-radius: var(--cp-radius);
 		padding: 1rem;
 		margin-block: 1.5rem;
+		scroll-margin-top: calc(var(--sl-nav-height, 3.5rem) + var(--sl-mobile-toc-height, 0rem) + 0.75rem);
 		display: grid;
 		gap: 0.85rem;
 		outline: none;
@@ -258,6 +320,14 @@
 		font-size: var(--sl-text-sm);
 		line-height: 1.5;
 	}
+	.caption:focus-visible {
+		outline: 2px solid var(--sl-color-accent);
+		outline-offset: 2px;
+	}
+	/* Wide player: no box of its own, the caption and the transport row are rows of the player's grid. */
+	.dock {
+		display: contents;
+	}
 	/* The transport row sticks to the bottom of the screen while the player is on screen (it cannot leave the
 	   player), so the drawing and the step buttons are visible together on phones and short desktop windows.
 	   The negative inline margin lets its background cover the player's padding. */
@@ -276,14 +346,6 @@
 		box-shadow: 0 -1px 0 var(--cp-viz-border);
 	}
 	/* Present mode: stay above the fixed slide control bar (bottom right, about 3rem tall). */
-	:global(html[data-present]) .transport {
-		bottom: 3.75rem;
-	}
-	@media print {
-		.transport {
-			display: none;
-		}
-	}
 	.transport button {
 		min-width: 2.4rem;
 		height: 2.2rem;
@@ -295,7 +357,15 @@
 		font-size: 0.95rem;
 		margin: 0;
 	}
+	.ico {
+		display: inline-block; /* the site reset makes every svg a block */
+		width: 1em;
+		height: 1em;
+		fill: currentColor;
+		vertical-align: -0.12em;
+	}
 	.transport button.primary {
+		white-space: nowrap;
 		padding-inline: 0.8rem;
 		font-weight: 600;
 		background: var(--sl-color-accent);
@@ -313,11 +383,15 @@
 			height: 2.75rem;
 		}
 		.speed select {
-			min-height: 2rem;
+			min-height: 2.75rem;
 			padding-inline: 0.3rem;
 		}
+		/* the track stays thin: only the touch area grows */
+		.scrub {
+			height: 2.75rem;
+		}
 	}
-	.transport button:disabled {
+	.transport button[aria-disabled='true'] {
 		opacity: 0.4;
 		cursor: default;
 	}
@@ -360,6 +434,37 @@
 		.counter,
 		.speed {
 			order: 1;
+		}
+		.dock {
+			display: grid;
+			gap: 0.4rem;
+			position: sticky;
+			bottom: 0;
+			z-index: 2;
+			margin: 0 -0.5rem;
+			padding: 0.4rem 0.5rem;
+			border-radius: 0.5rem;
+			background: var(--cp-viz-bg);
+			box-shadow: 0 -1px 0 var(--cp-viz-border);
+		}
+		.caption {
+			max-height: calc(6em + 1.2rem); /* four lines */
+			overflow-y: auto;
+		}
+		.transport {
+			position: static;
+			margin: 0;
+			padding: 0;
+			box-shadow: none;
+		}
+	}
+	/* Short phone screens: while the dock is stuck, its last row (slider, counter, speed) waits below the edge of the
+	   screen, so the drawing keeps more room; it comes into view at the end of the player. */
+	@media (max-height: 45rem) and (pointer: coarse) {
+		@container cpv-player (max-width: 30rem) {
+			.dock {
+				bottom: -3.15rem;
+			}
 		}
 	}
 	.panel {
@@ -435,5 +540,20 @@
 	}
 	.hint {
 		margin-top: 0.6rem;
+	}
+	/* Present mode: stay above the fixed slide control bar (bottom right, about 3rem tall). */
+	:global(html[data-present]) :is(.dock, .transport) {
+		bottom: 3.75rem;
+	}
+	@media print {
+		.transport {
+			display: none;
+		}
+		.dock {
+			position: static;
+		}
+		.caption {
+			max-height: none;
+		}
 	}
 </style>

@@ -1,10 +1,11 @@
 /**
  * Presentation mode, loaded only when the URL has `?present=1` (see ClassroomTools.astro). The page becomes slides:
- * the title slide, then one slide per H2. Nothing is cloned or re-rendered: the existing blocks of the Markdown
+ * the title slide, then one slide per H2 and H3 (an H3 slide repeats its H2 as a small header). Nothing is cloned or re-rendered: the existing blocks of the Markdown
  * content are only shown or hidden, so visualizers (Svelte islands) keep running and keep their state across slides.
  * Slide logic (splitting, hash, keys) lives in src/lib/present.ts.
  */
 import './present-mode.css';
+import { shareKeyOf } from '../viz/kit/share-scroll';
 import { assignSlides, clampSlide, hashForSlide, keyAction, slideFromHash, withoutPresent } from '../../lib/present';
 
 const STRINGS = {
@@ -13,6 +14,8 @@ const STRINGS = {
 };
 
 const OFF = 'cp-slide-off';
+/** The H2 shown small above an H3 slide. */
+const HEADER = 'cp-slide-section';
 
 /** Keys typed into these stay with them (text fields, sliders, select boxes, tab lists of a visualizer). */
 const OWN_KEYS = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="slider"], [role="tab"], [role="spinbutton"]';
@@ -23,11 +26,11 @@ export function startPresentation(): void {
 	const html = document.documentElement;
 	const t = STRINGS[html.lang.startsWith('vi') ? 'vi' : 'en'];
 
-	const isH2 = (el: Element) => el.matches('h2, .sl-heading-wrapper.level-h2');
+	const levelOf = (el: Element) => (el.matches('h2, .sl-heading-wrapper.level-h2') ? 2 : el.matches('h3, .sl-heading-wrapper.level-h3') ? 3 : 0);
 	const blocks = Array.from(content.children) as HTMLElement[];
-	const slideOf = assignSlides(blocks.map(isH2));
-	const slideIds: (string | null)[] = [null];
-	for (const b of blocks) if (isH2(b)) slideIds.push((b.matches('h2') ? b : b.querySelector('h2'))?.id || null);
+	const { slides, slideOf } = assignSlides(blocks.map(levelOf));
+	const headingId = (b?: HTMLElement) => (b?.matches('h2, h3') ? b : b?.querySelector('h2, h3'))?.id || null;
+	const slideIds: (string | null)[] = slides.map((s) => headingId(blocks[s.heading]));
 	const count = slideIds.length;
 	const titlePanel = document.getElementById('_top')?.closest<HTMLElement>('.content-panel') ?? null;
 
@@ -53,7 +56,12 @@ export function startPresentation(): void {
 	const show = (index: number, hash: 'slide' | 'keep' = 'slide') => {
 		const next = clampSlide(index, count);
 		if (next !== current) {
-			blocks.forEach((b, i) => b.classList.toggle(OFF, slideOf[i] !== next));
+			const { heading, section } = slides[next];
+			blocks.forEach((b, i) => {
+				const header = i === section && section !== heading;
+				b.classList.toggle(OFF, slideOf[i] !== next && !header);
+				b.classList.toggle(HEADER, header);
+			});
 			html.dataset.presentSlide = String(next);
 			counter.textContent = `${next + 1} / ${count}`;
 			bar.querySelector<HTMLButtonElement>('[data-act="prev"]')!.disabled = next === 0;
@@ -74,12 +82,12 @@ export function startPresentation(): void {
 		else if (action === 'last') show(count - 1);
 		else if (action === 'theme') {
 			const theme = html.dataset.theme === 'light' ? 'dark' : 'light';
-			html.dataset.theme = theme;
-			try {
-				localStorage.setItem('starlight-theme', theme);
-			} catch {
-				/* storage may be blocked */
-			}
+			// Starlight's own menu makes the change, so the page, the stored choice and the menu agree after the lesson.
+			const menu = document.querySelector<HTMLSelectElement>('starlight-theme-select select');
+			if (menu) {
+				menu.value = theme;
+				menu.dispatchEvent(new Event('change', { bubbles: true }));
+			} else html.dataset.theme = theme;
 		} else if (action === 'exit') exit();
 	};
 
@@ -118,7 +126,7 @@ export function startPresentation(): void {
 		window.removeEventListener('keydown', onKey);
 		window.removeEventListener('hashchange', onHash);
 		bar.remove();
-		for (const b of blocks) b.classList.remove(OFF);
+		for (const b of blocks) b.classList.remove(OFF, HEADER);
 		titlePanel?.classList.remove('cp-present-title');
 		html.removeAttribute('data-present');
 		html.removeAttribute('data-present-slide');
@@ -138,7 +146,11 @@ export function startPresentation(): void {
 	window.addEventListener('hashchange', onHash);
 
 	const start = slideFromHash(location.hash, slideIds, slideOfId);
-	// An unknown hash (e.g. a visualizer share link `#key=input~step`) is left for its owner to read.
-	if (start === undefined) show(0, location.hash ? 'keep' : 'slide');
+	// A share link of a visualizer (`#key=input~step`) opens on the slide of its player, which reads the hash itself.
+	const shared = shareKeyOf(location.hash);
+	const player = shared ? document.querySelector<HTMLElement>(`.player[data-cpv-key="${shared}"]`) : null;
+	const at = player ? blocks.findIndex((b) => b.contains(player)) : -1;
+	if (at >= 0) show(slideOf[at], 'keep');
+	else if (start === undefined) show(0, location.hash ? 'keep' : 'slide');
 	else onHash();
 }

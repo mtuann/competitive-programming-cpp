@@ -4,6 +4,9 @@
 	 * uses a 460 px default, so it also renders without JS (used directly, the axis then stays at the
 	 * 460 px layout and there is no figure frame or caption; pages normally use TimelineFrame).
 	 */
+	import { scrollRegion } from '../../kit/scroll-region';
+	import { svgFit } from '../../kit/fit';
+	import '../../kit/kit.css';
 	import Legend from '../../kit/Legend.svelte';
 	import type { Lang } from '../../kit/types';
 	import Chips from '../../kit/Chips.svelte';
@@ -73,8 +76,8 @@
 </script>
 
 <div class="cpv-stack">
-	<div class="box" bind:clientWidth={boxW}>
-		<svg class="cpv-svg tl" viewBox={`0 0 ${W} ${lay.height}`} role="img" aria-label={`${frame.title ?? t.figure}: ${aria}`}>
+	<div class="box cpv-scroll cpv-fit" bind:clientWidth={boxW} use:scrollRegion>
+		<svg class="cpv-svg tl" viewBox={`0 0 ${W} ${lay.height}`} style={svgFit(W, undefined, 736)} role="img" aria-label={`${frame.title ?? t.figure}: ${aria}`}>
 			{#if frame.title}<text class="cpv-title" x="0" y="12">{frame.title}</text>{/if}
 			{#each ticks as v (v)}
 				<line class="grid" x1={x(v)} x2={x(v)} y1={lay.itemsTop - 6} y2={lay.linesEnd} />
@@ -168,10 +171,10 @@
 		font-weight: 700;
 	}
 	.in {
-		font-size: 11px;
+		font-size: 12px;
 	}
 	.ev {
-		font-size: 9.5px;
+		font-size: 12px;
 	}
 	.dim {
 		opacity: var(--cp-mark-muted-opacity);

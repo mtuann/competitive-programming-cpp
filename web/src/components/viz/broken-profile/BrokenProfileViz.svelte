@@ -80,7 +80,7 @@
 	});
 </script>
 
-<Player {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)} onshare={share}>
+<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)} onshare={share}>
 	{#snippet controls()}
 		<label class="cpv-field narrow">
 			<span>{text.rows}</span>
