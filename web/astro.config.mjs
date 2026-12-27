@@ -305,7 +305,7 @@ export default defineConfig({
 			],
 			editLink: { baseUrl: 'https://github.com/mtuann/competitive-programming-cpp/edit/main/web/' },
 			lastUpdated: true,
-			plugins: [starlightLinksValidator({ errorOnRelativeLinks: false, errorOnFallbackPages: false, exclude: ['?teacher=*'] })],
+			plugins: [starlightLinksValidator({ errorOnRelativeLinks: false, errorOnFallbackPages: false, exclude: ({ link }) => link.startsWith('?teacher=') })],
 			customCss: [
 				// Fonts are bundled (same weights the Google Fonts link loaded), so pages work offline and where Google is blocked.
 				'@fontsource/ibm-plex-sans/400.css',
