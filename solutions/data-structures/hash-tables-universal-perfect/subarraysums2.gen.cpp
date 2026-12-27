@@ -10,8 +10,8 @@
 //            keys share one bucket and every find/insert walks the whole chain
 //          3 ANTI-HASH vs the default hash with reserve(n + 1): a_i = 202409 (the bucket count after
 //            reserve(200001)), x = -202409: all 200001 keys in one bucket
-//          variants/subarraysums2-default-hash.cpp needs about 22 s (shape 2) and 51 s (shape 3 with
-//          reserve) on these; the solution with SplitMixHash needs about 0.01 s.
+//          variants/subarraysums2-default-hash.cpp takes tens of seconds on shape 2 and on shape 3 (with
+//          reserve); the solution with SplitMixHash is instant.
 // Edge cases:
 //   1. n = 1, a_1 = x (answer 1)
 //   2. n = 1, a_1 != x (answer 0)

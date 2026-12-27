@@ -1,5 +1,5 @@
 // Stress test: CuckooHash behaves like std::map on random operations (small key ranges force many
-// collisions, large ones force rebuilds), every key sits in one of its two slots, load stays <= 1/2.
+// collisions, large ones force rebuilds), every key sits in one of its two slots, load stays <= 0.4.
 #define main template_demo_main
 #include "cuckoo-hash.cpp"
 #undef main
@@ -16,7 +16,7 @@ void check_layout(CuckooHash &h) {
                 assert(h.pos(s, h.t[s][i].key) == i);
                 ++total;
             }
-    assert(total == h.size() && h.size() <= h.m);
+    assert(total == h.size() && 5 * h.size() <= 4 * h.m);
 }
 
 int main() {

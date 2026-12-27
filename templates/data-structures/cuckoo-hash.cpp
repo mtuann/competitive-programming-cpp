@@ -2,7 +2,7 @@
 // Use when lookups must cost at most two probes (static or read-heavy dictionaries), or to study cuckoo hashing;
 // for ordinary contest use, unordered_map with SplitMixHash is shorter.
 // Assumes: 64-bit integer keys; two tables of m slots each, slot index = splitmix64(key ^ seed_t) mod m
-//          (0-based); at most m keys in 2m slots (load <= 1/2), else the tables double.
+//          (0-based); at most 4m/5 keys in 2m slots (load <= 0.4), else the tables double.
 // Exposes: CuckooHash(): find(key) -> pointer or nullptr (two probes), assign(key, value), erase(key) -> bool, size().
 // Complexity: find and erase O(1) worst case; assign O(1) expected amortized (an insert may kick keys
 //             along a path of at most MAX_KICKS slots; a failure rebuilds with new seeds). Memory: 2m slots.
@@ -70,7 +70,7 @@ struct CuckooHash {
             *p = value;
             return;
         }
-        if (n + 1 > m) rebuild(2 * m);  // keep load <= 1/2 of the 2m slots
+        if (5 * (n + 1) > 4 * m) rebuild(2 * m);  // keep load <= 0.4 of the 2m slots
         Slot cur{key, value, true};
         while (!place(cur)) rebuild(m);  // a kick path too long: new seeds, same size
         ++n;
