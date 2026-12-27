@@ -49,10 +49,10 @@ export const lbInfeasible: LbInput = { n: 4, edges: lbExample.edges.map((e) => (
 
 /** 1 top left, 2 top right, 3 bottom right, 4 bottom left; SS = 5 on the right, TT = 6 on the left. */
 const squarePos = [
-	{ x: 0.27, y: 0.08 },
-	{ x: 0.73, y: 0.08 },
-	{ x: 0.73, y: 0.92 },
-	{ x: 0.27, y: 0.92 },
+	{ x: 0.2, y: 0.08 },
+	{ x: 0.8, y: 0.08 },
+	{ x: 0.62, y: 0.92 },
+	{ x: 0.38, y: 0.92 },
 ];
 function positions(n: number, square: boolean) {
 	const base = square && n === 4 ? squarePos : ring(n, 0.5, 0.5, 0.36);
@@ -72,19 +72,19 @@ export const lbMessages = {
 	},
 	vi: {
 		start: 'Mạng: mỗi cạnh u→v phải mang từ l đến c đơn vị ([l,c]), và mỗi đỉnh phải gửi đi đúng bằng lượng nó nhận vào.',
-		lower: 'Gửi trước cận dưới {l} trên {u}→{v}: bal[{u}] −= {l}, bal[{v}] += {l}. Cạnh này chỉ còn c − l = {free} đơn vị tự do.',
+		lower: 'Gửi trước chặn dưới {l} trên {u}→{v}: bal[{u}] −= {l}, bal[{v}] += {l}. Cạnh này chỉ còn c − l = {free} đơn vị tự do.',
 		aux: 'Mạng phụ: SS = {ss} gửi bal[v] tới mỗi v có bal[v] > 0, mỗi v có bal[v] < 0 gửi −bal[v] tới TT = {tt}. need = {need}: lưu thông tồn tại khi và chỉ khi luồng cực đại từ SS tới TT bằng {need}.',
-		noNeed: 'Mọi bal đều bằng 0: các cận dưới đã tự tạo thành một lưu thông. need = 0, không cần đẩy gì.',
+		noNeed: 'Mọi bal đều bằng 0: các chặn dưới đã tự tạo thành một lưu thông. need = 0, không cần đẩy gì.',
 		push: 'Dinic: đường tăng luồng {path}, nút cổ chai {b}. Luồng ra khỏi SS = {flow} trên {need}.',
 		pushRev: 'Dinic: đường tăng luồng {path}, nút cổ chai {b}; bước {rev} hủy luồng trên {fwd}. Luồng ra khỏi SS = {flow} trên {need}.',
 		recover: 'Luồng cực đại = need = {need}: mọi cạnh ra từ SS đều đầy. Mỗi cạnh mang f = l + phần thêm (nhãn); mọi đỉnh đều cân bằng. Đáp án: YES.',
-		infeasible: 'Luồng cực đại = {flow} < need = {need}: không có lưu thông. Tập A = {A} đi tới được từ SS là lý do: tổng cận dưới đi vào A là {lin}, tổng sức chứa đi ra khỏi A chỉ là {cout}. Đáp án: NO.',
+		infeasible: 'Luồng cực đại = {flow} < need = {need}: không có lưu thông. Tập A = {A} đi tới được từ SS là lý do: tổng chặn dưới đi vào A là {lin}, tổng sức chứa đi ra khỏi A chỉ là {cout}. Đáp án: NO.',
 	},
 };
 
 const legendOrig: LegendItem[] = [
 	{ mark: 'active', label: { en: 'edge being processed', vi: 'cạnh đang xét' } },
-	{ mark: 'visited', label: { en: 'lower bound pre-sent', vi: 'đã gửi trước cận dưới' } },
+	{ mark: 'visited', label: { en: 'lower bound pre-sent', vi: 'đã gửi trước chặn dưới' } },
 	{ mark: 'done', label: { en: 'final flow (YES)', vi: 'luồng cuối cùng (YES)' } },
 ];
 const legendAux: LegendItem[] = [

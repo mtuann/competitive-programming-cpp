@@ -10,5 +10,5 @@
 </script>
 
 <DemoFigure demo={ettDemo} {lang} {step} {input} {bare}>
-	{#snippet draw(frame: EttFrame)}<EttView tree={frame.tree} treeTitle={frame.treeTitle} strips={frame.strips} stats={frame.stats} legend={frame.legend} {lang} />{/snippet}
+	{#snippet draw(frame: EttFrame)}<EttView tree={frame.tree} treeTitle={frame.treeTitle} treeCaption={frame.treeCaption} strips={frame.strips} stats={frame.stats} legend={frame.legend} {lang} />{/snippet}
 </DemoFigure>

@@ -18,17 +18,19 @@
 			? {
 					hint: 'cạnh có hướng u-v:sức chứa, cần đỉnh s và t; tối đa 8 đỉnh, 14 cạnh',
 					templateExample: 'Ví dụ trong template',
+					example: 'Ví dụ ngõ cụt',
 					graph: 'Mạng luồng (nhãn cạnh: luồng/sức chứa)',
-					level: 'tầng',
+					level: 'mức',
 					total: 'Tổng luồng',
 					paths: 'Các đường tăng luồng',
 					phase: 'pha',
 					none: 'chưa có',
-					legend: { active: 'đang xét / đường đi hiện tại', candidate: 'trong hàng đợi / cạnh ngược (hoàn luồng)', visited: 'đã có tầng / phía S', bad: 'nút thắt / cạnh của lát cắt', muted: 'ngoài đồ thị tầng', done: 'cạnh đang có luồng' },
+					legend: { active: 'đang xét / đường đi hiện tại', candidate: 'trong hàng đợi / cạnh ngược (hoàn luồng)', visited: 'đã có mức / phía S', bad: 'nút thắt / cạnh của lát cắt', muted: 'ngoài đồ thị phân mức', done: 'cạnh đang có luồng' },
 				}
 			: {
 					hint: 'directed edges u-v:capacity, needs vertices s and t; up to 8 vertices, 14 edges',
 					templateExample: 'Example from the template',
+					example: 'Dead-end example',
 					graph: 'Flow network (edge label: flow/capacity)',
 					level: 'level',
 					total: 'Total flow',
@@ -178,7 +180,7 @@
 		<div class="cpv-buttons">
 			<button type="button" onclick={apply}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
-			<button type="button" onclick={example}>{labels.example}</button>
+			<button type="button" onclick={example}>{text.example}</button>
 			<button type="button" onclick={templateExample}>{text.templateExample}</button>
 			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>

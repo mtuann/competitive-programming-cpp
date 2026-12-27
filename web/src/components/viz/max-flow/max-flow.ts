@@ -42,8 +42,8 @@ export interface FlowState {
 
 /** Article example (topics/graphs/flow): the second augmenting path has to reroute. */
 export const EXAMPLE = 's-a:1, s-b:1, a-c:1, b-c:1, c-t:1, a-t:1';
-/** The network in the template's main(), with 0 = s and 3 = t. */
-export const TEMPLATE_EXAMPLE = 's-a:3, s-b:2, a-b:1, a-t:2, b-t:4';
+/** The network in the template's main() (the article's worked example): 1 = s, 2..5 = a..d, 6 = t. */
+export const TEMPLATE_EXAMPLE = 's-a:2, s-d:3, a-c:2, a-b:1, b-t:3, c-t:2, d-c:1';
 
 export const MAX_NODES = 8;
 export const MAX_EDGES = 14;
@@ -368,19 +368,19 @@ export const messages: Messages = {
 		cut: 'Maximum flow = {flow}. The vertices BFS still reaches ({side}) form side S of a minimum cut; the red edges leave S, are all full, and their capacities sum to {cut}. Green edges carry the flow.',
 	},
 	vi: {
-		start: 'Mạng có {n} đỉnh và {m} cạnh; mỗi cạnh ghi luồng/sức chứa. Dinic lặp lại hai việc: BFS để chia tầng, rồi DFS đẩy luồng theo các đường ngắn nhất từ {s} đến {t}.',
+		start: 'Mạng có {n} đỉnh và {m} cạnh; mỗi cạnh ghi luồng/sức chứa. Dinic lặp lại hai việc: BFS để chia mức, rồi DFS đẩy luồng theo các đường ngắn nhất từ {s} đến {t}.',
 		bfsStart: 'Pha mới. BFS từ {s} trên các cạnh thặng dư (cạnh còn chở thêm được, hoặc có thể hoàn luồng): level[{s}] = 0.',
-		bfsPop: 'Lấy {u} khỏi hàng đợi. Các cạnh thặng dư của nó đi tới {found} chưa có tầng, nên các đỉnh này nhận tầng {next}.',
-		bfsPopNone: 'Lấy {u} khỏi hàng đợi. Mọi đỉnh nó còn đi tới đều đã có tầng, không có gì mới.',
-		bfsOk: '{t} nhận tầng {len}: đường thặng dư ngắn nhất có {len} cạnh. Trong pha này chỉ dùng các cạnh đi xuống đúng một tầng; các cạnh khác bị làm mờ.',
+		bfsPop: 'Lấy {u} khỏi hàng đợi. Các cạnh thặng dư của nó đi tới {found} chưa có mức, nên các đỉnh này nhận mức {next}.',
+		bfsPopNone: 'Lấy {u} khỏi hàng đợi. Mọi đỉnh nó còn đi tới đều đã có mức, không có gì mới.',
+		bfsOk: '{t} nhận mức {len}: đường thặng dư ngắn nhất có {len} cạnh. Trong pha này chỉ dùng các cạnh đi xuống đúng một mức; các cạnh khác bị làm mờ.',
 		bfsFail: 'BFS không tới được {t} nữa: không còn đường tăng luồng, luồng đã cực đại.',
-		advance: 'Đi {u}→{v} (tầng {lu} → {lv}). Cạnh này còn chở thêm được {residual}; đường đi tới đây chở được {pushed}. Đường đi: {path}.',
-		advanceRev: 'Đi {u}→{v} ngược chiều một cạnh đã có luồng (tầng {lu} → {lv}): việc này hoàn lại tối đa {residual} đơn vị luồng trên {v}→{u} để chuyển hướng. Đường đi: {path}.',
-		dead: '{v} là ngõ cụt: từ nó không tới được đích trong đồ thị tầng. ptr[{u}] bỏ qua {u}→{v}, pha này không thử lại cạnh đó nữa.',
+		advance: 'Đi {u}→{v} (mức {lu} → {lv}). Cạnh này còn chở thêm được {residual}; đường đi tới đây chở được {pushed}. Đường đi: {path}.',
+		advanceRev: 'Đi {u}→{v} ngược chiều một cạnh đã có luồng (mức {lu} → {lv}): việc này hoàn lại tối đa {residual} đơn vị luồng trên {v}→{u} để chuyển hướng. Đường đi: {path}.',
+		dead: '{v} là ngõ cụt: từ nó không tới được đích trong đồ thị phân mức. ptr[{u}] bỏ qua {u}→{v}, pha này không thử lại cạnh đó nữa.',
 		reach: 'Tới {t}: đường tăng luồng {path}. Nút thắt cổ chai là {bottleneck}, do cạnh {edges} (màu đỏ) quyết định.',
 		augment: 'Đẩy {pushed} theo {path}: mỗi cạnh xuôi tăng thêm {pushed}. Các cạnh đỏ giờ đã đầy. Tổng luồng = {total}.',
 		augmentRev: 'Đẩy {pushed} theo {path}. Trên {rerouted} luồng lại giảm: luồng cũ được chuyển sang đường khác. Tổng luồng = {total}.',
-		blocked: 'Trong đồ thị tầng này không còn đường nào từ s: luồng chặn của pha {phase} đã xong. Chia tầng lại bằng một lần BFS mới.',
+		blocked: 'Trong đồ thị phân mức này không còn đường nào từ s: luồng chặn của pha {phase} đã xong. Chia mức lại bằng một lần BFS mới.',
 		cut: 'Luồng cực đại = {flow}. Các đỉnh BFS còn tới được ({side}) tạo thành phía S của lát cắt hẹp nhất (min cut); các cạnh đỏ đi ra khỏi S, đều đã đầy, và tổng sức chứa của chúng là {cut}. Cạnh xanh lá là cạnh đang có luồng.',
 	},
 };

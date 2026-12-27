@@ -55,10 +55,13 @@ export interface Strip {
 	subs: string[];
 	marks: Record<number, Mark | undefined>;
 	brackets: { from: number; to: number; label?: string; mark?: Mark }[];
+	/** Legend text under the strip (set on the last strip only). */
+	caption?: string;
 }
 export interface EttFrame {
 	tree: BTree;
 	treeTitle: string;
+	treeCaption: string;
 	strips: Strip[];
 	stats: Stat[];
 	legend: { mark: Mark; label: string }[];
@@ -67,8 +70,10 @@ export interface EttFrame {
 
 const T_ = {
 	en: {
-		rep: 'The forest: each tree drawn from the first token of its tour; under a vertex its value',
-		tour: 'Tour of {v} (left to right; u→v = arc token, holds 0; under a vertex token its value)',
+		rep: 'The forest',
+		repNote: 'each tree drawn from the first token of its tour; under a vertex its value',
+		tour: 'Tour of {v}, left to right',
+		tourNote: 'u→v = arc token (holds 0); under a vertex token its value',
 		splits: 'splits',
 		merges: 'merges',
 		depth: 'treap depth',
@@ -76,8 +81,10 @@ const T_ = {
 		L: { active: 'token being worked on', visited: 'arc token / edge involved', done: 'counted in the answer', candidate: 'other part of the split', bad: 'check failed' },
 	},
 	vi: {
-		rep: 'Rừng: mỗi cây vẽ từ token đầu tiên của tour của nó; dưới mỗi đỉnh là giá trị',
-		tour: 'Tour của {v} (trái sang phải; u→v = token cung, giữ 0; dưới token đỉnh là giá trị)',
+		rep: 'Rừng',
+		repNote: 'mỗi cây vẽ từ token đầu tiên của tour của nó; dưới mỗi đỉnh là giá trị',
+		tour: 'Tour của {v}, từ trái sang phải',
+		tourNote: 'u→v = token cung (giữ 0); dưới token đỉnh là giá trị',
 		splits: 'số lần tách',
 		merges: 'số lần ghép',
 		depth: 'độ sâu treap',
@@ -367,7 +374,7 @@ export function* ettSteps(input: EttInput, lang: Lang): Generator<Step<EttFrame>
 			nodes.push({ id: `v${v}`, label: String(v), x: maxX ? p.x / maxX : 0.5, y: maxD ? p.depth / maxD : 0, sub: String(s.val[v]), mark: m.vert?.[v] });
 			if (par[v]) edges.push({ from: `v${par[v]}`, to: `v${v}`, mark: m.edges?.get(`${Math.min(v, par[v])}-${Math.max(v, par[v])}`) });
 		}
-		const strips: Strip[] = s.roots().map((r) => {
+		const strips: Strip[] = s.roots().map((r, k, all) => {
 			const order = s.tour(r);
 			const marks: Record<number, Mark | undefined> = {};
 			order.forEach((x, i) => {
@@ -383,11 +390,13 @@ export function* ettSteps(input: EttInput, lang: Lang): Generator<Step<EttFrame>
 				subs: order.map((x) => (s.meaning[x][0] === s.meaning[x][1] ? String(s.val[x]) : '')),
 				marks,
 				brackets,
+				caption: k === all.length - 1 ? t.tourNote : undefined,
 			};
 		});
 		return {
 			tree: { nodes, edges, height: 30 + (maxD + 1) * 56, depth: maxD + 1 },
 			treeTitle: t.rep,
+			treeCaption: t.repNote,
 			strips,
 			stats: [
 				{ label: t.splits, value: s.splits },

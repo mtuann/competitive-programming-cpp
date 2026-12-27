@@ -56,6 +56,8 @@ export interface LctInput {
 
 export interface Panel {
 	title: string;
+	/** Legend text under the drawing (wraps, unlike an SVG title). */
+	caption: string;
 	tree: BTree;
 }
 export interface LctFrame {
@@ -67,16 +69,20 @@ export interface LctFrame {
 
 const T_ = {
 	en: {
-		rep: 'Represented tree (root at the top): solid blue = preferred edge, dashed = other edge; under a vertex its value',
-		aux: 'Splay trees (in-order = top to bottom of the path): under a node the sum of its splay subtree, ↺ = rev; dashed arrow = path-parent',
+		rep: 'Represented tree (root at the top)',
+		repNote: 'solid blue = preferred edge, dashed = other edge; under a vertex its value',
+		aux: 'Splay trees (in-order = top to bottom of the path)',
+		auxNote: 'under a node the sum of its splay subtree, ↺ = rev; dashed arrow = path-parent',
 		rot: 'rotations',
 		sw: 'preferred-child switches',
 		ans: 'answers',
 		L: { active: 'the node being worked on', visited: 'preferred edge / the path being built', done: 'answer path', candidate: 'path-parent pointer', bad: 'check failed', muted: 'other edge' },
 	},
 	vi: {
-		rep: 'Cây được biểu diễn (gốc ở trên): nét liền xanh = cạnh ưu tiên, nét đứt = cạnh khác; dưới mỗi đỉnh là giá trị',
-		aux: 'Các cây splay (thứ tự giữa = từ trên xuống dưới của đường đi): dưới mỗi nút là tổng cây con splay, ↺ = rev; mũi tên đứt = con trỏ cha-đường',
+		rep: 'Cây được biểu diễn (gốc ở trên)',
+		repNote: 'nét liền xanh = cạnh ưu tiên, nét đứt = cạnh khác; dưới mỗi đỉnh là giá trị',
+		aux: 'Các cây splay (thứ tự giữa = từ trên xuống dưới của đường đi)',
+		auxNote: 'dưới mỗi nút là tổng cây con splay, ↺ = rev; mũi tên đứt = con trỏ cha-đường',
 		rot: 'số phép quay',
 		sw: 'số lần đổi con ưu tiên',
 		ans: 'kết quả',
@@ -333,8 +339,8 @@ export function* lctSteps(input: LctInput, lang: Lang): Generator<Step<LctFrame>
 		for (const r of roots) if (s.par[r]) aux.edges.push({ from: r, to: s.par[r], dashed: true, mark: 'candidate' });
 		return {
 			panels: [
-				{ title: t.rep, tree: repTree },
-				{ title: t.aux, tree: aux },
+				{ title: t.rep, caption: t.repNote, tree: repTree },
+				{ title: t.aux, caption: t.auxNote, tree: aux },
 			],
 			stats: [
 				{ label: t.rot, value: s.rotations },

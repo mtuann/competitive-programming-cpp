@@ -15,7 +15,10 @@
 
 <div class="cpv-stack">
 	{#each panels as p, i (i)}
-		<GraphView nodes={p.tree.nodes} edges={p.tree.edges} directed={i > 0} title={p.title} {width} height={p.tree.height} {radius} />
+		<figure class="cpv-kit-figure">
+			<GraphView nodes={p.tree.nodes} edges={p.tree.edges} directed={i > 0} title={p.title} {width} height={p.tree.height} {radius} />
+			<figcaption>{p.caption}</figcaption>
+		</figure>
 	{/each}
 	<Stats items={stats} />
 	{#if shown.length}<Legend {lang} items={shown} />{/if}

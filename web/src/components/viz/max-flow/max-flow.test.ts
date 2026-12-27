@@ -33,9 +33,9 @@ describe('max-flow (Dinic) visualizer model', () => {
 		expect(steps.length).toBeLessThanOrEqual(80);
 	});
 
-	it('template example gives 5', () => {
+	it('template example gives 3', () => {
 		const final = collect(dinic(parseNetwork(TEMPLATE_EXAMPLE)!, code)).at(-1)!.state;
-		expect(final.total).toBe(5);
+		expect(final.total).toBe(3);
 	});
 
 	it('matches a reference max flow on random networks; flow is feasible and the cut certifies it', () => {
