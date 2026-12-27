@@ -6,7 +6,7 @@
 // the longest side automatically). Every Pythagorean triple is k * (m^2 - n^2, 2mn, m^2 + n^2) with
 // m > n >= 1, gcd(m, n) = 1, m - n odd (Euclid). Enumerate the primitive triples with c <= V = max C,
 // then every multiple, and add cntC[c] * (cntA[x] cntB[y] + cntA[y] cntB[x]) for the legs x != y.
-// About V / (2 pi) = 4.8e6 primitive and 7.8e7 triples in all for V = 3e7; O(V log V) time, 3 count
+// About V / (2 pi) = 4.8e6 primitive and 7.6e7 triples in all for V = 3e7; O(V log V) time, 3 count
 // arrays of V + 1 ints (360 MB at the limit; the judge allows 1024 MB). The answer is at most
 // (3e5)^3 = 2.7e16: long long.
 

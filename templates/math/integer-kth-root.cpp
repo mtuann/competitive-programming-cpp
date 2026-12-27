@@ -5,8 +5,8 @@
 // Exposes: pow_leq(r, k, a) = [r^k <= a] without overflow, kth_root(a, k), isqrt(a), is_perfect_power(a, k).
 // Complexity: O(k) per correction step and O(1) correction steps in practice (the guess is within a few units);
 //             O(1) memory.
-// Main trap: trusting (long long)sqrtl(n) or pow(n, 1.0 / k): a double has 53 bits, so near 10^18 the guess is
-//            off by one in either direction, and r * r or r^k overflows while you check it.
+// Main trap: trusting (long long)sqrt(n) or pow(n, 1.0 / k): a double has 53 bits (long double is not wider on every
+//            platform), so near 10^18 the guess can be off by one, and r * r or r^k overflows while you check it.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/math/number-theory-basics/
 
