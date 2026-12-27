@@ -1,8 +1,8 @@
 // Problem: VODIVIDE - VOI 2015 Day 2 - Chia phần
-// Judge: VN SPOJ
-// Source URL: https://vn.spoj.com/problems/VODIVIDE/
+// Judge: VNOJ
+// Source URL: https://oj.vnoi.info/problem/vodivide
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/greedy/prefix-constraints/vodivide/
-// Statement (checked 2026-12-02): n coins (n even, n <= 5000, 1 <= a_i, b_i <= 400000); in each of n / 2
+// Statement: n coins (n even, n <= 5000, 1 <= a_i, b_i <= 400000); in each of n / 2
 // turns Son puts two coins on the table, Vinh takes the one with the larger a, Son the other. Maximize the
 // total b that Son gets; print it and the n / 2 pairs in turn order (any optimal plan). This prints each pair
 // as (Son's coin, Vinh's coin), coins numbered 1..n.
