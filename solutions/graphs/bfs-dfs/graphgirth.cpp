@@ -5,7 +5,7 @@
 // Limits: 1 <= n <= 2500, 1 <= m <= 5000, no repeated edges; print the length of a shortest cycle, or -1.
 // Idea: BFS from every node s. Every edge u - v that is not the BFS tree edge into u closes a closed walk
 // s ~> u - v ~> s of length dist[u] + dist[v] + 1, which contains a cycle at most that long; when s lies on a
-// shortest cycle, some edge gives exactly its length. O(n m) = 1.25e7 edge visits.
+// shortest cycle, some edge gives exactly its length. O(n (n + m)): at most 2.5e7 adjacency-entry reads.
 // Nodes are 1..n, read directly.
 
 #include <algorithm>
