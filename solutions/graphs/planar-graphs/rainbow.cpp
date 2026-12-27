@@ -1,7 +1,7 @@
 // Problem: Land of the Rainbow Gold (APIO 2017, problem 1)
 // Judge: oj.uz
 // Source URL: https://oj.uz/problem/view/APIO17_rainbow
-// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/graph-modeling/rainbow/
+// Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/graphs/planar-graphs/rainbow/
 // An R x C grid (rows 1..R, columns 1..C, up to 2e5 each); a serpent starts at (sr, sc) and makes M <= 1e5
 // moves, turning every cell it visits into river. Each query asks for the number of connected regions of
 // land cells inside a rectangle (side-adjacent cells, cells outside the rectangle ignored).

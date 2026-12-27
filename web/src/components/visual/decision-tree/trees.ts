@@ -295,6 +295,16 @@ export const trees: Record<string, DecisionTreeSpec> = {
 					to: { topics: ['graphs/triangle-counting'], note: t('Orient every edge from low to high degree.', 'Hướng mỗi cạnh từ đỉnh bậc thấp sang bậc cao.') },
 				},
 				{
+					a: t('A special shape of graph', 'Đồ thị có hình dạng đặc biệt'),
+					to: {
+						q: t('Which shape?', 'Hình dạng nào?'),
+						answers: [
+							{ a: t('Drawn without crossings; count regions', 'Vẽ được không cắt nhau; đếm vùng'), to: { topics: ['graphs/planar-graphs'] } },
+							{ a: t('Built in series and in parallel between s and t', 'Ghép nối tiếp và song song giữa s và t'), to: { topics: ['graphs/series-parallel-graphs'] } },
+						],
+					},
+				},
+				{
 					a: t('Not sure it is a graph at all', 'Chưa chắc đây có phải bài đồ thị'),
 					to: { topics: ['graphs/graph-modeling'], note: t('Name the vertices and the edges first.', 'Gọi tên đỉnh và cạnh trước đã.') },
 				},
@@ -566,6 +576,10 @@ export const trees: Record<string, DecisionTreeSpec> = {
 		root: {
 			q: t('How many patterns, and what do you ask?', 'Có bao nhiêu mẫu, và bạn hỏi gì?'),
 			answers: [
+				{
+					a: t('No pattern: read, count, compare or cut strings', 'Không có mẫu: đọc, đếm, so sánh hoặc cắt xâu'),
+					to: { topics: ['strings/string-basics'] },
+				},
 				{
 					a: t('One pattern against one text', 'Một mẫu so với một văn bản'),
 					to: {

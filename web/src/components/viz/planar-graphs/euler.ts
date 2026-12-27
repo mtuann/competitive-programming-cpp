@@ -1,5 +1,5 @@
 /**
- * Figures of the "Planar Graphs: Euler's Formula Counts Regions" section of Graph Modeling: the sample of
+ * Grid figures of the Planar Graphs And Euler's Formula page (EN and VI import the same functions): the sample of
  * APIO 2017 Land of the Rainbow Gold (rows 1..6, columns 1..4, 1-based as in the statement), the river cells,
  * and the land regions of a query rectangle, with the counts V, E, F of Euler's formula.
  * euler.test.ts asserts every number the page prints and checks the formula against a flood fill.

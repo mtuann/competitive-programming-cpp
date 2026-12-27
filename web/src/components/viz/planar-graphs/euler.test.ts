@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { seeded } from '../kit/stepper/rng';
 import { QUERY, SAMPLE, WHOLE, eulerCount, floodRegions, rainbowMatrix, riverGrid, type Rect } from './euler';
 
-describe('graph-modeling: Euler formula figures', () => {
+describe('planar-graphs: Euler formula figures', () => {
 	it('numbers printed on the page', () => {
 		const cells: [number, number][] = [];
 		for (let r = 1; r <= 6; r += 1) for (let c = 1; c <= 4; c += 1) if (SAMPLE.river[r][c]) cells.push([r, c]);

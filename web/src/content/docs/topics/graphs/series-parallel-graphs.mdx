@@ -1,0 +1,726 @@
+---
+title: "Series-Parallel Graphs"
+description: "Networks built only in series and in parallel between two terminals: recognize them by two reductions that end at a single edge, prove that the order of the reductions does not matter, solve ICPC APC 2026 G Extra Transition in full, and run a DP on the decomposition tree (independent set, spanning trees, resistance). Also: treewidth at most 2, choosing terminals, ears."
+level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 60
+fullMinutes: 95
+prerequisites:
+  - topics/graphs/bfs-dfs
+  - topics/dp/foundations
+related:
+  - topics/advanced/parameterized-algorithms
+  - topics/dp/tree-dp
+  - topics/graphs/bridges-articulation
+  - topics/graphs/graph-modeling
+  - topics/math/matrix-tree-lgv
+templates:
+  - templates/graphs/series-parallel.cpp
+review:
+  status: reviewed
+  date: "2026-12-27"
+  notes: "New page, split from Graph Modeling (section Series-Parallel Graphs: Reduce To One Edge). Old facts and their new places: definitions and rules (From Brute Force, Before You Start), recognition theorem (now a complete proof: Lemma 1 undoing, Lemma 2 a reduction keeps SP by induction on the construction with facts 1-3, Lemma 3 progress; the old text cited confluence), queue implementation and its line notes (The Template), decomposition tree and independent set (DP On The Decomposition Tree), test description, APC 2026 G, the three pitfalls (mistake 1, the terminals counterexample, Planar But Not Series-Parallel), references. Corrected: the number of reductions is exactly m - 1 (old: at most n + m). New: full solution of Codeforces 2206G with own proofs (Theorem 2 extra edges, Theorem 3 well-designed = SP by an st-order), spanning trees and resistance, treewidth <= 2 (Theorem 4), choice of terminals (Theorem 5), nested ears (cited, Eppstein 1992, read), directed version, degenerate inputs. NOT submitted to the judge: the solution was compared with the path-listing brute force on all 1 893 730 connected labeled graphs with n = 3..7, 3000 small seeds and 14 edge cases, and timed on 7 max shapes (at most 0.7 s, 45 MB). Kit injected bugs: listed on the page with the first edge case that fails. Template test: tree with 2m - 1 nodes, naive and random-order reducers, independent set, spanning trees over edge subsets, resistance by Laplacian, treewidth by elimination DP and K4 minor search, Theorem 5 on all simple graphs n <= 5. Figure plan: overview yes (graph + tree), step figures 5, visualizer yes (viz/series-parallel-graphs, runs build line by line), counterexample figures 2; vitest asserts the printed numbers. Statements read: 2206G, 343A (saved copies). VNOJ and Easy tier: no fitting problem found in statements/ or the catalog. CEOI 2013 Splot (no judge) is described from the official PDF."
+---
+
+import GraphView from '~/components/viz/kit/GraphView.svelte';
+import TreeView from '~/components/viz/kit/TreeView.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import SpFrame from '~/components/viz/series-parallel-graphs/SpFrame.svelte';
+import SpViz from '~/components/viz/series-parallel-graphs/SpViz.svelte';
+import { bridgeFigure, bridgeLegend, overviewGraph, overviewLegend, overviewTree } from '~/components/viz/series-parallel-graphs/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+import MemoryHook from '~/components/visual/memory-hook/MemoryHook.astro';
+import WillItPass from '~/components/visual/speedometer/WillItPass.astro';
+
+*Core route (60 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (95 min):* the whole page.
+
+Resistor networks built only "in series" and "in parallel" are the oldest example of this class (R. J. Duffin, 1965). Two rules shrink such a
+network, one edge at a time, to a single edge between its two terminals. The history of the shrinking is a tree, and
+many hard problems become a small DP on that tree.
+
+## At A Glance
+
+- **Use when:** a graph has two special vertices and is built, or promised to be built, by series and parallel composition. Statement phrases: "every vertex lies on some path from `s` to `t`, and no two vertices can be met in both orders", "circuits of resistors in series and in parallel", "the network is made by subdividing or doubling a road". Also when an NP-hard problem (independent set, vertex cover) is asked on such a graph.
+- **Do not use when:**
+  - the graph is a tree: [Tree DP](../../dp/tree-dp/) is simpler;
+  - you only need the cut vertices or the bridges: [Bridges, Articulation Points, And Biconnected Components](../bridges-articulation/);
+  - the graph is only planar: most planar graphs are not series-parallel ([Planar But Not Series-Parallel](#planar-but-not-series-parallel));
+  - the width of the graph is small but above 2: use a DP on a tree decomposition ([Parameterized Algorithms](../../advanced/parameterized-algorithms/)).
+- **Key idea:** a vertex other than `s`, `t` with exactly two edges becomes one edge; two parallel edges become one edge. The graph is series-parallel iff this ends at the single edge `s - t`, whatever the order. Each reduction makes one node of the **decomposition tree**.
+- **Complexity:** $O((n + m) \log n)$ time, $O(n + m)$ memory (45 MB measured at $n = m = 2 \cdot 10^5$); a DP on the tree with a table of constant size is $O(m)$ more ([numbers](#how-far-it-scales)).
+- **Template:** [series-parallel.cpp](#the-template): `SPDecomp sp; sp.build(n, edges, s, t)`, then `max_independent_set(sp, w)`, `spanning_trees(sp, mod)`, `resistance(sp, r)`; also `treewidth_at_most_2(n, edges)`.
+  - **Convention:** vertices `1..n`, terminals `s ≠ t`, parallel edges allowed, no loops.
+- **Main trap:** reducing a terminal. `s` and `t` stay, even with two edges ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. define series-parallel graphs and recognize them with a queue in $O((n + m) \log n)$;
+  2. prove that the order of the reductions does not matter;
+  3. decide which extra edges keep the graph series-parallel, and solve *Extra Transition* completely;
+  4. (Going Deeper) write a DP on the decomposition tree: independent set, spanning trees, resistance;
+  5. (Going Deeper) test treewidth at most 2 and find terminals that work.
+
+## Before You Start
+
+- **Simple paths and degrees** ([BFS And DFS](../bfs-dfs/)): a simple path never repeats a vertex. The degree of a vertex is its number of edges; parallel edges all count.
+- **Structural induction:** to prove a property of every object built by some rules, prove it for the smallest object and show that each rule keeps it.
+- **DP over smaller parts** ([DP Foundations](../../dp/foundations/)): store a few numbers per part, and combine them when two parts are joined.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. In the square with edges `1-2, 1-3, 2-4, 3-4`, list the simple paths from 1 to 4.
+2. A chain has vertices of weights 1, 2, 3. What is the sum of the products over all three pairs, and how do you get it from the sum 6 and the sum of squares 14?
+
+<Hint title="Answers">
+1. `1, 2, 4` and `1, 3, 4` ([BFS And DFS](../bfs-dfs/)).
+2. $1 \cdot 2 + 1 \cdot 3 + 2 \cdot 3 = 11 = (6^2 - 14) / 2$: the square of the sum counts each pair twice and each square once.
+</Hint>
+
+**Key terms**
+
+- **two-terminal graph** $(G, s, t)$: a graph with two marked vertices $s \ne t$, its **terminals**. Parallel edges are allowed.
+- **series composition:** glue the second terminal of one graph to the first terminal of another; the two outer terminals stay.
+- **parallel composition:** glue the first terminals together and the second terminals together.
+- **series-parallel (SP) graph:** a two-terminal graph obtained from single edges by these two compositions.
+- **reduction:** one step backwards: a *series reduction* deletes a vertex with two edges, a *parallel reduction* merges two parallel edges.
+- **decomposition tree:** leaves are the input edges, every other node is one composition (S or P).
+- **maximal chain:** a path $x - v_1 - \dots - v_k - y$ of the reduced graph whose inner vertices are deleted by series reductions, taken as long as possible.
+- **treewidth:** a number that says how far a graph is from a tree; trees have 1, SP graphs at most 2.
+
+## Motivating Problem: Extra Transition
+
+ICPC Asia Pacific Championship 2026, Problem G, on Codeforces as [2206G Extra Transition](https://codeforces.com/contest/2206/problem/G) (rated 3100).
+
+> A game has $n$ levels and $m$ two-way transitions; the network is connected and has no repeated transition. A run starts at level 1, never repeats a level and succeeds when it completes level $n$.
+> The levels of such a run, in order, form a *successful path*. The network is **well-designed** if
+>
+> - every level lies on some successful path, and
+> - no two levels $i, j$ (both different from 1 and $n$) appear as $i$ before $j$ on one successful path and as $j$ before $i$ on another.
+>
+> Print `bad` if the network is not well-designed. Otherwise let $S$ be the set of pairs of levels that are not directly connected and whose extra transition keeps the network well-designed; print $\sum_{(i, j) \in S} w_i w_j$.
+>
+> Limits: up to 50 000 test cases, $3 \le n \le 2 \cdot 10^5$, $n - 1 \le m \le 2 \cdot 10^5$, the sums of $n$ and of $m$ are at most $2 \cdot 10^5$, $1 \le w_i \le 5000$; 5 s, 1024 MB.
+
+| Sample input | Sample output |
+| --- | --- |
+| `3`<br />`4 4`<br />`1 2 3 4`<br />`1 2`<br />`1 3`<br />`2 4`<br />`3 4`<br />`3 2`<br />`2026 3 9`<br />`1 3`<br />`2 3`<br />`10 11`<br />`15 51 82 49 1 55 45 5 25 91`<br />`7 10`<br />`1 6`<br />`2 5`<br />`4 7`<br />`3 8`<br />`1 9`<br />`4 6`<br />`2 10`<br />`3 9`<br />`5 9`<br />`2 8` | `4`<br />`bad`<br />`23336` |
+
+By hand, the first network is a square: the successful paths are `1, 2, 4` and `1, 3, 4`, so it is well-designed. The missing pairs are $(1, 4)$ and $(2, 3)$. Adding `1-4` only adds the path `1, 4`: still fine.
+Adding `2-3` creates `1, 2, 3, 4` and `1, 3, 2, 4`, which meet 2 and 3 in both orders. The answer is $w_1 w_4 = 4$. In the second network, level 2 is a dead end behind level 3: `bad`.
+
+The sum is not taken modulo anything. It is below $\frac{1}{2} (2 \cdot 10^5 \cdot 5000)^2 = 5 \cdot 10^{17}$, so `long long` is enough.
+
+## From Brute Force To The Idea
+
+### Brute Force: List The Paths
+
+Follow the statement: list every simple path from 1 to $n$, record who comes before whom, then add each missing edge and check again. The number of simple paths is
+exponential: a row of $k$ squares, each sharing a corner with the next, has $3k + 1$ vertices and $2^k$ paths. The [kit's brute force](#generate-tests-and-compare) does this for $n \le 7$.
+
+### Build The Graph From Edges
+
+The good networks are easy to *build*. Start from single edges; put two networks one after the other, or side by side. Formally:
+
+- a single edge $s - t$ is series-parallel;
+- **series:** if $(G_1, s_1, t_1)$ and $(G_2, s_2, t_2)$ are SP, glue $t_1$ to $s_2$; the result with terminals $s_1, t_2$ is SP;
+- **parallel:** glue $s_1$ to $s_2$ and $t_1$ to $t_2$; the result with these two terminals is SP.
+
+Only terminals are ever glued. So a vertex that is inside a part never gets another edge later. A vertex glued by a series composition is inside from then on.
+
+### Undo The Last Details First
+
+A graph does not come with its construction, but the smallest parts are visible. Two single edges in series show up as a vertex with exactly two edges; two single edges in parallel show up as parallel edges. This gives two rules:
+
+- **series reduction:** a vertex $v \ne s, t$ with exactly two edges, to $x \ne y$, is deleted, and its two edges become one edge $x - y$;
+- **parallel reduction:** two edges between the same $x$ and $y$ become one.
+
+**Theorem 1.** $(G, s, t)$ is series-parallel if and only if applying the rules, in any order, until none applies ends at the single edge $s - t$. ([Proof](#the-order-of-the-reductions-does-not-matter).)
+
+Each reduction removes exactly one edge, so an SP graph with $m$ edges needs exactly $m - 1$ reductions: $n - 2$ series and $m - n + 1$ parallel ones.
+Remember which two edges became which, and you get a tree with $m$ leaves and $m - 1$ inner nodes, the decomposition tree:
+
+<GraphView {...overviewGraph('en')} />
+
+<TreeView {...overviewTree('en')} />
+
+<Legend lang="en" items={overviewLegend('en')} />
+
+What to notice: leaves are input edges, `S3` is the series reduction that deleted vertex 3, `P1` and `P2` are the two parallel reductions. Each node stands for a part of the input with two terminals. `P1` is the purple square between 2 and 5.
+
+### What The Tree Says About Extra Edges
+
+An extra edge $u - v$ can be placed in parallel with a part whose terminals are $u$ and $v$. On a chain $x - v_1 - \dots - v_k - y$ every two vertices are the terminals of such a part: the piece of the chain between them. The surprise is that nothing else works.
+
+**Theorem 2.** In an SP graph with $n \ge 3$, the edge $u - v$ can be added if and only if $u$ and $v$ lie on one maximal chain, ends included. ([Proof](#which-extra-edges-are-allowed).)
+
+Together with **Theorem 3**, that "well-designed" means exactly "series-parallel with terminals 1 and $n$" ([proof](#well-designed-means-series-parallel)), this solves the problem: reduce, and sum over the chains as they are contracted.
+
+### How Far It Scales
+
+- **Listing paths:** $2^{(n-1)/3}$ paths on the row of squares.
+- **Reducing with a queue:** keep a sorted map of neighbors per vertex. There are $m - 1$ reductions, each with a constant number of map operations: $O((n + m) \log n)$, about $4 \cdot 10^5 \cdot 18 \approx 7 \cdot 10^6$ steps at the limits. With hash maps it is expected linear.
+- **Trying every missing edge** with this recognition: about $n^2 / 2$ runs, $2000^2 / 2 \cdot 4000 \cdot 11 \approx 9 \cdot 10^{10}$ steps already at $n = 2000$ with $m \approx n$. Theorem 2 replaces it by sums on the chains.
+- **Memory** of the full solution at $n = m = 2 \cdot 10^5$: the $n$ map headers take 4.8 MB and the $2m$ map nodes of 80 bytes 32 MB, plus the edge list and the weights (3.2 MB): about 40 MB; the largest kit run used 45 MB. No recursion.
+
+| n (m ≈ n) | listing paths | 1 s? | try every edge | 1 s? | sums on chains | 1 s? |
+| --- | --- | --- | --- | --- | --- | --- |
+| 31 | 10³ paths | yes | 10⁵ | yes | 3·10² | yes |
+| 100 | 10¹⁰ paths | no | 7·10⁶ | yes | 1·10³ | yes |
+| 2·10³ | – | no | 9·10¹⁰ | no | 4·10⁴ | yes |
+| 2·10⁵ | – | no | – | no | 7·10⁶ | yes |
+
+<WillItPass rows={[{ ops: 9e10, label: 'try every missing edge, n = 2000' }, { ops: 7e6, label: 'reduce once, n = 2·10⁵' }]} caption="1 s" />
+
+## Worked Example, Step By Step
+
+The graph of the overview: $n = 7$, edges `1-2, 2-3, 3-5, 2-4, 4-5, 5-6, 6-7, 1-7`, terminals 1 and 7. Take $w_v = v$ to follow the sum of *Extra Transition* as well.
+
+### Step 1: Fill The Queue
+
+<SpFrame step={0} lang="en" />
+
+What to notice: 2 and 5 have three neighbors, so only 3, 4 and 6 wait. The terminals 1 and 7 have two edges each, but they never enter the queue.
+
+### Step 2: Vertex 3 Becomes An Edge
+
+<SpFrame step={1} lang="en" />
+
+What to notice: the new edge `2-5` stands for the path `2, 3, 5`. In the tree, the leaves `2-3` and `3-5` hang under `S3`.
+
+### Step 3: Vertex 4 Gives A Second Edge, And They Merge
+
+<SpFrame step={3} lang="en" />
+
+What to notice: `S3` and `S4` were parallel and became `P1`. Vertices 2 and 5 each lost a neighbor and enter the queue. The two chains `2, 3, 5` and `2, 4, 5` are now complete.
+Their only non-adjacent pair is the pair of ends $(2, 5)$. It is shared by both chains and must be counted **once**: $+10$.
+
+### Step 4: The Long Chain Grows
+
+<SpFrame step={6} lang="en" />
+
+What to notice: after 6, 2 and 5 are deleted, the edge `S5` stands for the chain `1, 2, 5, 6, 7`. The piece between 2 and 5 is the whole of `P1`, not an input edge.
+
+### Step 5: The Last Merge
+
+<SpFrame step={8} lang="en" />
+
+What to notice: `S5` merged with the input edge `1-7` into `P2`, and one edge between the terminals is left: series-parallel. The tree has $2 \cdot 8 - 1 = 15$ nodes.
+
+**The sum.** On the chain `1, 2, 5, 6, 7` the pairs that are neither consecutive nor both ends are $(1, 5), (1, 6), (2, 6), (2, 7), (5, 7)$: $5 + 6 + 12 + 14 + 35 = 72$.
+As a formula: the sum is 21 and the sum of squares 115, so all pairs give $(21^2 - 115) / 2 = 163$; consecutive pairs give $2 + 10 + 30 + 42 = 84$; the ends give 7; $163 - 84 - 7 = 72$.
+The ends $(1, 7)$ are adjacent and are not counted. With the 10 of step 3 the answer is **82**.
+
+## Guided Exercise
+
+The player runs `build` of the template. Edit the edges (`u-v`, vertices 1..8) and the two terminals, or press Random.
+
+<SpViz client:visible lang="en" />
+
+1. Before stepping: how many series and how many parallel reductions will the example need?
+2. Change the terminals to `2 5`. Is the graph still series-parallel? And with `3 4`?
+3. Go back to `1 7` and add the edge `2-6`. Predict the verdict with Theorem 2, then check.
+4. Now add `3-4` to the original graph instead. What is left when the queue is empty?
+5. Enter `1-2 1-3 2-4 3-4 2-3` with terminals `1 4`, then with `2 3`.
+
+<Hint title="Check 1">
+$n - 2 = 5$ series and $m - n + 1 = 2$ parallel reductions.
+</Hint>
+
+<Hint title="Check 2">
+With `2 5` yes: the graph is three chains between 2 and 5 (through 3, through 4, and `2, 1, 7, 6, 5`). With `3 4` no: 1, 6 and 7 disappear, which leaves the edges `2-3, 3-5, 2-4, 4-5, 2-5`. Vertices 2 and 5 have three edges each, and 3 and 4 are terminals now.
+</Hint>
+
+<Hint title="Check 3">
+2 and 6 lie on the chain `1, 2, 5, 6, 7`, so the graph stays series-parallel. The new edge becomes parallel to the piece `2, 5, 6`.
+</Hint>
+
+<Hint title="Check 4">
+3 and 4 lie on different chains between 2 and 5, so the graph is not series-parallel any more. Vertex 6 is deleted, and the player stops with six vertices: 2, 3, 4 and 5 have degree 3.
+</Hint>
+
+<Hint title="Check 5">
+Stuck at once with `1 4`; series-parallel with `2 3` ([counterexample](#counterexample-the-same-graph-with-other-terminals)).
+</Hint>
+
+## Why It Works
+
+A *part* is the sub-graph of one node of the construction. In a series composition, call the glued vertex $c$.
+
+### The Order Of The Reductions Does Not Matter
+
+Three small facts about an SP graph $(G, s, t)$, each by induction on the construction:
+
+- **Fact 1.** Every vertex has degree at least 1, and $s \ne t$.
+- **Fact 2.** If $G$ has an edge $e$ between $s$ and $t$, then $G$ is the single edge $e$ or $G - e$ is SP. *Proof.* In a series composition, one part does not contain $s$ and the other does not contain $t$, so there is no such edge. In a parallel composition of $A$ and $B$ let $e$ be in $A$. If $A$ is just $e$, then $G - e = B$. Otherwise $A - e$ is SP by induction, and so is $(A - e)$ in parallel with $B$. ∎
+- **Fact 3.** If $t$ has degree 1, then $G$ is a single edge, or $G$ is an SP graph $H$ followed in series by the edge at $t$. (The same holds for $s$.) *Proof.* A parallel composition gives $t$ degree at least 2 by fact 1. In a series composition of $A$ and $B$, $t$ has degree 1 in $B$. By induction $B$ is a single edge, and $H = A$; or $B$ is $B'$ followed by the edge, and $H$ is $A$ followed by $B'$. ∎
+
+**Lemma 1 (undoing a reduction keeps SP).** If an edge of an SP graph is replaced by two parallel edges, or by a path of two edges through a new vertex, the graph is still SP.
+
+*Proof.* Induction on the construction. For a single edge the result is one parallel or one series composition of two edges. Otherwise the edge lies in one part; replace it there. The part stays SP with the same terminals, and the composition is unchanged. ∎
+
+**Lemma 2 (a reduction keeps SP).** If $G$ is SP and a rule turns $G$ into $G'$, then $G'$ is SP with the same terminals.
+
+*Proof.* Induction on the number of edges. No rule applies to a single edge. Let $G$ be composed of the parts $A$ and $B$. If the two edges of the rule lie in the same part, the rule applies inside that part (a deleted vertex has all its edges there, and it is not a terminal of the part, because terminals of the part that are not $s, t$ have an edge in the other part). By induction that part stays SP, so $G'$ is SP. Two cases remain, with one edge in $A$ and one in $B$.
+
+- *Parallel reduction of $e$ in $A$ and $f$ in $B$.* Both parts contain both ends of these edges. Parts in series share only one vertex, so the composition is parallel, and the two edges join $s$ and $t$. Merging them is the same as deleting $f$ from $B$. By fact 2, $B$ is just $f$, and $G' = A$; or $B - f$ is SP, and $G'$ is $A$ in parallel with $B - f$.
+- *Series reduction at $v$.* The vertex $v \ne s, t$ is shared by both parts, so the composition is a series one and $v = c$, with degree 1 in $A$ and in $B$. By fact 3, $A$ is an SP graph $A'$ (or nothing) followed by an edge $x - c$, and $B$ is an edge $c - y$ followed by $B'$ (or nothing). Then $G'$ is $A'$, the edge $x - y$ and $B'$ in series. ∎
+
+**Lemma 3 (progress).** If $G$ is SP and not a single edge, a rule applies.
+
+*Proof.* Take a composition in the construction whose two parts are single edges (a deepest one). If it is parallel, the two edges are parallel. If it is a series composition, its middle vertex $c$ is not a terminal, gets no edge later, and so has exactly two edges, to two different vertices (the terminals of that part). ∎
+
+*Proof of Theorem 1.* Every reduction removes one edge, so the process stops. If $G$ is SP, it stays SP by Lemma 2 and cannot stop before the single edge by Lemma 3. If the process ends at the single edge $s - t$, read it backwards: by Lemma 1 every graph on the way is SP, also $G$. ∎
+
+### Well-Designed Means Series-Parallel
+
+**Theorem 3.** A connected graph without loops is well-designed for the terminals $s, t$ if and only if $(G, s, t)$ is series-parallel.
+
+*SP graphs are well-designed.* Induction on the construction, with "no two vertices are met in both orders" for all vertices.
+
+- *Series:* a simple path from $s$ to $t$ passes $c$ once. It is a simple path of $A$ followed by one of $B$, so all of $A$ comes before the rest of $B$, and inside each part the order is fixed by induction. Every path of $A$ can be extended through $B$, and the other way around, so every vertex is used.
+- *Parallel:* a simple path cannot leave a part before its end, because the parts only share $s$ and $t$. So it stays in one part, and vertices of different parts never share a path.
+
+*Well-designed graphs are SP.* First, a reduction keeps a graph well-designed. Merging parallel edges does not change the paths, seen as vertex lists. After a series reduction at $v$, replace the new edge $x - y$ on a path by $x, v, y$: this is a path of the old graph with the other vertices in the same order. In the same way, a path of the old graph loses at most $v$.
+So reduce until no rule applies, and let $G$ be the result. We show that $G$ is the single edge $s - t$.
+
+$G$ has no parallel edges. Every vertex $v \ne s, t$ lies on a path from $s$ to $t$, so it has degree at least 2. Degree 2 would allow a series reduction, so the degree is **at least 3**.
+
+*Numbering.* Number the vertices of some path from $s$ to $t$ in order. While a vertex $z$ has no number, take a path from $s$ to $t$ through $z$ and on it the stretch around $z$ of vertices without numbers. The stretch lies between two numbered vertices $a$ and $b$; insert it into the order right after the lower of the two, in the direction from the lower to the higher. In the end $s$ is first, $t$ is last, and every other vertex has a lower and a higher neighbor. Direct all edges from lower to higher. Then every vertex can be reached from $s$, and $t$ can be reached from every vertex.
+
+Suppose some vertex has two or more outgoing edges, and let $v$ be the **last** one. Vertex $v$ has two different higher neighbors, so at least one vertex other than $t$ can be reached from $v$; let $a$ be the **first** such vertex after $v$. It has these properties:
+
+- the only incoming edge of $a$ from a vertex reachable from $v$ is $v \to a$, because $a$ is the first one;
+- $a$ comes after $v$, so it has one outgoing edge. Its degree is at least 3, so it has another incoming edge $p \to a$, and $p$ is not reachable from $v$.
+
+If $v = s$ this is impossible, since every vertex is reachable from $s$. Otherwise $v$ and $a$ are both inner vertices. One directed path goes from $s$ to $v$, then to $a$ and on to $t$: it has $v$ before $a$. For another path, go from $s$ to $p$; this part contains no vertex that is reachable from $v$. Then take $p, a, v$, using the edge $v \to a$ backwards, then another outgoing edge $v \to b$, and a directed path from $b$ to $t$. This last part avoids $a$, because $b$ comes after $a$, or is $t$. So the whole path is simple and has $a$ before $v$. This contradicts "well-designed".
+
+So every vertex except $t$ has exactly one outgoing edge. With $k$ inner vertices there are $k + 1$ edges, but each inner vertex has at least 2 incoming edges and $t$ at least 1, so $k + 1 \ge 2k + 1$ and $k = 0$. The reductions ended at the single edge $s - t$, and by Theorem 1 the original graph is SP. ∎
+
+### Which Extra Edges Are Allowed
+
+Read the decomposition tree with chains instead of single S nodes: an S node together with its S children, their S children and so on is one **maximal chain** $x - v_1 - \dots - v_k - y$. Its *pieces*, the parts between consecutive vertices, are input edges or P nodes. Every inner vertex of the graph is an inner vertex of exactly one maximal chain, the one in which it was deleted.
+
+*Proof of Theorem 2.* If $u$ and $v$ lie on one maximal chain, the pieces between them form an SP part with terminals $u, v$. Put the new edge in parallel with it; the rest of the construction stays the same.
+
+Now let $u$ and $v$ lie on no common maximal chain. In $G + uv$, contract every part of the tree that has neither $u$ nor $v$ strictly inside. These are reductions of $G + uv$ too, since they delete only other vertices with the same edges as in $G$. Then delete every other chain vertex between two contracted pieces, again by series reductions. Call the result $R$. In $R$:
+
+- *A vertex $z \ne s, t, u, v$ has degree at least 3.* It is inner on a chain, and at least one of the two pieces next to it was not contracted (otherwise $z$ would have been deleted). That piece is a P node with at least two children left: contracted children are merged into one edge, and the piece itself would be contracted if only that edge were left. Each child gives $z$ a different neighbor, and the piece on the other side gives one more.
+- *$u$ and $v$ have degree at least 3 unless they are terminals.* Each has a neighbor on either side of its chain, and the new edge. The other end of the new edge is not one of these neighbors: every edge of $R$ except $u - v$ joins two vertices of a common maximal chain.
+- *There are no parallel edges.* The contracted children of a P node were merged, and the new edge is not parallel to another one, for the reason just given.
+- *$R$ has more than two vertices:* $s$ and $t$ are the ends of a common chain as soon as $n \ge 3$, so $u$ or $v$ is not a terminal, and it is still there.
+
+So no rule applies to $R$, and $R$ is not a single edge. By Theorem 1, $G + uv$ is not SP. ∎
+
+**Counting each pair once.** Two cases cover all pairs on a common chain:
+
+- *Not consecutive, and not both ends.* One of the two, say $v_i$, is an inner vertex. All its edges and all other chains through it lie in the two pieces next to it, and these pieces do not contain the other vertex. So the pair is not adjacent and lies on this chain only: count it when the chain is complete.
+- *Consecutive, or both ends.* Then the pair is the pair of ends of an edge $x - y$ of the reduced graph. Several chains may have been merged into this edge. When the edge is used in a series reduction, one of its ends is deleted, so the pair never comes back. Count it at that moment, or at the very end for the last edge, unless one of the merged edges was an input edge.
+
+### Counterexample: The Same Graph With Other Terminals
+
+<GraphView {...bridgeFigure('en', '14')} />
+
+<GraphView {...bridgeFigure('en', '23')} />
+
+<Legend lang="en" items={bridgeLegend('en')} />
+
+This graph is the Wheatstone bridge, the square of sample 1 with the extra edge `2-3`. With terminals 1 and 4, vertices 2 and 3 have three edges and nothing reduces. With terminals 2 and 3, vertices 1 and 4 have two edges each, and three parallel edges `2-3` merge into one.
+A smaller example is the path `1-2-3`: SP with terminals 1 and 3, but not with 1 and 2, because vertex 3 is a dead end.
+So "series-parallel" is a property of the graph **and** its two terminals. A program that also reduces $s$ or $t$ answers a different question: here it would accept the bridge from 1 to 4.
+
+## Implementation
+
+### The Template
+
+`series-parallel.test.cpp` grows 3000 random SP graphs and checks the tree and the independent set against all vertex subsets. It compares `build` with two naive reducers on 20 000 random multigraphs, one of which picks a random applicable rule each time, and with the path definition of "well-designed" on thousands of random simple graphs.
+It also checks spanning trees over all edge subsets, resistance against a linear system, treewidth on every simple graph with at most 5 vertices, and a path of $2 \cdot 10^5$ vertices.
+
+<CodeFromFile path="templates/graphs/series-parallel.cpp" mark="53-64,69-71,73-82,83" />
+
+- **Lines 53–64 (`add`):** a new edge, or a merge into a P node. The map keeps one edge per pair, so parallel edges never exist and the degree of a vertex is the size of its map. After a merge, both ends have lost a neighbor and may have two left.
+- **Lines 69–71:** insert the input edges, then fill the queue. The terminals are never pushed.
+- **Lines 73–82:** series reductions. A popped vertex may be out of date; line 76 checks its degree again. When $x - y$ is a new edge, $x$ and $y$ swap one neighbor for another, so their degrees stay the same and nobody has to be pushed.
+- **Line 83:** success means two vertices left, joined by one edge. A dead end (degree 1), an isolated vertex or a vertex stuck at degree 3 fails here.
+
+Degrees never grow, so a vertex that reaches degree 2 is pushed at that moment and is not missed. The [DPs](#dp-on-the-decomposition-tree) in the rest of the file use the nodes in creation order: children come before parents, so no recursion is needed.
+
+### Full Solution Of The Motivating Problem
+
+The solution keeps no tree. Each edge of the reduced graph carries what the sum needs.
+
+<CodeFromFile path="solutions/graphs/series-parallel-graphs/extratransition.cpp" mark="23-29,35-39,41-47,51-56,73-77,81-84" />
+
+- **Lines 23–29:** a chain stores, for its inner vertices, the sum of $w$ and of $w^2$, and the sum over consecutive pairs with the ends included. `direct` says that an input edge joins the ends.
+- **Lines 35–39 (`close`):** the chain is complete. All pairs, minus consecutive pairs, minus the pair of ends.
+- **Lines 41–47 (`piece`):** the edge goes into a series reduction. A chain simply continues. Any other edge becomes one step of the new chain, and its pair of ends is counted here if it is not an input edge.
+- **Lines 51–56:** a parallel merge completes both chains.
+- **Lines 73–77:** two pieces and the vertex $v$ between them form a longer chain.
+- **Lines 81–84:** the verdict; then the last edge $1 - n$ is completed in the same way.
+
+We could not submit this program to the judge. It reproduces the three sample answers. It agrees with the brute force on **all** 1 893 730 connected labeled graphs with 3 to 7 vertices (random weights) and on the kit's random tests, and it takes at most 0.7 s on the largest tests.
+
+## Common Mistakes
+
+Each test is one test case of *Extra Transition* (the line $t$ and the weights are left out; all weights are 1).
+
+**1. Reducing a terminal.** The terminals may have degree 2.
+
+```cpp
+if (adj[z].size() == 2) st.push_back(z);   // WRONG: 1 and n must stay
+```
+
+Test: `4 5` with `1 2, 1 3, 2 3, 2 4, 3 4` (the bridge). Expected `bad`.
+
+**2. Forgetting the ends after a merge.** After a parallel merge, both $x$ and $y$ may have reached degree 2. If you do not push them, the program stops too early and prints `bad` for good graphs.
+Test: `6 6` with `2 3, 3 5, 2 4, 4 5, 1 2, 5 6`. Expected 4: the pairs $(1, 5), (1, 6), (2, 5), (2, 6)$.
+
+**3. Counting the ends once per chain.** Chains that were merged share their ends.
+Test: the square `4 4` with `1 2, 1 3, 2 4, 3 4`. Expected 1, not 2.
+
+**4. Counting an input edge.** A pair of ends that is already adjacent is not in $S$.
+Test: the triangle `3 3` with `1 2, 2 3, 1 3`. Expected 0.
+
+**5. Testing only one of the final conditions.** "Vertex 1 has one edge" also holds when a dead end or a separate stuck part is left.
+Test: `3 2` with `1 3, 2 3` (sample 2). Expected `bad`.
+
+**6. `int` in the sum.** On a path with $n = 2 \cdot 10^5$ and all weights 5000 the answer is 499 992 500 025 000 000, and the square of the chain sum is $10^{18}$.
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Extra Transition (motivating) | list all simple paths, then try every missing edge | 14 |
+
+The answer is unique, so no checker is needed. The brute force knows nothing about series-parallel graphs, so it also tests Theorems 2 and 3.
+
+<CodeFromFile path="solutions/graphs/series-parallel-graphs/extratransition.gen.cpp" mark="11-25,86-104" />
+
+Lines 11–25 list the edge cases. Lines 86–104 (`grow`) build a random simple SP graph: subdivide an edge, put a chain next to it, or replace it by two chains, so that the ends are not adjacent.
+Small inputs have $n \le 7$. The seven max shapes are a path, a cycle through both terminals, a fan, a ladder (which is `bad`), many paths of two edges between 1 and $n$, a random SP graph, and 50 000 tiny test cases.
+
+<CodeFromFile path="solutions/graphs/series-parallel-graphs/extratransition.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh extratransition 500` in `solutions/graphs/series-parallel-graphs` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/graphs/series-parallel-graphs --max 7` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: reducing the terminals (mistake 1) failed first on edge case 3; no push after a merge (mistake 2) on edge case 9; ends once per chain (mistake 3) on edge case 2; counting input edges (mistake 4) on edge case 1; no test of the number of vertices left (mistake 5) on edge case 3. The `int` sum (mistake 6) passes every small test and fails on max shape 0.
+
+**When a test fails,** print every reduction with the vertex, the two neighbors and the pairs it counted, next to the list of good pairs from the brute force.
+
+**Edge-case checklist for series-parallel graphs:**
+
+- $n = 3$: the path, the triangle, a dead end;
+- a terminal of degree 1 and a terminal of degree 2;
+- two or more chains with the same ends, with and without the direct edge;
+- a chain nested in a piece of another chain;
+- the bridge and $K_4$ (nothing reduces); a stuck part that hangs on a good one;
+- parallel input edges, loops, isolated vertices, $s = t$ when the statement allows them ([Degenerate Inputs](#degenerate-inputs));
+- a path of maximal length with maximal weights.
+
+The generator covers every item except the one before the last, which the statement excludes; the template test covers that one.
+
+## Going Deeper
+
+Everything above is the core: the two rules, the proofs, and the full solution of *Extra Transition*. This layer uses the decomposition tree for DP, drops the fixed terminals (treewidth at most 2), and shows how to find terminals, how ears describe the class, and what changes for directed graphs. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### DP On The Decomposition Tree
+
+Every node of the tree is a part that touches the rest of the graph only at its two terminals. So a table indexed by "what happens at the two terminals" is enough, and the node's table follows from its two children.
+Maximum independent set and minimum vertex cover are NP-hard on general graphs; here they take linear time after `build` (the general method: Takamizawa, Nishizeki and Saito 1982).
+
+For a **maximum weight independent set**, let $f[i][j]$ be the best weight of the vertices strictly inside the part when terminal $a$ is taken ($i = 1$) or not, and terminal $b$ likewise ($j$).
+
+- Leaf: $f[1][1] = -\infty$ (both ends of an edge cannot be taken), all others 0.
+- P with children $A, B$: $f[i][j] = f_A[i][j] + f_B[i][j]$, since the insides are independent.
+- S with children $A$ (terminals $a, v$) and $B$ (terminals $v, b$): $f[i][j] = \max_{k} \big(f_A[i][k] + f_B[k][j] + k \cdot w_v\big)$.
+- Answer: $\max_{i, j} \big(f_\mathrm{root}[i][j] + i \cdot w_a + j \cdot w_b\big)$, where $a, b$ are the terminals of the root.
+
+*Example.* In the worked example with $w_v = v$: `S3` has $f[0][0] = 3$ and all other entries 0; `S4` has $f[0][0] = 4$; `P1` has $f[0][0] = 7$. The best set is $\{3, 4, 7\}$ with weight 14.
+
+<CodeFromFile path="templates/graphs/series-parallel.cpp" mark="95-99,103-118,120-124" />
+
+- **Lines 95–99:** a child may store its terminals the other way around; `oriented` flips its table.
+- **Lines 103–118:** the three rules. **Lines 120–124:** the answer at the root.
+
+**Pitfall: adding a terminal's weight too early.** The table counts inner vertices only. A terminal is shared by several parts, so its weight is added once: at the S node that makes it an inner vertex, or at the root.
+
+### Spanning Trees And Resistance By The Same Reductions
+
+For a part $H$ with terminals $a, b$ let $T(H)$ be the number of spanning trees, and $F(H)$ the number of spanning forests with exactly two trees, one with $a$ and one with $b$.
+
+- Leaf: $T = 1$ (take the edge), $F = 1$ (leave it out).
+- Series: $T = T_1 T_2$ and $F = T_1 F_2 + F_1 T_2$. The glued vertex must be joined to both ends, or to exactly one of them.
+- Parallel: $T = T_1 F_2 + F_1 T_2$ (exactly one part joins $a$ and $b$, otherwise there is a cycle or a gap) and $F = F_1 F_2$ (no part joins them).
+
+**Resistance.** Let every edge be a resistor of 1 ohm. Then the resistance between the terminals is $R = F / T$. *Proof.* For a leaf, $1 / 1$. In series, $\frac{F_1}{T_1} + \frac{F_2}{T_2} = \frac{F_1 T_2 + T_1 F_2}{T_1 T_2}$. In parallel, $1 \big/ \big(\frac{T_1}{F_1} + \frac{T_2}{F_2}\big) = \frac{F_1 F_2}{T_1 F_2 + F_1 T_2}$. These are the rules above. ∎
+
+*Example.* In the worked example, `S3` and `S4` have $(T, F) = (1, 2)$, `P1` has $(4, 4)$, `S2` has $(4, 8)$, `S5` has $(4, 16)$ and the root has $(20, 16)$: 20 spanning trees, and a resistance of $16 / 20 = 0.8$ ohm.
+Check with Ohm's rules: two parallel branches of 2 ohms make 1 ohm between 2 and 5; the chain has $1 + 1 + 1 + 1 = 4$ ohms; in parallel with the edge `1-7` this is $\frac{4 \cdot 1}{4 + 1} = 0.8$.
+
+<CodeFromFile path="templates/graphs/series-parallel.cpp" mark="130-141,148-153" />
+
+- **Lines 130–141:** both counts modulo `mod`. **Lines 148–153:** resistance for any positive values.
+
+On a general graph the number of spanning trees needs a determinant, $O(n^3)$ ([Matrix-Tree Theorem And LGV Lemma](../../math/matrix-tree-lgv/)).
+
+**Pitfall: a quotient modulo $p$ is not the resistance.** $F$ and $T$ are exact counts only as long as they are smaller than the modulus. For the resistance use `double` and the Ohm rules.
+
+### No Fixed Terminals: Treewidth At Most 2
+
+A **tree decomposition** of a graph is a tree of *bags* (vertex sets) such that both ends of every edge share a bag, and the bags that contain a given vertex form a connected subtree. Its width is the size of the largest bag minus 1, and the **treewidth** is the smallest width.
+
+**Theorem 4.** A simple graph has treewidth at most 2 if and only if the following empties it: while some vertex has degree at most 2, delete it and, if it had two neighbors, join them by an edge.
+
+*Proof.* If the process empties the graph, put the vertices back in reverse order. When $v$ comes back, its at most two neighbors are joined, so they share a bag (one neighbor is in some bag anyway). Attach the new bag $\{v\} \cup N(v)$ to it. The width stays at most 2.
+Conversely, let the treewidth be at most 2, and remove bags contained in a neighboring bag. A leaf bag then has a vertex that is in no other bag. All its neighbors are in that bag of at most 3 vertices, so its degree is at most 2 (with a single bag this holds for every vertex). So a vertex to delete exists. For any vertex $v$ of degree at most 2, deleting it and joining its neighbors $x, y$ is the same as merging $v$ into $x$. Replace $v$ by $x$ in every bag: the width does not grow. So the process goes on until the graph is empty. ∎
+
+An SP graph has treewidth at most 2, for a series reduction is such a step, and the last two vertices have degree at most 1. The converse is false: a star with three leaves has treewidth 1, but it is not SP for any terminals, because a third leaf is always a dead end. The missing operation is deleting a dead end; Korneyenko's *generalized* series-parallel graphs add it.
+
+**Known facts,** cited: a graph has treewidth at most 2 iff it has no $K_4$ minor, and iff each of its biconnected components is series-parallel for some two terminals (Bodlaender 1998). Trees, cactus graphs and outerplanar graphs all have treewidth at most 2.
+
+<CodeFromFile path="templates/graphs/series-parallel.cpp" mark="164-165,167-178" />
+
+- **Lines 164–165:** every vertex of degree at most 2 starts on the stack. **Lines 167–178:** delete, join, push the neighbors. The `set` merges parallel edges.
+
+The template test compares this function with the best elimination order and with a search for a $K_4$ minor, on every simple graph with at most 5 vertices and 1500 random ones with 6. A DP over the elimination order works like the DP above, with a table for the two neighbors of the deleted vertex.
+
+**An edge bound.** Each of the first $n - 2$ deletions removes at most 2 of the original edges, and the last two vertices have at most one. So a simple graph with treewidth at most 2 has $m \le 2n - 3$ edges for $n \ge 2$. In *Extra Transition*, $m > 2n - 3$ means `bad` at once.
+
+### Choosing The Terminals
+
+Sometimes the statement gives no terminals: "is this circuit series-parallel between some two points?"
+
+**Theorem 5.** Let $G$ be a graph without loops, $n \ge 3$, $s \ne t$. Then $(G, s, t)$ is SP if and only if $G$ with the extra edge $s - t$ is connected, has no cut vertex, and has treewidth at most 2.
+
+*Proof.* Let $(G, s, t)$ be SP. Then every vertex lies on a simple path from $s$ to $t$ (Theorem 3), and with the edge $s - t$ on a cycle through this edge. A cycle without one of its vertices is still connected and still contains $s$ or $t$, so $G + st$ has no cut vertex. The reductions of $G$ also run in $G + st$ and leave only $s$ and $t$; as steps of Theorem 4 they show that the treewidth is at most 2.
+
+Conversely, let $H = G + st$ have these properties, and merge parallel edges. All degrees are at least 2. If $n = 3$, the third vertex has degree 2. If $n \ge 4$, the tree decomposition without contained bags has at least two leaves. Each leaf bag has a private vertex of degree at most 2, and two private vertices of different bags are not adjacent. Since $s$ and $t$ are adjacent, one of the two is not a terminal. In both cases a series reduction applies at some $v \ne s, t$. It keeps the treewidth at most 2 (Theorem 4) and creates no cut vertex: any path through $v$ now uses the edge between its neighbors. By induction we reach $n = 2$. The extra edge $s - t$ never touches a deleted vertex, so the same series reductions work in $G$. The last one deletes the third vertex, whose neighbors are $s$ and $t$, so it leaves an edge $s - t$ in $G$ too. After merging parallel edges, $G$ has become the single edge $s - t$. ∎
+
+So, in practice:
+
+- if $G$ has no cut vertex and treewidth at most 2, **the two ends of any edge** work, since $G + st$ then only repeats an edge;
+- if $G$ has cut vertices, its blocks must form a path ([block-cut tree](../bridges-articulation/)), and $s, t$ must lie in the two end blocks and not be cut vertices. Otherwise some block is a dead end. In every block, the two vertices where the path enters and leaves must work as terminals;
+- to test one given pair, run `build`.
+
+### Ear Decompositions
+
+A graph with no cut vertex can be built from one edge or cycle by adding *ears*, paths whose two different ends are already there ([Ear Decompositions And Chains](../bridges-articulation/#ear-decompositions-and-chains)). Eppstein (1992) characterized SP graphs by them. An ear decomposition that starts with a single edge is **nested** if
+
+- both ends of every later ear lie on one earlier ear, and
+- on each ear, the intervals cut out by the ears attached to it never cross: two of them are disjoint or one contains the other.
+
+A graph without cut vertices is series-parallel iff it has a nested ear decomposition; then every open ear decomposition that starts with an edge is nested. (Cited; not proved here.) The bridge shows both sides: start with the edge `2-3` and add the ears `2, 1, 3` and `2, 4, 3`: nested. In $K_4$, start with the edge `1-2`, add `1, 3, 2` and then `3, 4, 1`; the last edge `2-4` has its ends on two different ears, and no earlier ear contains both.
+
+Theorem 2 has the same picture: an extra edge is a new ear, and both its ends must lie on one chain.
+
+### Directed Series-Parallel Graphs
+
+With all edges directed from $s$ to $t$, the compositions are the same and the graph is acyclic. The series rule needs a vertex with exactly **one incoming and one outgoing** edge, the parallel rule two edges with the same start and the same end. This is the setting of Valdes, Tarjan and Lawler (1982), who recognize the class in linear time. They also treat the *vertex* version, where vertices are composed (one task after the other, or side by side) instead of edges.
+
+**Pitfall:** a vertex with two incoming edges and no outgoing one also has degree 2. In the directed version it is a dead end, not a series vertex.
+
+### Variant Chooser
+
+| Situation | Tool | Cost |
+| --- | --- | --- |
+| terminals given, yes or no | reductions with a queue (`build`) | $O((n + m) \log n)$ |
+| which extra edges keep it SP | pairs on one maximal chain | same |
+| best subset, coloring, counting on an SP graph | DP on the decomposition tree | $O(m k^3)$ with $k$ states per terminal |
+| number of spanning trees, resistance between $s$ and $t$ | the pair $(T, F)$, or Ohm's rules | $O(m)$ |
+| no terminals, or dead ends allowed | delete vertices of degree at most 2 (`treewidth_at_most_2`) | $O((n + m) \log n)$ |
+| terminals must be found | ends of any edge of a block; blocks must form a path | $O((n + m) \log n)$ |
+| directed edges | in-degree 1 and out-degree 1 | same |
+
+## Special Cases And Optimizations
+
+### Degenerate Inputs
+
+- **$s = t$:** not a two-terminal graph; `build` returns `false`. A cycle through one vertex is SP only after you choose two different terminals on it.
+- **Loops:** no composition creates one, so `build` returns `false`. If the task is about simple paths, loops play no role: delete them first.
+- **$n = 2$:** one or more parallel edges $s - t$ are SP; no edge at all is not.
+- **Isolated vertices and extra components:** never SP, since every vertex must lie on a path from $s$ to $t$. A separate cycle also fails: it reduces until one of its vertices has a single neighbor, and that one is stuck.
+- **Parallel input edges** are fine; `add` merges them at once.
+- **A series vertex whose two edges go to the same neighbor** ($x = y$) cannot be deleted: it is a dead end with a double edge. The map stores such a pair as one edge, so the vertex has degree 1 and blocks, as it should.
+
+### Planar But Not Series-Parallel
+
+Every SP graph is planar: both compositions can be drawn with the terminals on the outside. The converse fails ([Planar Graphs And Euler's Formula](../planar-graphs/)).
+
+- $K_4$ is planar and every vertex has degree 3, so nothing reduces for any terminals.
+- The $3 \times 3$ grid is planar. Its four corners have degree 2. Delete them and join their neighbors: the middle vertex now has four neighbors on a cycle of length 4, all with degree 3. So its treewidth is above 2.
+
+### Faster Recognition
+
+Hash maps instead of `std::map` make the reductions expected $O(n + m)$. Valdes, Tarjan and Lawler reach worst-case linear time.
+
+## Connections And History
+
+- **From tree DP.** The decomposition tree is a tree of *edges and compositions*. The DP is [Tree DP](../../dp/tree-dp/) with two boundary vertices instead of one.
+- **To tree decompositions.** SP graphs are the width-2 case of the treewidth DP in [Parameterized Algorithms](../../advanced/parameterized-algorithms/).
+- **To biconnected components.** Theorem 5 splits the question into blocks; see [Bridges, Articulation Points, And Biconnected Components](../bridges-articulation/).
+- **To continued fractions.** Adding one unit resistor in series or in parallel changes $R$ to $R + 1$ or $\frac{R}{R + 1}$. Codeforces [343A Rational Resistance](https://codeforces.com/problemset/problem/343/A) runs this backwards with Euclid's algorithm ([Continued Fractions And The Stern-Brocot Tree](../../math/continued-fractions-stern-brocot/)).
+- **A contest DP on such a structure.** CEOI 2013 *Splot* ([statement](https://ceoi2013.hsin.hr/tasks/tasks_day1.pdf), [solutions](https://ceoi2013.hsin.hr/tasks/tasks_and_solutions.pdf)) gives a parking lot as an expression of series and parallel compositions and asks for the most cars that can still leave. Its compositions join *vertices* by new roads, so the leaves are single vertices. The official solution keeps a few numbers per part, by the direction in which its cars can leave.
+- **History.** Duffin (1965) studied the networks of electrical engineering as graphs. Valdes, Tarjan and Lawler (1982) gave linear-time recognition. Takamizawa, Nishizeki and Saito (1982) showed that many combinatorial problems are linear on the class, an early example of the DPs later generalized to bounded treewidth.
+
+## Check Yourself
+
+1. An SP graph has 100 vertices and 150 edges. How many series and parallel reductions does `build` make, and how many nodes has the tree?
+
+<Hint title="Answer">
+98 series and 51 parallel reductions, 149 in all; the tree has $2 \cdot 150 - 1 = 299$ nodes.
+</Hint>
+
+2. **Find the bug.** After a series reduction, a program that keeps parallel edges in an adjacency list pushes nothing, and after a parallel merge it pushes only $x$. Find an SP graph on which it fails.
+
+<Hint title="Answer">
+The worked example: when `S3` and `S4` merge between $x = 2$ and $y = 5$, vertex 5 also drops to degree 2 and must be pushed. Without it, 6 and 2 are deleted and 5 stays ([mistake 2](#common-mistakes)).
+</Hint>
+
+3. **Is the condition still valid?** A graph is SP for the terminals $s$ and $t$. Is it still SP after an edge is deleted?
+
+<Hint title="Answer">
+Not always. Delete one edge of the path `1-2-3`: vertex 2 is a dead end. Its treewidth stays at most 2, because deleting edges cannot raise it.
+</Hint>
+
+4. In *Extra Transition*, the network is a cycle through 1 and $n$ with $p$ inner levels on one side and $q$ on the other ($p, q \ge 1$). How many pairs are in $S$?
+
+<Hint title="Answer">
+Each side is a chain with $p + 2$ (or $q + 2$) vertices. It has $\binom{p + 2}{2} - (p + 1) - 1$ pairs that are neither consecutive nor both ends, and the same for $q$; the pair $(1, n)$ counts once. For $p = q = 1$ (the square) this is $0 + 0 + 1 = 1$. For the hexagon, $p = q = 2$: $2 + 2 + 1 = 5$.
+</Hint>
+
+5. (Going Deeper) What is the resistance between two opposite corners of a square of unit resistors, and how many spanning trees has the square?
+
+<Hint title="Answer">
+Two branches of 2 ohms in parallel: 1 ohm. Both branches have $(T, F) = (1, 2)$, so the square has $(1 \cdot 2 + 2 \cdot 1, 2 \cdot 2) = (4, 4)$: 4 spanning trees, and $4 / 4 = 1$ ([same reductions](#spanning-trees-and-resistance-by-the-same-reductions)).
+</Hint>
+
+6. **Which statement fits this technique?** For each, say which tool solves it.
+
+   - (a) A circuit from A to B is made of resistors joined in series and in parallel, $n \le 10^5$. Print the resistance.
+   - (b) An undirected graph, $n \le 10^5$: list the vertices that lie on every path from 1 to $n$.
+   - (c) Minimum vertex cover of a graph that empties when you keep deleting vertices of degree at most 2.
+   - (d) Resistance between two corners of an $r \times c$ grid of resistors, $r, c \le 15$.
+   - (e) Heaviest independent set in a tree.
+
+<Hint title="Answer">
+(a) this page: reductions with Ohm's rules. (b) not this page: cut vertices on the block-cut tree ([Bridges, Articulation Points, And Biconnected Components](../bridges-articulation/)). (c) this page: treewidth at most 2, a DP along the deletions. (d) not this page: a grid does not reduce, so solve the linear system ([Gaussian Elimination / Linear Algebra](../../math/gaussian-elimination/)). (e) not this page: [Tree DP](../../dp/tree-dp/).
+</Hint>
+
+## Practice Ladder
+
+Pure series-parallel tasks are rare on public judges, and no easy or VNOJ problem on them was found. Practice the DPs on your own generator too: `spanning_trees` against a determinant is a good start.
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '343A - Rational Resistance', url: 'https://codeforces.com/problemset/problem/343/A', rating: 1600, note: 'the composition rules R + 1 and R / (R + 1) run backwards: the fewest unit resistors for a / b (Connections And History)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '2206G - Extra Transition (ICPC APC 2026 G)', url: 'https://codeforces.com/contest/2206/problem/G', rating: 3100, note: 'the motivating problem, solved in full above: recognition, then the pairs on each maximal chain' },
+	]}
+/>
+
+For *Rational Resistance*:
+
+<Hint n={1}>
+The last resistor was added in series if $\frac{a}{b} > 1$ and in parallel if $\frac{a}{b} \lt 1$. Undo it: $(a, b)$ becomes $(a - b, b)$ or $(a, b - a)$.
+</Hint>
+
+<Hint n={2}>
+That is Euclid's algorithm by subtraction. Do many steps at once: add $\lfloor a / b \rfloor$ to the answer and continue with $(b, a \bmod b)$ until $b = 0$.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Series-parallel graphs: contest checklist">
+
+<MemoryHook title="Series-parallel graphs" icon="knot">A bead with two strings becomes string; two strings between the same knots become one.</MemoryHook>
+
+**Key takeaways:**
+
+- SP = built from edges by series and parallel composition = reduces to the single edge `s - t`, in any order ([proof](#the-order-of-the-reductions-does-not-matter)).
+- The reductions form a tree with $2m - 1$ nodes; DP on it with a table for the two terminals.
+- An extra edge keeps the graph SP iff its ends lie on one maximal chain.
+- Without terminals: treewidth at most 2, delete vertices of degree at most 2.
+
+**Recognition cues:** "in series / in parallel", "every vertex on a path from `s` to `t`, never in both orders", "subdivide or double an edge".
+
+**Core to know by heart:**
+
+```cpp
+while (!q.empty()) {                          // q: vertices != s, t with 2 neighbors
+    int v = q.front(); q.pop();
+    if (adj[v].size() != 2) continue;         // out of date
+    auto [x, e1] = *adj[v].begin();
+    auto [y, e2] = *next(adj[v].begin());
+    adj[v].clear(), adj[x].erase(v), adj[y].erase(v), --alive;
+    add(x, y, series(e1, e2, v));             // merges a parallel edge, then pushes x, y if they have 2 left
+}
+bool ok = alive == 2 && adj[s].size() == 1 && adj[s].count(t);
+```
+
+**Before submitting:**
+
+- terminals never reduced ([mistake 1](#common-mistakes)); both ends pushed after a merge ([mistake 2](#common-mistakes));
+- shared ends counted once, input edges not at all ([mistakes 3 and 4](#common-mistakes));
+- both final conditions tested ([mistake 5](#common-mistakes)); `long long` ([mistake 6](#common-mistakes)).
+
+**Limits ↔ complexity:** $n, m \le 2 \cdot 10^5$ → reductions in $O((n + m) \log n)$; $n \le 7$ → list the paths.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Sample 1 of *Extra Transition* by hand: why is `1-4` fine and `2-3` not?
+2. (10 min) The two compositions; build a network on the board, then undo it.
+3. (15 min) The worked example with the player; draw the tree next to it.
+4. (10 min) Lemmas 1 and 3; state Lemma 2 and show the case of the shared vertex.
+5. (5 min) The bridge with two choices of terminals.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (20 min) Theorem 2 with the chain picture, the formula of `close`, and the sum 82.
+7. (10 min) Run the kit with mistake 3 injected.
+8. (15 min) DP on the tree: resistance first (students know Ohm's rules), then independent set.
+
+**Homework:** Codeforces [343A](https://codeforces.com/problemset/problem/343/A); the recognition part of [2206G](https://codeforces.com/contest/2206/problem/G); strong students do the full task.
+
+**Board example:** the worked example with the tree growing under it.
+
+**Questions to ask:** "Can a vertex get degree 2 later?" "Why may we choose any order?" "Which two vertices are met in both orders in the bridge?"
+
+**Typical mistakes:** Common Mistakes 1–3. Students often believe that every planar graph reduces.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- *Primary:* ICPC Asia Pacific Championship 2026, [problem analysis](https://fileserv.icpc.jp/championship2026/problemset-analysis.pdf), Problem G: well-designed = series-parallel, and the condition for the extra edge through an "extended series operation". The proofs on this page are different ones. The [statement](https://github.com/icpc-apac-org/icpc-apc-problem-archive/blob/master/2026/contest/G-extra/statement/problem.en.pdf) is in the official archive.
+- *Primary:* R. J. Duffin, *Topology of series-parallel networks*, Journal of Mathematical Analysis and Applications 10 (1965) 303–318 ([publisher record](https://doi.org/10.1016/0022-247X%2865%2990125-3)).
+- *Primary:* J. Valdes, R. E. Tarjan, E. L. Lawler, *The recognition of series parallel digraphs*, SIAM Journal on Computing 11 (1982) 298–313 ([publisher record](https://doi.org/10.1137/0211023)).
+- *Primary:* K. Takamizawa, T. Nishizeki, N. Saito, *Linear-time computability of combinatorial problems on series-parallel graphs*, Journal of the ACM 29 (1982) 623–641 ([publisher record](https://doi.org/10.1145/322326.322328)).
+- *Primary:* D. Eppstein, *Parallel recognition of series-parallel graphs*, Information and Computation 98 (1992) 41–55 ([author's copy](https://www.ics.uci.edu/~eppstein/pubs/Epp-IC-92.pdf)): nested ear decompositions.
+- *Primary:* H. L. Bodlaender, *A partial k-arboretum of graphs with bounded treewidth*, Theoretical Computer Science 209 (1998) 1–45 ([publisher record](https://doi.org/10.1016/S0304-3975%2897%2900228-4)), cited through the next two entries.
+- *Reference:* [Wikipedia: Series–parallel graph](https://en.wikipedia.org/wiki/Series%E2%80%93parallel_graph): both definitions, treewidth 2, biconnected components, the generalized class.
+- *Reference:* [Wikipedia: Treewidth](https://en.wikipedia.org/wiki/Treewidth) ($K_4$ is the only forbidden minor for width 2) and [Wikipedia: Ear decomposition](https://en.wikipedia.org/wiki/Ear_decomposition) (Eppstein's theorem).
+
+**Repo anchors:**
+
+- Template: [series-parallel.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/series-parallel.cpp) (with `series-parallel.test.cpp`)
+- Notes: [Extra Transition](../../../practice/ladders/graphs/series-parallel-graphs/extratransition/), [Series-Parallel Graphs Ladder](../../../practice/ladders/graphs/series-parallel-graphs/), [Series-Parallel Graphs Hot Sheet](../../../notebook/series-parallel-graphs-hot-sheet/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Parameterized Algorithms](../../advanced/parameterized-algorithms/) for the DP on wider tree decompositions, [Bridges, Articulation Points, And Biconnected Components](../bridges-articulation/) for blocks and ears, and [Matrix-Tree Theorem And LGV Lemma](../../math/matrix-tree-lgv/) for spanning trees of any graph.

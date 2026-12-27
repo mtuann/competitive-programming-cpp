@@ -1,4 +1,4 @@
-// Template: two-terminal series-parallel graphs: recognition by reductions, the decomposition tree, a DP on it
+// Template: two-terminal series-parallel graphs: recognition by reductions, the decomposition tree, DPs on it
 // Signal: "every vertex lies on some s-t path and no two vertices can be visited in both orders", circuits of
 //         resistors in series and in parallel, "the graph is built by series and parallel composition", a NP-hard
 //         problem (independent set, coloring, ...) on a graph promised to be series-parallel.
@@ -9,16 +9,20 @@
 // Exposes: SPDecomp sp; sp.build(n, edges, s, t) returns true iff the graph is series-parallel and then fills the
 //          decomposition tree: nodes 0..m-1 are the input edges (leaves), later nodes are 'S' (children l, r, middle
 //          vertex mid) or 'P' (children l, r); every node is the edge between its terminals a, b of the graph
-//          reduced so far; root covers the whole graph. max_independent_set(sp, w) is the DP example.
-// Complexity: O((n + m) log n) time (one std::map of neighbors per vertex), O(n + m) memory, no recursion.
+//          reduced so far; root covers the whole graph; the tree has 2m - 1 nodes. DPs on the tree:
+//          max_independent_set(sp, w); spanning_trees(sp, mod) = {trees, 2-forests that separate s and t}, their
+//          quotient forests / trees is the resistance for unit resistors; resistance(sp, r) for resistors r[edge].
+//          treewidth_at_most_2(n, edges): the same reductions without terminals (any graph, loops allowed).
+// Complexity: O((n + m) log n) time (one std::map or std::set of neighbors per vertex), O(n + m) memory, no recursion.
 // Main trap: removing a terminal of degree 2 (s and t are never contracted); forgetting that a vertex left with one
 //            edge or none blocks the reduction (the graph is then not series-parallel); merging a series edge into an
-//            existing one without updating the degrees of its ends.
+//            existing one without updating the degrees of its ends. s = t is not a two-terminal graph: build
+//            returns false, as it does for a loop and for an isolated vertex.
 // Demo input: ICPC APC 2026 G Extra Transition, first task only: t test cases, each "n m", the weights w_1..w_n, then
 //             m edges; terminals 1 and n.
 // Demo output: per test case "bad" if the network is not series-parallel, else "good".
 // Links:
-//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/graph-modeling/#series-parallel-graphs-reduce-to-one-edge
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/graphs/series-parallel-graphs/
 
 #include <algorithm>
 #include <array>
@@ -26,6 +30,7 @@
 #include <iostream>
 #include <map>
 #include <queue>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -117,6 +122,60 @@ long long max_independent_set(const SPDecomp &sp, const vector<long long> &w) {
     for (int i = 0; i < 2; ++i)
         for (int j = 0; j < 2; ++j) best = max(best, f[sp.root][i][j] + (i ? w[rt.a] : 0) + (j ? w[rt.b] : 0));
     return best;
+}
+
+// {number of spanning trees, number of spanning forests with two trees, one holding s and the other t}, modulo mod
+pair<long long, long long> spanning_trees(const SPDecomp &sp, long long mod) {
+    vector<pair<long long, long long>> f(sp.nodes.size());
+    for (int id = 0; id < (int)sp.nodes.size(); ++id) {
+        const auto &nd = sp.nodes[id];
+        if (nd.type == 'E') {
+            f[id] = {1 % mod, 1 % mod};  // take the edge, or leave it out
+            continue;
+        }
+        auto [t1, f1] = f[nd.l];
+        auto [t2, f2] = f[nd.r];
+        long long mixed = (t1 * f2 + f1 * t2) % mod;
+        if (nd.type == 'S') f[id] = {t1 * t2 % mod, mixed};
+        else f[id] = {mixed, f1 * f2 % mod};
+    }
+    return f[sp.root];
+}
+
+// resistance between s and t when input edge i is a resistor of r[i] > 0 ohms
+double resistance(const SPDecomp &sp, const vector<double> &r) {
+    vector<double> f(sp.nodes.size());
+    for (int id = 0; id < (int)sp.nodes.size(); ++id) {
+        const auto &nd = sp.nodes[id];
+        if (nd.type == 'E') f[id] = r[id];
+        else if (nd.type == 'S') f[id] = f[nd.l] + f[nd.r];
+        else f[id] = 1 / (1 / f[nd.l] + 1 / f[nd.r]);
+    }
+    return f[sp.root];
+}
+
+// treewidth <= 2: delete a vertex of degree <= 2 and join its two neighbors, until nothing is left
+bool treewidth_at_most_2(int n, const vector<pair<int, int>> &edges) {
+    vector<set<int>> adj(n + 1);
+    for (auto [u, v] : edges)
+        if (u != v) adj[u].insert(v), adj[v].insert(u);
+    vector<int> st;
+    vector<char> gone(n + 1, 0);
+    for (int v = 1; v <= n; ++v)
+        if (adj[v].size() <= 2) st.push_back(v);
+    int left = n;
+    while (!st.empty()) {
+        int v = st.back();
+        st.pop_back();
+        if (gone[v]) continue;  // degrees never grow, so v still has degree <= 2
+        gone[v] = 1, --left;
+        vector<int> nb(adj[v].begin(), adj[v].end());
+        for (int x : nb) adj[x].erase(v);
+        if (nb.size() == 2) adj[nb[0]].insert(nb[1]), adj[nb[1]].insert(nb[0]);
+        for (int x : nb)
+            if (adj[x].size() <= 2) st.push_back(x);
+    }
+    return left == 0;
 }
 
 int main() {

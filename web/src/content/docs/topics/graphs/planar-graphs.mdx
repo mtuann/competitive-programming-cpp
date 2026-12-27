@@ -1,0 +1,781 @@
+---
+title: "Planar Graphs And Euler's Formula"
+description: "A drawing without crossings satisfies V − E + F = C + 1. Use it to count regions from vertices, edges and components, to count the components of a grid rectangle from local terms, and to bound the edges of a planar graph (E ≤ 3V − 6). Also: every face from coordinates, the dual graph and planar minimum cut."
+level: 3
+difficulty: core
+pageType: technique
+estimatedMinutes: 40
+fullMinutes: 80
+prerequisites:
+  - topics/graphs/graph-modeling
+  - topics/data-structures/persistent-data-structures
+related:
+  - topics/graphs/triangle-counting
+  - topics/graphs/min-cut-modeling
+  - topics/geometry/polygon-area-point-location
+  - topics/data-structures/2d-range-queries
+templates:
+  - templates/graphs/planar-faces.cpp
+review:
+  status: reviewed
+  date: "2026-12-27"
+  notes: "New page split out of Graph Modeling (section 'Planar Graphs: Euler's Formula Counts Regions'), pageType technique. Core: planar drawing, faces, Euler's formula proved edge by edge (Jordan curve theorem is the one cited topological fact), regions with a DSU, components of a grid rectangle = V - E + 2x2 blocks + holes, motivating problem APIO 2017 Land of the Rainbow Gold (oj.uz statement, limits and sample from the saved copy). Corrected against the old section: E <= 3V - 6 for a disconnected graph is summed over components instead of 'add edges'; the proofs that a bounded face is a block or a hole and that there is at most one hole are written out; memory bound derived (6k + 3 points, 19 nodes each, 12 bytes: 137 MB; about 150 MB measured). Going Deeper: the edge bounds, K5 and K3,3, 5-degeneracy, 6 colors, cited facts (Kuratowski, Wagner, four colors, Fary, planarity testing), general grids, borders (Paint by Letters), faces from coordinates, dual graph, planar s-t minimum cut. Figure plan: overview yes (land graph of the sample grid), step figures 7 (5 frames of the drawing, 2 grids), counterexample yes (square with both diagonals), deeper figures: borders, face walks, dual cut; visualizer yes: geometry engine, viz/planar-graphs/drawing.ts runs count_faces edge by edge and checks that the input is planar. vitest checks every printed number, V - E + blocks = C - holes on 500 random grids, and the dual example against all cuts. Template test: 4000 lattice drawings against flood fill, 1000 straight-line drawings, 1000 multigraphs, 600 planar minimum cuts, coordinates up to 10^9. Kits: rainbow 11 edge cases, paintbyletters 10; injected bugs listed on the page were run. Open questions: tiers by feel for FENCES, Rainbow and Paint by Letters; no Medium problem with a saved statement."
+---
+
+import Matrix from '~/components/viz/kit/Matrix.svelte';
+import Legend from '~/components/viz/kit/Legend.svelte';
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import PlanarFigure from '~/components/viz/planar-graphs/PlanarFigure.svelte';
+import PlanarViz from '~/components/viz/planar-graphs/PlanarViz.svelte';
+import { drawingDemo } from '~/components/viz/planar-graphs/drawing';
+import { STEP, borders, crossing, dualFigure, faceWalks, overview } from '~/components/viz/planar-graphs/figures';
+import { QUERY, WHOLE, rainbowLegend, rainbowMatrix } from '~/components/viz/planar-graphs/euler';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+import BugBadge from '~/components/visual/bug-zoo/BugBadge.astro';
+import ExpectReality from '~/components/visual/expect-reality/ExpectReality.astro';
+import MemoryHook from '~/components/visual/memory-hook/MemoryHook.astro';
+import WillItPass from '~/components/visual/speedometer/WillItPass.astro';
+import VerdictStamp from '~/components/visual/verdict/VerdictStamp.astro';
+
+*Core route (40 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (80 min):* the whole page.
+
+How many regions does a drawing cut the plane into? How many pieces of land are left inside a rectangle of a huge map? When no two
+edges cross, one equation links both questions: $V - E + F = C + 1$ (vertices, edges, faces, connected components). Three of these
+numbers give the fourth, so you count the easy ones.
+
+## At A Glance
+
+- **Use when:** a drawing has no crossings and you must count its regions; or you must count the connected components of a grid inside many rectangles, where vertices, edges and small faces are local counts; or a statement promises "no two roads cross" and you want a bound on the number of edges.
+- **Do not use when:**
+  - there is one grid and one question: a flood fill ([BFS And DFS](../bfs-dfs/)) is simpler;
+  - edges can cross at points that are not vertices, for example a grid with diagonal moves: the formula is false there ([counterexample](#counterexample-a-crossing-that-is-not-a-vertex));
+  - you need which component a cell belongs to, or the component sizes: the formula only gives the count.
+- **Key idea:** $F = E - V + C + 1$ counts regions. Read for components it is $C = V - E + (\text{bounded faces})$. In a grid the bounded faces are the $2 \times 2$ blocks and the holes.
+- **Complexity:** regions with a DSU: $O((V + E) \log V)$ time, $O(V)$ memory besides the edge list. Motivating problem: $O((M + R) \log C)$ to build, $O(\log C)$ per query, about 150 MB ([numbers](#how-far-it-scales)).
+- **Template:** [planar-faces.cpp](#the-template): `count_faces(n, edges)` returns `{F, C}`; `planar_faces(n, p, edges)` returns every face from the coordinates.
+  - **Convention:** vertices `1..n`; `F` includes the outer face; in `planar_faces` the outer face is face 0.
+- **Main trap:** forgetting a hole, or testing "the river is inside" with `<=` instead of `<` ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. prove Euler's formula by adding one edge at a time;
+  2. count the regions of a drawing from $V$, $E$ and $C$;
+  3. count the components of a grid rectangle with local counts plus holes, and solve *Land of the Rainbow Gold*;
+  4. (Going Deeper) bound the edges and the smallest degree of a planar graph, and show that $K_5$ and $K_{3,3}$ are not planar;
+  5. (Going Deeper) list the faces from coordinates, build the dual graph, and turn a planar minimum cut into a shortest path.
+
+## Before You Start
+
+- **A grid as a graph** ([Graph Modeling](../graph-modeling/)): cells are vertices, side-adjacent cells are joined, regions are connected components.
+- **DSU** ([DSU](../../data-structures/dsu/)): `find(u) == find(v)` says that `u` and `v` are already connected.
+- **Persistent segment tree** ([Persistent Data Structures](../../data-structures/persistent-data-structures/)): one version per row counts the points of any rectangle online in $O(\log C)$. The motivating problem uses it as a black box.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. A graph has 5 vertices and no edges. You add the edges 1–2, 2–3, 1–3. How many components are left?
+2. In a full grid with 3 rows and 4 columns, how many pairs of side-adjacent cells are there?
+3. Version `r` of a persistent tree holds the points of rows `1..r`. Which two versions count the points in rows `a..b`?
+
+<Hint title="Answers">
+1. Three: `{1, 2, 3}`, `{4}`, `{5}`. The third edge joins nothing new ([DSU](../../data-structures/dsu/)).
+2. $3 \cdot 3 = 9$ horizontal and $2 \cdot 4 = 8$ vertical, 17 in all ([Graph Modeling](../graph-modeling/)).
+3. Versions `b` and `a − 1`; subtract ([Persistent Data Structures](../../data-structures/persistent-data-structures/)).
+</Hint>
+
+**Key terms**
+
+- **planar drawing:** vertices are points, edges are curves, and two edges meet only at a common endpoint. A graph is **planar** if it has such a drawing.
+- **face:** one region of the plane after the drawing is cut out. Exactly one face is unbounded, the **outer face**.
+- **component:** a connected component of the graph; an isolated vertex is one.
+- **local count:** a number you get by looking at a fixed small pattern at each cell, such as one cell, a pair or a $2 \times 2$ block.
+- **hole:** a bounded face of the land graph that surrounds cells which are not land.
+
+## Motivating Problem: Land of the Rainbow Gold
+
+> A grid has $R$ rows and $C$ columns, all land. A serpent starts at cell $(s_r, s_c)$ and makes $M$ moves N, S, E or W. Its start and every
+> cell it enters become river. Then $Q$ queries each give a rectangle. For each one, count the connected regions of land cells inside the
+> rectangle (cells joined by sides, only cells of the rectangle count).
+> Limits: $1 \le R, C \le 2 \cdot 10^5$, $0 \le M \le 10^5$, $1 \le Q \le 10^5$.
+
+This is APIO 2017 problem 1 ([oj.uz](https://oj.uz/problem/view/APIO17_rainbow), 3 s, 1024 MiB). You submit two functions, `init` and
+`colour`. The input below is the format of the official sample grader: `R C M Q`, the start, the moves, the queries `ar ac br bc`.
+
+| Sample input | Sample output |
+| --- | --- |
+| `6 4 9 4`<br />`3 3`<br />`NWESSWEWS`<br />`2 3 2 3`<br />`3 2 4 4`<br />`5 3 6 4`<br />`1 2 5 3` | `0`<br />`2`<br />`1`<br />`3` |
+
+By hand: the serpent visits $(3,3), (2,3), (2,2), (4,3), (4,2), (5,2)$. The first query is one river cell: 0 regions. The last query is rows
+1–5, columns 2–3. Its land cells are $(1,2), (1,3), (3,2), (5,3)$: the first two are adjacent, the others are alone, so 3 regions.
+
+## From Brute Force To The Idea
+
+### Brute Force: Flood Fill Per Query
+
+Search the rectangle once per query. A rectangle can have $4 \cdot 10^{10}$ cells and there are $10^5$ queries: $4 \cdot 10^{15}$ steps.
+A component is a global object: you cannot see from a few cells how many there are. We want to replace it by things that are local.
+
+### A Drawing And Its Faces
+
+Draw a graph on paper so that edges meet only at common endpoints. Cut along the edges: the paper falls into regions, the **faces**. One
+dot gives one face, the whole paper. A triangle gives two, inside and outside.
+
+**Euler's formula.** A planar drawing with $V$ vertices, $E$ edges, $F$ faces (outer face included) and $C$ components satisfies
+
+$$
+V - E + F = C + 1.
+$$
+
+To see why, draw the vertices first, then the edges one at a time. Without edges, $F = 1$ and $C = V$, so both sides are $V + 1$. Each new
+edge does one of two things:
+
+- it **joins two components**. No curve closes, so $F$ stays and $C$ drops by 1. Both sides drop by 1.
+- its ends are **already connected**. It closes a curve and cuts one face into two. $E$ and $F$ grow by 1, and nothing changes on either side.
+
+[Why It Works](#why-it-works) fills in the details. For regions, solve for $F$:
+
+$$
+F = E - V + C + 1.
+$$
+
+A $2 \times 2$ grid of unit squares drawn with its 9 lattice points has $V = 9$, $E = 12$, $C = 1$, so $F = 12 - 9 + 1 + 1 = 5$: four squares
+and the outside.
+
+### Components Of A Grid From Local Counts
+
+Now solve for $C$. Put a vertex at the center of every land cell and an edge between side-adjacent land cells. Edges are short horizontal and
+vertical segments, so none cross. The number of **bounded** faces is $F - 1$, and
+
+$$
+C = V - E + (F - 1).
+$$
+
+A bounded face is one of two things ([proof](#the-bounded-faces-of-a-grid)): the unit square between the centers of a $2 \times 2$ block of land, or a **hole** around cells
+that are not land. So
+
+$$
+\text{regions} = V - E + (2 \times 2 \text{ land blocks}) + (\text{holes}).
+$$
+
+$V$, $E$ and the blocks are local counts. The river is one connected piece, and that leaves **at most one hole**: it exists exactly when
+the whole river lies strictly inside the rectangle, touching none of its four sides.
+
+<PlanarFigure frame={overview('en')} lang="en" />
+
+What to notice: this is the whole sample grid, $V = 18$ and $E = 19$. There are two bounded faces: the $2 \times 2$ block at the bottom right
+and the hole around the river. So the land has $18 - 19 + 1 + 1 = 1$ region.
+
+### Counting The Terms In A Rectangle
+
+Take a rectangle with $h$ rows and $w$ columns. Each local term is "all of them minus those that touch a river cell":
+
+| Term | All | Spoiled by a river cell $(r, c)$, stored at the top-left cell |
+| --- | --- | --- |
+| $V$ | $hw$ | $(r, c)$ |
+| horizontal pairs | $h(w - 1)$ | $(r, c-1)$ and $(r, c)$ |
+| vertical pairs | $(h - 1)w$ | $(r-1, c)$ and $(r, c)$ |
+| $2 \times 2$ blocks | $(h - 1)(w - 1)$ | $(r-1, c-1), (r-1, c), (r, c-1), (r, c)$ |
+
+That is four sets of $O(M)$ points. After removing repeats, each query asks four times "how many points are in this rectangle". A persistent
+segment tree over the columns, with one version per row, answers that online.
+
+### How Far It Scales
+
+- **Flood fill:** $4 \cdot 10^{10} \cdot 10^5 = 4 \cdot 10^{15}$ steps at the limits.
+- **Euler with persistent trees:** a query makes 8 walks (four sets, two versions each). A walk visits at most 4 nodes on each of 19 levels, so $10^5$ queries visit at most $8 \cdot 4 \cdot 19 \cdot 10^5 \approx 6 \cdot 10^7$ nodes. The largest tests of the kit run in 0.4 to 0.8 s.
+- **Memory:** a connected river of $k$ cells spoils at most $3k + 1$ pairs and $2k + 2$ blocks (each new cell shares a pair and two blocks with a cell before it). With the cells themselves that is $6k + 3 \le 600\,009$ points, 19 new nodes each, 12 bytes per node: 137 MB. The program peaks at about 150 MB.
+
+| R = C, M = Q = R/2 | flood fill | 3 s? | Euler + persistent trees | 3 s? |
+| --- | --- | --- | --- | --- |
+| 50 | 6·10⁴ | yes | 6·10³ | yes |
+| 1000 | 5·10⁸ | risky | 2·10⁵ | yes |
+| 2·10⁴ | 4·10¹² | no | 5·10⁶ | yes |
+| 2·10⁵ | 4·10¹⁵ | no | 6·10⁷ | yes |
+
+<WillItPass limit={3} rows={[{ ops: 4e15, label: 'one flood fill per query' }, { ops: 6e7, label: 'four point counts per query' }]} caption="R = C = 2·10⁵, M = Q = 10⁵ · 3 s" />
+
+## Worked Example, Step By Step
+
+First a drawing with 7 vertices: a square 1–2–3–4 with side 8, one diagonal, and a triangle 5–6–7 inside one half. The edges are drawn in this
+order: `1-2, 2-3, 3-4, 4-1, 1-3, 5-6, 6-7, 7-5`. Steps 6 and 7 use the formula on the sample grid.
+
+### Step 1: Only Vertices
+
+<GeometryFrame demo={drawingDemo} step={STEP.start} lang="en" />
+
+What to notice: seven isolated points are seven components, and the plane is still one face.
+
+### Step 2: Three Edges That Join
+
+<GeometryFrame demo={drawingDemo} step={STEP.tree} lang="en" />
+
+What to notice: 1–2, 2–3 and 3–4 each joined two components, so $C$ went from 7 to 4. A path encloses nothing: $F$ is still 1.
+
+### Step 3: The First Closed Curve
+
+<GeometryFrame demo={drawingDemo} step={STEP.square} lang="en" />
+
+What to notice: 4 and 1 were already connected. The edge 4–1 closes the square, $F$ becomes 2 and $C$ does not change.
+
+### Step 4: A Diagonal Cuts A Face
+
+<GeometryFrame demo={drawingDemo} step={STEP.diagonal} lang="en" />
+
+What to notice: the diagonal 1–3 lies inside one face, the square, and cuts it into two. The outer face is untouched.
+
+### Step 5: A Second Component
+
+<GeometryFrame demo={drawingDemo} step={STEP.triangle} lang="en" />
+
+What to notice: $V = 7$, $E = 8$, $C = 2$, so $F = 8 - 7 + 2 + 1 = 4$. The triangle is not connected to the square, and the face around it now has a hole. That is why the formula needs $C$: with $V - E + F = 2$ you would get 3.
+
+### Step 6: A Rectangle Of The Sample Grid
+
+<Matrix {...rainbowMatrix('en', QUERY)} />
+<Legend lang="en" items={rainbowLegend('en')} />
+
+What to notice: the fourth query, rows 1–5 and columns 2–3, has $V = 4$, one adjacent pair $(1,2)$–$(1,3)$, no $2 \times 2$ land block and no hole: $4 - 1 + 0 + 0 = 3$. The river touches three sides of the rectangle, so nothing encloses it.
+
+### Step 7: The Whole Grid Has A Hole
+
+<Matrix {...rainbowMatrix('en', WHOLE)} />
+<Legend lang="en" items={rainbowLegend('en')} />
+
+What to notice: $V - E + (\text{blocks}) = 18 - 19 + 1 = 0$, which cannot be a number of regions. The river touches no side of the grid, so there is a hole, and the answer is 1.
+
+## Guided Exercise
+
+The player runs `count_faces` of the template on a drawing, one edge at a time. Points are written `x y` with coordinates from −9 to 9, edges
+`u-v`. It refuses a drawing with crossing edges.
+
+<PlanarViz client:visible lang="en" />
+
+1. Before stepping: which of the eight edges increase $F$?
+2. Write the edges in the reverse order. Do the same edges increase $F$? Is the final $F$ the same?
+3. Add the edge `2-6` at the end, then also `2-7`. Predict $F$ and $C$ each time.
+4. Add the other diagonal, `2-4`. What does the player say, and how do you repair the drawing? Predict $F$ after the repair.
+5. Give six points and edges that form a tree. What is $F$?
+
+<Hint title="Check 1">
+`4-1`, `1-3` and `7-5`: each closes a cycle. The other five each join two components.
+</Hint>
+
+<Hint title="Check 2">
+Different edges close the cycles now (for example `2-3` and `1-2`), but $F$ is again 4: it depends only on $V$, $E$ and $C$.
+</Hint>
+
+<Hint title="Check 3">
+`2-6` joins the two components: $F = 4$, $C = 1$. Then `2-7` closes a cycle: $F = 5$, $C = 1$.
+</Hint>
+
+<Hint title="Check 4">
+`2-4` crosses `1-3` at $(4, 4)$. Add the point `4 4` as vertex 8 and replace the two diagonals by `1-8`, `8-3`, `2-8`, `8-4`. Now $V = 8$, $E = 11$, $C = 2$, so $F = 6$.
+</Hint>
+
+<Hint title="Check 5">
+$F = 1$: a tree with $V$ vertices has $V - 1$ edges, so $F = (V - 1) - V + 1 + 1 = 1$.
+</Hint>
+
+## Why It Works
+
+### Euler's Formula
+
+*Proof.* Add the edges one by one. The interior of a new edge meets nothing drawn before, so it lies inside one face $f$. Only $f$ can change. Any point
+of $f$ can walk inside $f$ until it is next to the new edge, on one of its two sides, so $f$ becomes at most two faces.
+
+- **The ends $u \ne v$ are in different components.** Start next to the edge on one side and walk close along the component of $u$, all the way around, back to the other side of the edge. The walk crosses nothing, so both sides are in the same face: $F$ stays, $C$ drops by 1.
+- **The ends are already connected** (or $u = v$, a loop). The new edge and a simple path between its ends form a simple closed curve. By the Jordan curve theorem such a curve has an inside and an outside, and the two sides of the edge are in different ones. So $f$ becomes exactly two faces: $F$ grows by 1, $C$ stays.
+
+Both sides of $V - E + F = C + 1$ change equally in each case, and they are equal at the start. ∎
+
+The proof never uses straight lines or simple graphs: curved edges, loops and parallel edges are fine. The code of `count_faces` is this proof:
+a DSU decides which case each edge is in.
+
+### The Bounded Faces Of A Grid
+
+The centers of neighboring cells form unit squares, one for each $2 \times 2$ block inside the rectangle. Take a bounded face of the land graph and a unit square
+that it meets.
+
+- If all four sides of the square are edges, its four cells are land, and the face is this unit square.
+- If a side is missing, one of its two end cells is not land. From inside the square, step onto the missing side and slide along it to the center of that cell. No edge touches that center, so it is in the same face.
+
+So a bounded face is a $2 \times 2$ land block or contains the center of a cell of the rectangle that is not land, a hole. ∎
+
+### At Most One Hole
+
+Join the centers of consecutive river cells of the serpent's walk, also outside the rectangle. A river segment ends at river cells and a land edge at
+land cells, so they never meet. The whole river is therefore in **one** face, and there is at most one hole.
+
+- **The river's bounding box is strictly inside the rectangle.** The cells just around the box are land, inside the rectangle, and form a closed ring around the river. The face of the river is bounded: one hole.
+- **Otherwise** some river cell is on the rectangle's border or outside it. From its center you can walk straight away from the rectangle and cross no land edge. The river is in the outer face: no hole. ∎
+
+### Counterexample: A Crossing That Is Not A Vertex
+
+<PlanarFigure frame={crossing('en')} lang="en" />
+
+<ExpectReality verdict="WA" verdictNote="4 regions, the picture shows 5">
+<Fragment slot="expect">
+
+"A square with both diagonals: $V = 4$, $E = 6$, $C = 1$, so $F = 6 - 4 + 1 + 1 = 4$."
+
+</Fragment>
+<Fragment slot="reality">
+
+The picture has 5 regions: four triangles and the outside. The diagonals cross at a point that is not a vertex, so this is not a planar drawing. Put
+a vertex at the crossing and split both diagonals: $V = 5$, $E = 8$, $F = 8 - 5 + 1 + 1 = 5$.
+
+</Fragment>
+</ExpectReality>
+
+The same happens in a grid with 8 directions: the two diagonals of a $2 \times 2$ land block cross.
+
+## Implementation
+
+### The Template
+
+`planar-faces.test.cpp` compares both functions with a flood fill on 4000 random lattice drawings with nested pieces, and `count_faces` on 1000 random graphs with loops and
+parallel edges.
+
+<CodeFromFile path="templates/graphs/planar-faces.cpp" mark="31-45" />
+
+- **Lines 31–45:** `count_faces`. Line 41 is an edge that joins two components, line 42 an edge that closes a cycle. The result equals $E - V + C + 1$; if you already know $C$, use the formula directly.
+- **Lines 52–116:** `planar_faces`, explained in [Faces From Coordinates](#faces-from-coordinates).
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/graphs/planar-graphs/rainbow.cpp" mark="93-102,110-118" />
+
+- **Lines 93–102:** the four point sets of the table above. `build` sorts each set and removes repeats, because the serpent may enter a cell twice.
+- **Lines 111–115:** the local terms, each "all minus spoiled". A pair must lie completely inside, so its top-left cell stops at column `bc − 1` or row `br − 1`; a block stops at both.
+- **Line 116:** the hole, strict on all four sides. **Line 117:** $C = V - E + (F - 1)$, where `F` in the code counts bounded faces only.
+
+## Common Mistakes
+
+Each input is in the format of the sample grader, and each mistake was run on it.
+
+**1. Forgetting the hole.** Without line 116, a river inside a ring of land makes the count one too small.
+Test: `3 3 0 1`, `2 2`, an empty line, `1 1 3 3`. Expected 1, the wrong code prints 0. This mistake gets you <VerdictStamp verdict="WA" note="0 regions on dry land" />.
+
+**2. A hole test that is not strict.** <BugBadge bug="off-by-one" /> A river cell on the border of the rectangle is not enclosed.
+
+```cpp
+if (ar <= minR && maxR <= br && ac <= minC && maxC <= bc) ++F;   // WRONG: must be strict
+```
+
+Test: the fourth query of the sample. Expected 3, printed 4.
+
+**3. Counting a spoiled pair twice.** Two neighboring river cells spoil the same pair, and the serpent can come back to a cell. Without `unique` such a point is subtracted twice.
+Test: `1 3 1 1`, `1 1`, `E`, `1 1 1 3`. Expected 1, printed 2.
+
+**4. Pairs that stick out of the rectangle.** <BugBadge bug="off-by-one" /> Counting the spoiled horizontal pairs up to column `bc` also counts pairs that end at `bc + 1`.
+Test: `1 3 0 2`, `1 2`, an empty line, `1 1 1 1`, `1 1 1 3`. Expected 1 and 2, printed 2 and 2.
+
+**5. The outer face.** $F$ includes the outer face, but the regions of land need the bounded faces. Adding the outer face makes every answer one too large.
+Test: `1 2 0 1`, `1 1`, an empty line, `1 2 1 2`. Expected 1, printed 2.
+
+**6. `int` for the local counts.** <BugBadge bug="overflow" /> A rectangle has up to $4 \cdot 10^{10}$ cells, far beyond `int`. The three overflows often cancel, because the final answer is small, so tests may pass. It is still undefined behavior.
+Test: `100000 100000 0 1`, `1 1`, an empty line, `1 1 100000 100000`. Compile with `-fsanitize=undefined`: it reports the overflow in `(rows - 1) * (cols - 1)`.
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Land of the Rainbow Gold (motivating) | a flood fill per query, $O(RC)$ each | 11 |
+| Paint by Letters ([Going Deeper](#borders-regions-as-faces)) | a flood fill per query, $O(NM)$ each | 10 |
+
+Each query has one answer, so no checker is needed.
+
+<CodeFromFile path="solutions/graphs/planar-graphs/rainbow.gen.cpp" mark="43-58" />
+
+The marked lines are the edge cases. Small grids are at most $7 \times 7$ with at most 14 moves, and every third query is the whole grid, where a hole is most likely. Max inputs
+have $R = C = 2 \cdot 10^5$ and $M = Q = 10^5$ in four shapes: a random walk, a spiral, 3 cells walked back and forth, and a straight river.
+
+<CodeFromFile path="solutions/graphs/planar-graphs/rainbow.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh rainbow 500` in `solutions/graphs/planar-graphs` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py solutions/graphs/planar-graphs --max 4` from the repo root.
+
+**What the kit caught.** We injected each mistake on purpose. Mistakes 2 to 5 failed on edge case 1, the official sample. Mistake 1 passes the sample, which has no query with a hole, and fails on edge case 3. Mistake 6 passed all 11 edge cases and 100 small tests: only the large rectangle above with the sanitizer shows it.
+
+**When a test fails,** print $V$, the two kinds of pairs, the blocks and the hole for that query, next to the same numbers counted cell by cell. The first one that differs names the wrong line.
+
+**Edge-case checklist for grid components:**
+
+- the river touches one side of the rectangle; the river is strictly inside; the river is completely outside;
+- one row or one column (no blocks); a $1 \times 1$ rectangle on a river cell (0 regions);
+- the river goes around one land cell; the river cuts the grid in two;
+- repeated cells; $M = 0$; a grid that is all river.
+
+## Going Deeper
+
+Everything above is the core: Euler's formula with its proof, regions with a DSU, and the components of a grid rectangle. The rest is reference: how
+few edges a planar graph has and what follows, grids with several holes, the drawing of borders, the faces from coordinates, and the dual graph with planar minimum
+cuts. [Check Yourself](#check-yourself) and the [Practice Ladder](#practice-ladder) cover both layers.
+
+## Variants
+
+### Few Edges: E ≤ 3V − 6
+
+Let the graph be simple (no loops, no parallel edges) and planar, with $V \ge 3$.
+
+**Theorem.** $E \le 3V - 6$, and $E \le 2V - 4$ if there is no triangle.
+
+*Proof.* First let the graph be connected. Walk around each face and count edge sides; each edge has two sides, so the total is $2E$. A walk of length 1
+is a loop, and a walk of length 2 needs two parallel edges or a graph that is a single edge. So each walk has length at least 3:
+$3F \le 2E$. With $F = E - V + 2$ this gives $3E - 3V + 6 \le 2E$, so $E \le 3V - 6$. Without triangles each walk has length at least 4: $4F \le 2E$ gives $E \le 2V - 4$.
+
+If there are $C \ge 2$ components, a component with $v$ vertices has at most $3v - 3$ edges (check $v = 1, 2$ by hand). The sum is at most $3V - 3C \le 3V - 6$.
+Without triangles use $2v - 2$, which gives $2V - 2C \le 2V - 4$. ∎
+
+Equality $E = 3V - 6$ holds when every face, the outer one too, is a triangle. Then $F = 2V - 4$.
+
+**Consequences:**
+
+- **Two graphs that are not planar.** $K_5$ has 10 edges and $3 \cdot 5 - 6 = 9$. $K_{3,3}$ has 9 edges and no triangle, and $2 \cdot 6 - 4 = 8$.
+- **A vertex of degree at most 5.** The degrees sum to $2E \le 6V - 12 < 6V$. Every subgraph of a planar graph is planar, so you can remove such a vertex again and again: planar graphs are **5-degenerate**. Then triangles and small cliques are listed in linear time ([Triangle And Small-Cycle Counting](../triangle-counting/#planar-graphs)).
+- **Six colors.** Color the vertices in the reverse of that removal order. Each vertex sees at most 5 colored neighbors, so one of 6 colors is free.
+- **Reading limits.** "No two roads cross", with at most one road between two cities, promises $E \le 3V - 6$. An $O((V + E) \log V)$ algorithm is then $O(V \log V)$, even if the statement gives no limit on $E$.
+
+**Pitfall:** the bound works in one direction only. $K_{3,3}$ has $9 \le 3 \cdot 6 - 6 = 12$ edges and is not planar. A few edges do not prove that a graph is planar.
+
+### Which Graphs Are Planar
+
+These facts are cited, not proved here:
+
+- **Kuratowski (1930):** a graph is planar if and only if it has no subgraph that is a subdivision of $K_5$ or $K_{3,3}$ (edges replaced by paths).
+- **Wagner (1937):** the same with minors: no $K_5$ and no $K_{3,3}$ after deleting and contracting edges.
+- **Fáry's theorem:** every simple planar graph has a planar drawing with straight segments.
+- **Four color theorem (Appel and Haken, 1976):** 4 colors are enough for every planar graph. The proof uses a computer.
+- **Planarity test:** linear time, Hopcroft and Tarjan (1974). It is long to code, so contest problems normally give you the drawing.
+
+A small special case is easy. If all vertices lie on a cycle and each extra edge must be drawn inside or outside it, two edges $a$–$b$ and $c$–$d$ with $a \lt c \lt b \lt d$ along the cycle must go on different
+sides. Any other two can share a side. So a drawing exists exactly when the graph "these two edges conflict" is bipartite, and the coloring is the answer. This is Codeforces 27D *Ring Road 2*.
+
+### Grids With Several Holes
+
+For any set of land cells, not only a connected river,
+
+$$
+\text{regions} = V - E + (2 \times 2 \text{ land blocks}) + (\text{holes}),
+$$
+
+and the holes are the groups of cells that are not land, joined by sides **or corners**, that do not touch the border of the rectangle. Corners count because two diagonal neighbors that are not land leave a unit
+square with no edge at all between them. For example, take a $4 \times 4$ grid with river exactly at $(2,2)$ and $(3,3)$: they form one hole, $V = 14$, $E = 24 - 8 = 16$, there are 2 land blocks (the corner blocks at the top right and bottom left), and
+$14 - 16 + 2 + 1 = 1$.
+
+$V - E + (\text{blocks})$ alone equals regions minus holes. It is local, so 2D prefix sums give it for any rectangle in $O(1)$. If the land has no cycle around other cells, that is already the answer.
+
+### Borders: Regions As Faces
+
+There is a second drawing of a grid. In USACO 2021 January Platinum [*Paint by Letters*](https://usaco.org/index.php?page=viewproblem2&cpid=1094) you count regions of equal letters inside a rectangle
+($N, M \le 1000$, $Q \le 1000$). Draw the **borders**: the vertices are the corners of the cells, and the edges are the unit segments between two different letters plus the border of the rectangle.
+Each region is exactly one bounded face, so
+
+$$
+\text{regions} = F - 1 = E - V + C.
+$$
+
+<PlanarFigure frame={borders('en')} lang="en" />
+
+What to notice: $V = 16$, $E = 18$. The corner with no border segment is a component of its own, so $C = 2$, and $18 - 16 + 2 = 4$ regions.
+
+Here no holes are needed, but $C$ is the hard term. For a query:
+
+1. The border of the rectangle has as many corners as segments. They cancel, so count only the corners and segments **strictly inside**: $V$ is a product, $E$ comes from two prefix sums.
+2. Everything joined to the rectangle's border is one component. The other components are components of the whole canvas's border drawing that lie strictly inside.
+3. Give each component of the whole canvas one representative corner, and count representatives strictly inside with a third prefix sum.
+4. Some of those components reach the rectangle's border. Walk along the border, and for each component seen for the first time in this query whose representative is strictly inside, subtract 1.
+
+The cost is $O(NM + Q(N + M))$. The code is in the note [Paint by Letters](../../../practice/ladders/graphs/planar-graphs/paintbyletters/).
+
+**Pitfall:** corners with no border segment are components too. Count them both in $V$ and in $C$, or in neither.
+
+### Faces From Coordinates
+
+`count_faces` gives only the number. When the vertices have coordinates and the edges are straight segments, `planar_faces` finds the faces themselves. Split each edge into two **half-edges**, $u \to v$ and $v \to u$. Each half-edge has one face on
+its left.
+
+1. Around every vertex, sort the outgoing half-edges by angle.
+2. After arriving at $v$ along $u \to v$, leave along the half-edge that comes just before $v \to u$ in counterclockwise order. This is the sharpest left turn, so the same face stays on the left.
+3. Every half-edge has one successor and one predecessor, so the half-edges split into closed walks. Compute the signed area of each walk with the shoelace formula.
+4. A **positive** area is the outer boundary of a bounded face. A zero or negative area is the walk around the outside of a component.
+
+<PlanarFigure frame={faceWalks('en')} lang="en" />
+
+What to notice: the worked example has five walks for four faces. The face below the diagonal has two of them: 1–2–3 with twice the area 64, and the walk around the outside of the triangle, 5–7–6, with −4. Together: 60.
+
+In a connected drawing the only walk with area at most 0 belongs to the outer face. With several components, each component that has an edge has one such walk, and you must find the face it lies in. The template
+shoots a ray down from the component's leftmost vertex and takes the smallest walk around it.
+
+<CodeFromFile path="templates/graphs/planar-faces.cpp" mark="67-76,80-93,95-112" />
+
+- **Lines 67–76:** the sort by angle, exact in integers (half-plane first, then the cross product), and the successor of each half-edge.
+- **Lines 80–93:** the closed walks and their areas.
+- **Lines 95–112:** for each outside walk, the face around it; its area is cut out of that face.
+
+The cost is $O(n + m \log m + K m)$ for $K$ components with an edge. For one component that is $O(n + m \log m)$. For many, locate all of them with one sweep ([Sweep Line](../../geometry/sweep-line/)) instead of $K$ scans.
+
+**Pitfall:** taking "the walk with negative area" as the outer face fails when the drawing has two components, and a tree has area exactly 0.
+
+### The Dual Graph
+
+The **dual graph** has one vertex per face. Each edge $e$ of the drawing gives one dual edge between the faces on its two sides, `left[2i]` and `left[2i + 1]` in the template. The dual can have loops (a bridge has the same face on both sides) and parallel edges.
+
+- "How many fences must you cross from region A to region B" is a shortest path in the dual.
+- In a connected drawing, take a spanning tree. The dual edges of the **other** edges form a spanning tree of the dual. Counting edges gives $(V - 1) + (F - 1) = E$, a second proof of Euler's formula.
+
+### Planar Minimum Cut Is A Shortest Path
+
+Let $s$ and $t$ both lie on the outer face, and let each edge have capacities $c(u \to v)$ and $c(v \to u)$. Draw an extra curve from $s$ to $t$ through the outer face. It splits the outer face into $A$ and $B$, with $A$ on the right of
+the direction from $s$ to $t$ (in the figure the curve passes above the network, so $A$ is the region just above the network and $B$ is the rest). Crossing the edge $u \to v$ from its left face to its right face costs $c(u \to v)$.
+
+**Theorem.** The minimum $s$–$t$ cut equals the shortest dual path from $A$ to $B$.
+
+<PlanarFigure frame={dualFigure('en')} lang="en" />
+
+What to notice: the path $A$–$L$–$B$ crosses the edges 4–5 (capacity 1) and 1–2 (capacity 3). Its length 4 is the minimum cut, with vertices 1 and 4 on the side of $s$.
+
+*Proof idea.* A dual path from $A$ to $B$ separates $s$ from $t$, so the edges it crosses are a cut: the minimum cut is at most the distance. For the other direction, let $d$ be the distance from $A$ to each face, and send the flow
+
+$$
+f(u \to v) = d(\text{right face}) - d(\text{left face}) \le c(u \to v).
+$$
+
+Around any vertex other than $s$ and $t$ these differences add up to 0, so the flow is conserved. Its value is $d(B) - d(A)$, the length of the shortest path. By max-flow min-cut ([Min-Cut Modeling](../min-cut-modeling/)) it is a minimum cut. ∎
+
+This is Hassin's theorem (1981). One Dijkstra run, $O(V \log V)$ since a planar graph has $O(V)$ edges and faces, replaces a flow. Grids with a source corner and a sink corner are the usual contest form.
+
+**Pitfall:** it needs $s$ and $t$ on the same face. Otherwise a cut is a closed curve around $s$, not a path between two fixed faces, and you need a flow ([Maximum Flow](../flow/)) or a more advanced planar method.
+
+### Variant Chooser
+
+| Situation | Tool | Cost |
+| --- | --- | --- |
+| number of regions of a planar drawing | `count_faces`, or $E - V + C + 1$ | $O((V + E) \log V)$ |
+| segments that cross | add a vertex at every crossing, then the same | plus the crossings |
+| components of land in a rectangle, connected obstacle | $V - E + \text{blocks} + \text{one hole test}$ | four range counts |
+| regions of equal letters in a rectangle | borders: $E - V + C$ | $O(N + M)$ per query |
+| each face with its area, or the dual graph | `planar_faces` | $O(n + m \log m)$ per connected drawing |
+| $s$–$t$ minimum cut, both on the outer face | shortest path in the dual | $O(V \log V)$ |
+
+## Special Cases And Optimizations
+
+- **No edges, or a forest:** $F = 1$.
+- **Small grids.** With $R, C \le 1000$, 2D prefix sums ([Prefix Sums](../../foundations/patterns/prefix-sums/)) over the four local terms replace the persistent trees: $O(1)$ per query.
+- **All queries known in advance.** Sort the rectangles by row and use one Fenwick tree instead of a persistent tree ([2D Range Queries](../../data-structures/2d-range-queries/)). It needs far less memory.
+- **Chords of a circle.** Put $n$ points on a circle and draw all chords, no three through one inner point. Then $V = n + \binom{n}{4}$ (each inner crossing comes from 4 points) and $E = n + \binom{n}{2} + 2\binom{n}{4}$ (the arcs, the chords, and two more pieces per crossing). The disk has $E - V + 1 = 1 + \binom{n}{2} + \binom{n}{4}$ regions: 1, 2, 4, 8, 16, then **31** for $n = 6$, not 32.
+
+## Connections And History
+
+- **From DSU.** The number of edges that close a cycle, $E - V + C$, is the number of bounded faces. It does not depend on the order of the edges ([DSU](../../data-structures/dsu/)).
+- **To geometry.** Signed areas and point location are on [Polygon Area And Point Location](../../geometry/polygon-area-point-location/). Euler's formula also gives the size of a triangulation ([Triangulation And Voronoi](../../geometry/triangulation-voronoi/)).
+- **To 2-SAT.** "Inside or outside the ring" is a choice of two values per edge, so Ring Road 2 also fits [2-SAT](../two-sat/).
+- **To flows.** Planar graphs are the case where a minimum cut is a shortest path.
+- **History.** Euler stated the formula for convex polyhedra in 1758: vertices − edges + faces = 2. A polyhedron becomes a planar drawing when you flatten it with one face as the outer one. A cube gives $8 - 12 + 6 = 2$. Cauchy gave a proof based on that flattening in 1811. Jeff Erickson's notes, linked below, tell the longer story with Maurolico and Descartes.
+
+## Check Yourself
+
+1. A drawing has 7 points and 9 segments that meet only at the points, in 2 connected pieces. How many regions does it cut the plane into?
+
+<Hint title="Answer">
+$F = 9 - 7 + 2 + 1 = 5$, the outer region included ([A Drawing And Its Faces](#a-drawing-and-its-faces)).
+</Hint>
+
+2. **Find the bug.** For *Land of the Rainbow Gold* a solution returns `V - E + F` with `F` = number of $2 \times 2$ land blocks. It passes the sample. Give a smallest grid where it is wrong.
+
+<Hint title="Answer">
+A $3 \times 3$ grid with river only in the center, whole grid as the query: $V = 8$, $E = 8$, no blocks, so it returns 0. The ring of land is one region ([mistake 1](#common-mistakes)).
+</Hint>
+
+3. **Is the condition still valid?** The serpent may now jump, so the river can consist of several pieces. Is "at most one hole" still true? What do you count instead?
+
+<Hint title="Answer">
+No. Each piece can have its own hole. You need the number of groups of river cells, joined by sides or corners, that lie strictly inside the rectangle ([Grids With Several Holes](#grids-with-several-holes)).
+</Hint>
+
+4. (Going Deeper) Can a simple planar graph on 7 vertices have 16 edges? Does a simple graph with 7 vertices and 15 edges have to be planar?
+
+<Hint title="Answer">
+No: at most $3 \cdot 7 - 6 = 15$. And no: take $K_5$ (10 edges), join a sixth vertex to all 5 of its vertices (15 edges) and leave the seventh alone. It contains $K_5$ ([Few Edges](#few-edges-e--3v--6)).
+</Hint>
+
+5. (Going Deeper) A connected drawing has faces found by walking half-edges. How many walks have a signed area that is zero or negative? And if the drawing has 3 components, each with an edge?
+
+<Hint title="Answer">
+One, the walk of the outer face. With 3 components there are 3, one around the outside of each ([Faces From Coordinates](#faces-from-coordinates)).
+</Hint>
+
+6. **Which statement fits this technique?** For each, say which tool solves it.
+
+   - (a) $10^5$ rectangles in a fixed $1000 \times 1000$ maze whose open cells contain no cycle: how many connected open areas are in each?
+   - (b) One $1000 \times 1000$ map: how many lakes?
+   - (c) $n$ segments that touch only at endpoints: how many closed areas do they enclose?
+   - (d) A map where moves go in 8 directions, and many rectangle queries for the number of components of land.
+   - (e) A road map without crossings, a source and a sink on its outer edge: the cheapest set of roads to close.
+
+<Hint title="Answer">
+(a) this page: no cycle means no blocks and no holes, so $V - E$ with prefix sums. (b) not this page: one flood fill. (c) this page: $E - V + C$. (d) not directly: diagonals cross, so the drawing is not planar. (e) this page: shortest path in the dual.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems show their rating; the others are placed by feel.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'VNOJ', name: 'FCB046 - FENCES', url: 'https://oj.vnoi.info/problem/fcb046_fences', note: 'total length of the fences of an m × n field: count E directly, then check it with V, F and C = 1 (A Drawing And Its Faces)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'USACO', name: 'Build Gates (2016 January Silver)', url: 'https://usaco.org/index.php?page=viewproblem2&cpid=596', note: 'the fence is a walk on lattice points, so C = 1: gates = bounded faces (A Drawing And Its Faces)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'oj.uz', name: 'Land of the Rainbow Gold (APIO 2017)', url: 'https://oj.uz/problem/view/APIO17_rainbow', note: 'the motivating problem, solved in full above' },
+		{ judge: 'USACO', name: 'Paint by Letters (2021 January Platinum)', url: 'https://usaco.org/index.php?page=viewproblem2&cpid=1094', note: 'regions of equal letters inside a rectangle: draw the borders (Borders: Regions As Faces)' },
+		{ judge: 'Codeforces', name: '27D - Ring Road 2', url: 'https://codeforces.com/problemset/problem/27/D', rating: 2200, note: 'put each new road inside or outside a ring without crossings: 2-color the conflicts (Which Graphs Are Planar)' },
+		{ judge: 'Codeforces', name: '1938B - Attraction Score', url: 'https://codeforces.com/problemset/problem/1938/B', rating: 3000, note: 'best set of cities in a planar road map: the edge bound shows that good sets are tiny (Few Edges)' },
+	]}
+/>
+
+For *FENCES*:
+
+<Hint n={1}>
+Horizontal unit fences: $m + 1$ lines of length $n$. Vertical ones: $n + 1$ lines of length $m$.
+</Hint>
+
+<Hint n={2}>
+Check with Euler: $V = (m + 1)(n + 1)$, $F = mn + 1$, $C = 1$, so $E = V + F - 2 = 2mn + m + n$. For $m = 2$, $n = 3$: 17.
+</Hint>
+
+For *Build Gates*:
+
+<Hint n={1}>
+One gate joins two regions. How many gates connect $F$ regions?
+</Hint>
+
+<Hint n={2}>
+$F - 1 = E - V + 1$. The walk repeats itself, so count **different** points and **different** unit segments, with two sets. The sample has $V = 13$ and $E = 14$: 2 gates.
+</Hint>
+
+For *Paint by Letters*:
+
+<Hint n={1}>
+Every cell corner is a vertex, every unit segment between two different letters is an edge, and so is every segment of the rectangle's border. Each region is one bounded face.
+</Hint>
+
+<Hint n={2}>
+Regions $= E - V + C$. Prefix sums give $E$ and $V$. For $C$, count the components of the whole canvas's border drawing whose representative corner is strictly inside, then walk along the rectangle's border and take away those that reach it.
+</Hint>
+
+For *Ring Road 2*:
+
+<Hint n={1}>
+When must two new roads be on different sides? Order the ends of each road, $a \lt b$ and $c \lt d$, and look at $a \lt c \lt b \lt d$.
+</Hint>
+
+<Hint n={2}>
+Build a graph on the roads with an edge for each conflict, and 2-color it. Roads without a conflict can share a side, so any 2-coloring is a valid plan. An odd cycle means `Impossible`.
+</Hint>
+
+For *Attraction Score*:
+
+<Hint n={1}>
+A set of $s \ge 3$ cities has at most $3s - 6$ roads inside it, but $s(s-1)/2$ pairs. The missing pairs grow like $s^2$, and so does their penalty, squared. More hints are on [Triangle And Small-Cycle Counting](../triangle-counting/#practice-ladder).
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Planar graphs: contest checklist">
+
+<MemoryHook title="Euler's formula" icon="loop">Each new edge joins two pieces or closes one loop. Never both.</MemoryHook>
+
+**Key takeaways:**
+
+- $V - E + F = C + 1$ for every drawing without crossings; $F$ includes the outer face.
+- Regions: $F = E - V + C + 1$. Components: $C = V - E + (\text{bounded faces})$.
+- In a grid the bounded faces are the $2 \times 2$ land blocks and the holes. A connected obstacle gives at most one hole.
+- A simple planar graph has $E \le 3V - 6$ and a vertex of degree at most 5.
+
+**Recognition cues:** "how many regions / areas", "number of connected regions inside each rectangle", "roads do not cross", "one connected obstacle in a huge grid".
+
+**Core to know by heart:**
+
+```cpp
+int faces = 1, comps = n;                       // the outer face; every vertex alone
+for (auto [u, v] : edges) {
+    int a = find(u), b = find(v);
+    if (a != b) parent[a] = b, --comps;         // joins two pieces
+    else ++faces;                               // closes a cycle
+}
+// grid rectangle: regions = V - E + blocks + (ar < minR && maxR < br && ac < minC && maxC < bc)
+```
+
+**Before submitting:**
+
+- the hole is counted ([mistake 1](#common-mistakes)) with a strict test ([mistake 2](#common-mistakes));
+- repeated points removed ([mistake 3](#common-mistakes)); pairs and blocks completely inside ([mistake 4](#common-mistakes));
+- outer face counted only when the statement wants it ([mistake 5](#common-mistakes)); `long long` ([mistake 6](#common-mistakes));
+- every crossing is a vertex ([counterexample](#counterexample-a-crossing-that-is-not-a-vertex)).
+
+**Limits ↔ complexity:** $R, C \le 1000$ → 2D prefix sums, $O(1)$ per query; $R, C \le 2 \cdot 10^5$ with $10^5$ special cells → point counts, $O(\log C)$ per query; planar with $V \le 2 \cdot 10^5$ → $E \lt 6 \cdot 10^5$.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Draw five small pictures. The class counts $V, E, F, C$ and looks for a rule.
+2. (10 min) The proof, one edge at a time, on the worked example.
+3. (10 min) A grid on the board: land graph, blocks, and the ring that gives 0.
+4. (15 min) Rainbow: why at most one hole, the table of spoiled pairs, the strict test.
+5. (5 min) The square with both diagonals: when the formula fails.
+
+**Homework:** FENCES, then code `count_faces` and the brute force of Rainbow.
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) $E \le 3V - 6$, $K_5$, $K_{3,3}$, a vertex of degree at most 5.
+7. (15 min) Borders and Paint by Letters.
+8. (15 min) Half-edges on the worked example, then the dual and one minimum cut.
+
+**Homework:** Land of the Rainbow Gold; strong students try Paint by Letters.
+
+**Board example:** the $3 \times 3$ grid with river in the center. $8 - 8 + 0 = 0$ surprises everyone, and the hole repairs it.
+
+**Questions to ask:** "Can one edge change both $F$ and $C$?" "Why must the hole test be strict?" "Which picture with $V = 4$, $E = 6$ has no crossing?"
+
+**Typical mistakes:** forgetting the outer face, using $V - E + F = 2$ on a drawing in several pieces, and mistakes 1 and 2.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- [USACO Guide: Euler's Formula](https://usaco.guide/adv/eulers-formula) (Rainbow and Paint by Letters) and the official [Paint by Letters analysis](https://usaco.org/current/data/sol_prob3_platinum_jan21.html).
+- [CP-Algorithms: Finding faces of a planar graph](https://cp-algorithms.com/geometry/planar.html): half-edges sorted by angle, the sign of the area, disconnected drawings.
+- O. Levin, *Discrete Mathematics: An Open Introduction*, [Planar Graphs](https://discrete.openmathbooks.org/dmoi3/sec_planar.html): the formula drawn step by step, $K_5$ and $K_{3,3}$.
+- J. Erickson, course notes: [Planar Graphs](https://jeffe.cs.illinois.edu/teaching/comptop/2023/notes/09-planar-graphs.html) (half-edges and duals), [Tree-Cotree Decompositions](https://jeffe.cs.illinois.edu/teaching/comptop/2023/notes/10-planar-tree-cotree.html) (proofs and history of Euler's formula), [Minimum Cuts](https://jeffe.cs.illinois.edu/teaching/comptop/2023/notes/16-minimum-cut.html) (the general planar case).
+- R. Hassin, *Maximum flow in (s, t) planar networks*, Information Processing Letters, 1981 ([publisher record](https://doi.org/10.1016/0020-0190(81)90120-4)).
+- J. Hopcroft, R. Tarjan, *Efficient Planarity Testing*, Journal of the ACM 21, 1974 ([publisher record](https://doi.org/10.1145/321850.321852)).
+- K. Kuratowski, *Sur le problème des courbes gauches en Topologie*, Fundamenta Mathematicae 15, 1930 ([publisher record](https://doi.org/10.4064/fm-15-1-271-283)).
+- D. B. West, *Introduction to Graph Theory*, Chapter 6 (planar graphs).
+- Wikipedia: [Planar graph](https://en.wikipedia.org/wiki/Planar_graph), [Dual graph](https://en.wikipedia.org/wiki/Dual_graph), [Wagner's theorem](https://en.wikipedia.org/wiki/Wagner%27s_theorem), [Fáry's theorem](https://en.wikipedia.org/wiki/F%C3%A1ry%27s_theorem), [Four color theorem](https://en.wikipedia.org/wiki/Four_color_theorem), [Euler characteristic](https://en.wikipedia.org/wiki/Euler_characteristic).
+
+**Repo anchors:**
+
+- Template: [planar-faces.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/graphs/planar-faces.cpp) (with `planar-faces.test.cpp`)
+- Notes: [Land of the Rainbow Gold](../../../practice/ladders/graphs/planar-graphs/rainbow/), [Paint by Letters](../../../practice/ladders/graphs/planar-graphs/paintbyletters/), [Planar Graphs Ladder](../../../practice/ladders/graphs/planar-graphs/), [Planar Graphs Hot Sheet](../../../notebook/planar-graphs-hot-sheet/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Triangle And Small-Cycle Counting](../triangle-counting/) for what few edges make possible, [Min-Cut Modeling](../min-cut-modeling/) for cuts in general graphs, and [Polygon Area And Point Location](../../geometry/polygon-area-point-location/) for the geometry behind the faces.

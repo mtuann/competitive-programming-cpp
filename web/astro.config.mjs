@@ -224,6 +224,8 @@ const MOVED_PAGES = {
 	...H1_RETIRED,
 	// Two pages rendered the same glossary; the terminology cheatsheet was merged into the Glossary (2026-12-05).
 	'notebook/terminology-cheatsheet': 'docs/glossary',
+	// Planar graphs left Graph Modeling for a page of their own (2026-12-27).
+	'practice/ladders/graphs/graph-modeling/rainbow': 'practice/ladders/graphs/planar-graphs/rainbow',
 	...topicMapRedirects(),
 };
 
