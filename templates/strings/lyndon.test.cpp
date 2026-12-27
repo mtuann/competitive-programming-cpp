@@ -1,6 +1,6 @@
 // Stress test: lyndon_factorization against the definition (every factorization into non-increasing Lyndon
-// words is found by brute force and must be unique), min_rotation and min_rotation_two_pointer against all
-// rotations (smallest start index), is_lyndon against "smaller than every proper rotation", and the
+// words is found by brute force and must be unique), min_rotation, min_rotation_two_pointer and
+// min_rotation_booth against all rotations (smallest start index), is_lyndon against "smaller than every proper rotation", and the
 // comparison bounds 2n (Duval) and 4n (Duval on s + s).
 #define main template_demo_main
 #include "lyndon.cpp"
@@ -107,6 +107,7 @@ int main() {
     assert(min_rotation("baba") == 1 && min_rotation_two_pointer("baba") == 1);
     assert(min_rotation("aaaa") == 0 && min_rotation_two_pointer("aaaa") == 0);
     assert(min_rotation("abaabaab") == 2);
+    assert(min_rotation_booth("abaa") == 2 && min_rotation_booth("baaba") == 1 && min_rotation_booth("aaaa") == 0);
     assert(is_lyndon("aab") && is_lyndon("ababb") && !is_lyndon("abab") && !is_lyndon("aba") && !is_lyndon(""));
     // Edge cases: empty and one letter.
     assert(lyndon_factorization("") == vector<int>({0}));
@@ -126,6 +127,7 @@ int main() {
                 int r = brute_min_rotation(s);
                 assert(min_rotation(s) == r);
                 assert(min_rotation_two_pointer(s) == r);
+                assert(min_rotation_booth(s) == r);
                 assert(duval_comparisons(s, false) < 2LL * n);
                 assert(duval_comparisons(s, true) < 4LL * n);
                 assert(two_pointer_comparisons(s) <= 3LL * n);
@@ -154,6 +156,7 @@ int main() {
         }
         int r = brute_min_rotation(s);
         assert(min_rotation(s) == r && min_rotation_two_pointer(s) == r);
+        assert(min_rotation_booth(s) == r);
         assert(duval_comparisons(s, false) < 2LL * n);
         assert(duval_comparisons(s, true) < 4LL * n);
         assert(two_pointer_comparisons(s) <= 3LL * n);

@@ -123,6 +123,14 @@ export function exampleSteps() {
 	};
 }
 
+/** Step 6 of the worked example: the even pass copies d2[2] to i = 6 (mirror l + r - i + 1). */
+export const EVEN_EXAMPLE = 'abbaabba';
+export function evenMirrorStep() {
+	const s = collect(manacherDemo.run(EVEN_EXAMPLE, 'en'));
+	const even = at(s, (x) => x.msg === 'doneOdd');
+	return at(s, (x) => x.msg === 'edge' && x.vars?.i === 6 && s.indexOf(x) > even);
+}
+
 /** How Far It Scales: n = 10^6 (CSES Longest Palindrome). */
 export function scale() {
 	const rows = [1e3, 1e4, 1e5, 1e6].map((n) => ({

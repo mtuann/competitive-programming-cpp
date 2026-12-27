@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { collect } from '../kit/types';
 import { checkDemoContract } from '../kit/stepper/demo-contract';
 import { bruteRadii, EXAMPLE, longest, manacher, manacherDemo } from './demo';
-import { bruteCountAll, counterexample, exampleSteps, overview, scale } from './figures';
+import { bruteCountAll, counterexample, EVEN_EXAMPLE, evenMirrorStep, exampleSteps, overview, scale } from './figures';
 
 const isPal = (w: string) => w === [...w].reverse().join('');
 
@@ -60,6 +60,11 @@ describe('numbers printed on the Palindromes page', () => {
 		expect(isPal(EXAMPLE.slice(0, 7))).toBe(true);
 		expect(counterexample('vi').rows.length).toBe(1);
 		expect(overview('en').rows[0].box?.to).toBe(6);
+	});
+	test('even mirror step abbaabba', () => {
+		const s = collect(manacherDemo.run(EVEN_EXAMPLE, 'en'));
+		expect(s[evenMirrorStep()].args).toMatchObject({ a: 'd2', j: 2, dj: 2, ri: 2, k: 2, l: 0, r: 7 });
+		expect(manacher(EVEN_EXAMPLE).d2[6]).toBe(2);
 	});
 	test('other examples on the page', () => {
 		expect(longest('aybabtu').text).toBe('bab');

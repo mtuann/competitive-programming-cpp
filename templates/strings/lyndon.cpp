@@ -5,7 +5,7 @@
 //          on most compilers; fine for ASCII letters, cast to unsigned char for arbitrary bytes).
 //          lyndon_factorization returns the cut positions 0 = a_0 < a_1 < ... < a_k = n (the Library Checker
 //          output); min_rotation returns the SMALLEST start index of the smallest rotation.
-// Exposes: lyndon_factorization(s), min_rotation(s), min_rotation_two_pointer(s), is_lyndon(s).
+// Exposes: lyndon_factorization(s), min_rotation(s), min_rotation_two_pointer(s), is_lyndon(s), min_rotation_booth(s).
 // Complexity: O(n) time; Duval makes fewer than 2n character comparisons (fewer than 4n on s + s),
 //             O(1) extra memory besides the output; the two-pointer method makes at most 3n.
 // Main trap: forgetting the second loop "while (i <= k)" that emits every copy of a repeated factor;
@@ -75,6 +75,28 @@ int min_rotation_two_pointer(const string &s) {
 // s is a Lyndon word iff Duval returns one factor.
 bool is_lyndon(const string &s) {
     return !s.empty() && lyndon_factorization(s).size() == 2;
+}
+
+// Booth: the KMP failure function of the best rotation found so far, t[k..]. f[x] = longest proper border of
+// t[k, k + x] minus 1. Returns the smallest start index; O(n) time, O(n) memory.
+int min_rotation_booth(const string &s) {
+    string t = s + s;
+    int k = 0;
+    vector<int> f(t.size(), -1);
+    for (int j = 1; j < static_cast<int>(t.size()); ++j) {
+        int i = f[j - k - 1];  // i + 1 = longest border of t[k, j)
+        while (i != -1 && t[j] != t[k + i + 1]) {
+            if (t[j] < t[k + i + 1]) k = j - i - 1;  // the rotation starting at this border is smaller
+            i = f[i];
+        }
+        if (t[j] != t[k + i + 1]) {  // only when i == -1
+            if (t[j] < t[k]) k = j;
+            f[j - k] = -1;
+        } else {
+            f[j - k] = i + 1;
+        }
+    }
+    return k;
 }
 
 int main() {
