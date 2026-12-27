@@ -16,6 +16,18 @@ export const stuckTree: DecisionTreeSpec = {
 		q: t('What makes you stuck?', 'Bạn đang bí ở đâu?'),
 		answers: [
 			{
+				a: t('The judge answers my questions', 'Trình chấm trả lời câu hỏi của bạn'),
+				to: { topics: ['advanced/interactive-problems'] },
+			},
+			{
+				a: t('"Print any valid answer", or many look-alike cases', '"In ra một đáp án hợp lệ bất kỳ", hoặc nhiều trường hợp giống nhau'),
+				to: { topics: ['foundations/thinking/symmetry-and-casework', 'advanced/constructive'] },
+			},
+			{
+				a: t('"There always exists…", "at least…", "prove that it is possible"', '"Luôn tồn tại…", "ít nhất…", "chứng minh rằng làm được"'),
+				to: { topics: ['foundations/thinking/extremal-and-pigeonhole'], note: t('The smallest or largest object; or objects against boxes.', 'Phần tử nhỏ nhất hoặc lớn nhất; hoặc đếm đồ vật so với số chuồng.') },
+			},
+			{
 				a: t('The statement looks like nothing I know', 'Đề bài không giống bài nào bạn biết'),
 				to: {
 					q: t('Can you rewrite it?', 'Có viết lại đề được không?'),
@@ -43,6 +55,10 @@ export const stuckTree: DecisionTreeSpec = {
 				to: {
 					q: t('What is easy to count?', 'Cái gì dễ đếm?'),
 					answers: [
+						{
+							a: t('Nothing yet: a subarray sum condition, or values mixed with positions', 'Chưa có gì: điều kiện về tổng đoạn con, hoặc trộn giá trị với vị trí'),
+							to: { topics: ['foundations/thinking/reformulation'], note: t('P[r] − P[l−1], a[i] − i: rewrite first, then come back here.', 'P[r] − P[l−1], a[i] − i: viết lại đề trước, rồi quay lại đây.') },
+						},
 						{ a: t('How many structures one element belongs to', 'Một phần tử thuộc bao nhiêu cấu trúc'), to: { topics: ['foundations/thinking/contribution-technique'] } },
 						{
 							a: t('The bad cases, not the good ones', 'Các trường hợp xấu, không phải trường hợp tốt'),
@@ -86,27 +102,7 @@ export const stuckTree: DecisionTreeSpec = {
 			},
 			{
 				a: t('Choose the best order or the best subset', 'Chọn thứ tự tốt nhất hoặc tập con tốt nhất'),
-				to: {
-					q: t('What do you need?', 'Bạn cần gì?'),
-					answers: [
-						{
-							a: t('Prove or break a greedy rule', 'Chứng minh hoặc bác bỏ một luật tham lam'),
-							to: { topics: ['foundations/thinking/greedy-proofs-and-counterexamples', 'greedy/scheduling-exchange-arguments'] },
-						},
-						{
-							a: t('A bound: "there is always…", "at least…"', 'Một cận: "luôn tồn tại…", "ít nhất…"'),
-							to: { topics: ['foundations/thinking/extremal-and-pigeonhole'] },
-						},
-					],
-				},
-			},
-			{
-				a: t('"Print any valid answer", or many look-alike cases', '"In ra một đáp án hợp lệ bất kỳ", hoặc nhiều trường hợp giống nhau'),
-				to: { topics: ['foundations/thinking/symmetry-and-casework', 'advanced/constructive'] },
-			},
-			{
-				a: t('The judge answers my questions', 'Trình chấm trả lời câu hỏi của bạn'),
-				to: { topics: ['advanced/interactive-problems'] },
+				to: { topics: ['foundations/thinking/greedy-proofs-and-counterexamples', 'greedy/scheduling-exchange-arguments'], note: t('Prove or break the greedy rule.', 'Chứng minh hoặc bác bỏ luật tham lam.') },
 			},
 		],
 	},
