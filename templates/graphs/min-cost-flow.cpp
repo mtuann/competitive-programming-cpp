@@ -33,11 +33,11 @@ struct MinCostFlow {
     explicit MinCostFlow(int n) : n(n), g(n) {}
 
     int add_edge(int u, int v, long long cap, long long cost) {
-        Edge a{v, static_cast<int>(g[v].size()), cap, cost};
+        Edge a{v, static_cast<int>(g[v].size()) + (u == v), cap, cost};  // + 1 for a self-loop: a itself comes first
         Edge b{u, static_cast<int>(g[u].size()), 0, -cost};
         g[u].push_back(a);
         g[v].push_back(b);
-        return static_cast<int>(g[u].size()) - 1;
+        return b.rev;  // the index of a in g[u]
     }
 
     pair<long long, long long> min_cost_flow(int s, int t, long long need) {

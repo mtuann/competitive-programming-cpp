@@ -31,7 +31,7 @@ struct Dinic {
     explicit Dinic(int n) : n(n), g(n), level(n), ptr(n) {}
 
     void add_edge(int u, int v, long long cap) {
-        Edge a{v, static_cast<int>(g[v].size()), cap};
+        Edge a{v, static_cast<int>(g[v].size()) + (u == v), cap};  // + 1 for a self-loop: a itself comes first
         Edge b{u, static_cast<int>(g[u].size()), 0};
         g[u].push_back(a);
         g[v].push_back(b);

@@ -14,6 +14,12 @@ describe('rehype-katex-nowrap', () => {
 		expect(kids[1].children[1].value).toBe('.');
 		expect(kids[2].value).toBe(' Put');
 	});
+	it('keeps only the last part of a long formula together', () => {
+		const el = (cls: string, children: unknown[] = []) => ({ type: 'element', tagName: 'span', properties: { className: [cls] }, children });
+		const formula: any = { ...katex(), children: [el('katex-mathml'), el('katex-html', [el('base'), el('base')])] };
+		wrapKatexPunctuation(p([formula, { type: 'text', value: '.' }]));
+		expect(formula.children[1].children.map((k: any) => k.properties.className[0])).toEqual(['base', 'cp-keep']);
+	});
 	it('leaves display math and formulas followed by a space alone', () => {
 		const tree: any = p([katex(['katex-display', 'katex']), { type: 'text', value: '.' }, katex(), { type: 'text', value: ' and' }]);
 		wrapKatexPunctuation(tree);

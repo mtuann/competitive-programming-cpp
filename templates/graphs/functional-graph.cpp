@@ -7,7 +7,7 @@
 //   Jumps(next, max_k)       up[j][v] = the 2^j-th successor of v, for 2^j <= max_k
 //   Jumps::kth(v, k)         the k-th successor of v, 0 <= k <= max_k, in O(log k)
 //   floyd_cycle(x0, f)       {mu, lambda}: the walk x0, f(x0), ... has a tail of mu vertices, then a cycle of
-//                            lambda vertices (Floyd's tortoise and hare, O(1) memory)
+//                            lambda vertices (Floyd, O(1) memory); states have the type f returns (int, long long, ...)
 //   brent_cycle(x0, f)       the same answer with fewer calls of f (Brent)
 //   rho_shape(next)          for every vertex v = 1..n: tail[v] (steps to reach a cycle), cyc[v] (length of that cycle),
 //                            entry[v] (the first cycle vertex reached); iterative, O(n)
@@ -46,9 +46,9 @@ struct Jumps {
     }
 };
 
-template <class F>
-pair<long long, long long> floyd_cycle(int x0, F f) {
-    int t = f(x0), h = f(f(x0));  // tortoise: 1 step per round, hare: 2 steps
+template <class S, class F>
+pair<long long, long long> floyd_cycle(S x0, F f) {
+    auto t = f(x0), h = f(f(x0));  // tortoise: 1 step per round, hare: 2 steps
     while (t != h) t = f(t), h = f(f(h));
     long long mu = 0;  // phase 2: restart the tortoise; both move 1 step; they meet at the cycle entry
     t = x0;
@@ -59,10 +59,10 @@ pair<long long, long long> floyd_cycle(int x0, F f) {
     return {mu, lambda};
 }
 
-template <class F>
-pair<long long, long long> brent_cycle(int x0, F f) {
+template <class S, class F>
+pair<long long, long long> brent_cycle(S x0, F f) {
     long long power = 1, lambda = 1;
-    int t = x0, h = f(x0);
+    decltype(f(x0)) t = x0, h = f(x0);
     while (t != h) {
         if (power == lambda) {  // start a new window of length 2 * power at the hare
             t = h;

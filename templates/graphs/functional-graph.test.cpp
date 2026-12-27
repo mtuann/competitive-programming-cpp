@@ -77,6 +77,12 @@ int main() {
         }
     }
 
+    // States above 2^31: 3e9 -> 3e9 + 1 -> ... -> 3e9 + 4 -> 3e9 (cycle 5), and a tail of 3 before it. The start may be
+    // an int when f works on long long.
+    auto wide = [](long long x) { return x < 10 ? (x < 2 ? x + 1 : 3000000000LL) : x < 3000000004LL ? x + 1 : 3000000000LL; };
+    assert(floyd_cycle(3000000000LL, wide) == make_pair(0LL, 5LL) && brent_cycle(3000000000LL, wide) == make_pair(0LL, 5LL));
+    assert(floyd_cycle(0, wide) == make_pair(3LL, 5LL) && brent_cycle(0, wide) == make_pair(3LL, 5LL));
+
     // Levels: max_k = 1e9 needs 30 levels (2^29 < 1e9 < 2^30), 1e18 needs 60.
     assert(Jumps(vector<int>{0, 1}, 1000000000LL).up.size() == 30);
     assert(Jumps(vector<int>{0, 1}, 1000000000000000000LL).up.size() == 60);

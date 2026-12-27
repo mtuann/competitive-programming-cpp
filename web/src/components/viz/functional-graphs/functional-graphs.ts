@@ -271,7 +271,7 @@ export function wrongOrderState(next: number[], levels: number, lang: Lang = 'en
 
 const FLOYD_CODE = extractBlock(template, 'pair<long long, long long> floyd_cycle(');
 const FL = lineTable(FLOYD_CODE, {
-	start: 'int t = f(x0), h = f(f(x0));',
+	start: 'auto t = f(x0), h = f(f(x0));',
 	round: 'while (t != h) t = f(t), h = f(f(h));',
 	restart: 't = x0;',
 	both: 'while (t != h) t = f(t), h = f(h), ++mu;',
