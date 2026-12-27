@@ -36,7 +36,9 @@ D0 - (number of B boxes); every |d_c| <= N.
 This model was checked against an exact search over all box-type counts (sum <= 6,
 plus 3000 random larger ones) and the BFS brute force (vmmarble.brute.cpp).
 Judge status (VNOJ, 2026-12-03): 19 of 20 scored tests; test 19 (K = 2, N about 35) is
-Wrong Answer, cause not found. See the ladder note for what was ruled out.
+Wrong Answer, cause not found. Ruled out by testing: a mistake in the saving formula or in
+the DP over labelings, and extra savings from even groups, carrier marbles or paid moves
+(exact searches on small cases).
 */
 
 int main() {

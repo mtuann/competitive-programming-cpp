@@ -198,7 +198,7 @@ export const treeMessages: Messages = {
 		'rt.ret': 'best({x}) has tried every coin: min({terms}) = {v}. It returns {v}.',
 		'rt.retMemo': 'best({x}) has tried every coin: min({terms}) = {v}, stored in memo[{x}] and returned.',
 		'rt.done': 'Done: best({X}) = {v} after {calls} calls.',
-		'rt.doneNaive': 'Done: best({X}) = {v} after {calls} calls. The {rep} purple calls repeat a subproblem that was already solved: with the memo they would return at once.',
+		'rt.doneNaive': 'Done: best({X}) = {v} after {calls} calls. The {rep} purple calls repeat a subproblem s ≥ 1 that was already solved: with the memo they would return at once.',
 	},
 	vi: {
 		'rt.enter': 'Gọi best({x}): không phải trường hợp cơ sở và chưa có trong memo, nên nó thử mọi đồng xu. Trước hết đồng {c}: gọi best({next}).',
@@ -208,7 +208,7 @@ export const treeMessages: Messages = {
 		'rt.ret': 'best({x}) đã thử mọi đồng xu: min({terms}) = {v}. Nó trả về {v}.',
 		'rt.retMemo': 'best({x}) đã thử mọi đồng xu: min({terms}) = {v}, lưu vào memo[{x}] rồi trả về.',
 		'rt.done': 'Xong: best({X}) = {v} sau {calls} lời gọi.',
-		'rt.doneNaive': 'Xong: best({X}) = {v} sau {calls} lời gọi. {rep} lời gọi màu tím lặp lại một bài toán con đã giải: có memo thì chúng trả về ngay.',
+		'rt.doneNaive': 'Xong: best({X}) = {v} sau {calls} lời gọi. {rep} lời gọi màu tím lặp lại một bài toán con s ≥ 1 đã giải: có memo thì chúng trả về ngay.',
 	},
 };
 
