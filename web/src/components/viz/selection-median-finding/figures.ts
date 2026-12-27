@@ -101,3 +101,36 @@ export function numbers() {
 		killerRandomVisits: killRand.visits,
 	};
 }
+
+/** 25 distinct values for the groups-of-5 figure of Lemma 3. */
+export const GROUPS_INPUT = Array.from({ length: 25 }, (_, i) => ((i * 7) % 25) + 1);
+
+/** Groups of 5, each sorted (top to bottom), ordered by their medians; the two blocks that the pivot p is sure of. */
+export function groupsOfFive(lang: Lang, values: number[] = GROUPS_INPUT) {
+	const cols = [0, 1, 2, 3, 4]
+		.map((g) => values.slice(5 * g, 5 * g + 5).sort((x, y) => x - y))
+		.sort((x, y) => x[2] - y[2]);
+	const rows = [0, 1, 2, 3, 4].map((r) => cols.map((c) => c[r]));
+	const marks: Record<string, Mark> = {};
+	for (let i = 0; i < 3; i++) {
+		for (let j = 0; j < 3; j++) {
+			marks[`${i},${j}`] = 'visited';
+			marks[`${i + 2},${j + 2}`] = 'candidate';
+		}
+	}
+	marks['2,2'] = 'done';
+	const p = rows[2][2];
+	const vi = lang === 'vi';
+	return {
+		rows,
+		marks,
+		p,
+		rowHeaders: vi ? ['nhỏ nhất', '', 'trung vị', '', 'lớn nhất'] : ['min', '', 'median', '', 'max'],
+		title: vi ? 'm = 25: năm nhóm đã sắp xếp, xếp theo trung vị' : 'm = 25: five sorted groups, ordered by their medians',
+		legend: [
+			{ mark: 'visited' as Mark, label: vi ? `chắc chắn ≤ p = ${p}` : `surely ≤ p = ${p}` },
+			{ mark: 'done' as Mark, label: `p = ${p}` },
+			{ mark: 'candidate' as Mark, label: vi ? `chắc chắn ≥ p = ${p}` : `surely ≥ p = ${p}` },
+		],
+	};
+}

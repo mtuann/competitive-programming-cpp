@@ -4,7 +4,7 @@ import { seeded } from '../kit/stepper/rng';
 import { collect } from '../kit/types';
 import { missingMessages } from '../kit/stepper/code';
 import { EXAMPLE, QS_CODE, qsMessages, quickselectDemo, quickselectSteps, trace } from './quickselect';
-import { KILLER, numbers, overview, stepIndex } from './figures';
+import { groupsOfFive, KILLER, numbers, overview, stepIndex } from './figures';
 
 describe('quickselect demo', () => {
 	it('meets the demo contract', () => {
@@ -74,5 +74,18 @@ describe('page numbers', () => {
 		expect(o.after.values[4]).toBe(4);
 		expect(o.sorted.values).toEqual([1, 2, 3, 4, 4, 5, 6, 7, 8, 9]);
 		expect(overview('vi').legend.length).toBe(3);
+	});
+});
+
+describe('groups-of-5 figure', () => {
+	it('every shaded cell is on the stated side of the pivot', () => {
+		const g = groupsOfFive('en');
+		expect(g.p).toBe(14);
+		expect([...g.rows.flat()].sort((x, y) => x - y)).toEqual(Array.from({ length: 25 }, (_, i) => i + 1));
+		for (const [key, mark] of Object.entries(g.marks)) {
+			const [r, c] = key.split(',').map(Number);
+			if (mark === 'visited') expect(g.rows[r][c]).toBeLessThanOrEqual(g.p);
+			if (mark === 'candidate') expect(g.rows[r][c]).toBeGreaterThanOrEqual(g.p);
+		}
 	});
 });
