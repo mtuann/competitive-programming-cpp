@@ -28,7 +28,7 @@ void floyd_warshall(vector<vector<long long>> &dist) {
             for (int j = 1; j <= n; ++j) {
                 if (dist[k][j] == INF) continue;
                 long long through_k = dist[i][k] + dist[k][j];
-                if (through_k < dist[i][j]) dist[i][j] = through_k;
+                if (through_k < dist[i][j]) dist[i][j] = through_k < -INF ? -INF : through_k;  // clamp: no overflow
             }
         }
     }

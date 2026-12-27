@@ -12,7 +12,7 @@ import { fwExample, fwPositions } from './example';
 export const fwCode = extractBlock(template, 'void floyd_warshall(');
 export const fwLines = lineTable(fwCode, {
 	phase: 'for (int k = 1; k <= n; ++k)',
-	improve: 'if (through_k < dist[i][j]) dist[i][j] = through_k;',
+	improve: 'if (through_k < dist[i][j]) dist[i][j] = through_k < -INF ? -INF : through_k;',
 	end: 'for (int k = 1; k <= n; ++k)',
 });
 const L = fwLines;
