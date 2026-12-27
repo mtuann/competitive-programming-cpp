@@ -16,7 +16,7 @@ To run one script by hand, run it from a scratch directory with `python -I`; it 
 | `galaxy_og.py [t_ms]` | `og2x.png` (2400×1260); downscale to 1200×630 | `web/public/showcase/galaxy/galaxy-og.png` |
 | `galaxy_anim.py [t_ms] [frames]` | frames in `anim/` | used by `galaxy_mkgif.py` |
 | `galaxy_mkgif.py <size> <step> <out>` | the galaxy GIF built from `anim/` | `web/public/showcase/galaxy/` |
-| `area_tiles_gif.py <outdir> <dark\|light> [fps] [tile px] [grid px] [--grid-only]` | per-area GIFs and the grid GIF | `web/public/showcase/area-tiles/` |
+| `area_tiles_gif.py <outdir> <dark\|light> [fps] [tile px] [grid px] [--grid-only]` | the grid GIF; without `--grid-only` also one GIF per area (not committed, no page uses them) | `web/public/showcase/area-tiles/` |
 | `city_png.py` | `topic-city-{dark,light}.png` (1600 px wide) | `web/public/showcase/city/` |
 | `touch_icon.py <favicon.svg> <out.png>` | the 180×180 `apple-touch-icon.png` (square corners) | `web/public/` |
 

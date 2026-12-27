@@ -29,7 +29,7 @@ if [ "$WHAT" = all ] || [ "$WHAT" = galaxy ]; then
   run galaxy_mkgif.py 560 1 "$PUB/showcase/galaxy/galaxy.gif"
 fi
 if [ "$WHAT" = all ] || [ "$WHAT" = tiles ]; then
-  run area_tiles_gif.py "$PUB/showcase/area-tiles" dark
+  run area_tiles_gif.py "$PUB/showcase/area-tiles" dark 10 200 960 --grid-only
   run area_tiles_gif.py "$PUB/showcase/area-tiles" light 10 200 960 --grid-only
 fi
 if [ "$WHAT" = all ] || [ "$WHAT" = city ]; then
