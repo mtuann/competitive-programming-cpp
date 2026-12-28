@@ -8,7 +8,8 @@ import { EXAMPLE_X, scan } from './reasoning';
 
 type Marks = Record<number, Mark | undefined>;
 
-const T = {
+/** Words shared by the static figures and the visualizer (increasing-array.ts). */
+export const scanWords = {
 	en: {
 		input: 'input x',
 		repaired: 'repaired array = running maximum',
@@ -33,7 +34,7 @@ const T = {
 
 /** Overview: the input and the repaired array (the running maximum), with the cost of every raise. */
 export function overview(lang: Lang, x = EXAMPLE_X) {
-	const t = T[lang];
+	const t = scanWords[lang];
 	const rows = scan(x);
 	const marks: Marks = {};
 	rows.forEach((r, k) => (marks[k] = r.cost > 0 ? 'active' : 'done'));
@@ -76,7 +77,7 @@ export function scanStep(k: number, x = EXAMPLE_X) {
 }
 
 export function scanLegend(lang: Lang) {
-	const t = T[lang];
+	const t = scanWords[lang];
 	return [
 		{ mark: 'done' as Mark, label: t.processed },
 		{ mark: 'active' as Mark, label: t.current },
