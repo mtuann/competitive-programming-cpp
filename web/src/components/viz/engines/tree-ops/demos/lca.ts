@@ -9,7 +9,7 @@ export const lcaLines = lineTable(code, {
 	up0: 'up[0][v] = u;',
 	fill: 'up[k][v] = up[k - 1][up[k - 1][v]];',
 	swap: 'if (depth[a] < depth[b]) swap(a, b);',
-	lift: ['int lift(int u, int dist)', 'u = up[k][u];'],
+	lift: ['int lift(int u, int steps)', 'u = up[k][u];'],
 	same: 'if (a == b) return a;',
 	cmp: 'if (up[k][a] != up[k][b])',
 	jump: ['if (up[k][a] != up[k][b])', 'a = up[k][a];'],

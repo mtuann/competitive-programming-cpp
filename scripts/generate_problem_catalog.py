@@ -394,6 +394,7 @@ NOTE_JUDGES = {
     "Repo benchmark",
     "SPOJ",
     "Timus",
+    "UOJ",
     "USACO",
     "UVa",
     "VN SPOJ",

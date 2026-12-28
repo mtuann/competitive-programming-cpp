@@ -143,7 +143,7 @@ What to notice: the whole method in one picture, at the last check of round 1. T
 - **Rounds:** an interval of length `L` becomes `⌊L/2⌋` or `⌈L/2⌉`, and every interval starts with length `T + 2`, so $\lceil \log_2(T + 2) \rceil$ rounds: 18 at $T = 2 \cdot 10^5$.
 - **One round:** a reset (`n + 1` DSU slots), `T` events, `q` checks, and the counting sort of the open queries (`T + q`). With a reset that costs `S`, an event `U` and a check `C`: $O(S + T \cdot U + q \cdot C + T + q)$ per round. With `V = T + 2` possible answers and constant `U` and `C`, this is the $O((T + q) \log V)$ usually quoted.
 - **New Roads Queries:** 18 rounds of $n + m + q = 6 \cdot 10^5$ operations, about $1.1 \cdot 10^7$ in total.
-- **Memory:** `lo`, `hi`, `order`, `start`, the roads, the queries and the DSU are about 10 `int` arrays of $2 \cdot 10^5$: **8 MB** of 256 MB. No recursion.
+- **Memory:** `lo`, `hi`, `order`, `start`, the roads, the queries and the DSU are about 10 `int` arrays of $2 \cdot 10^5$: **8 MB** of 512 MB. No recursion.
 
 Brute force (one sweep per query, `q · m`) against parallel binary search ($\lceil \log_2(m + 2) \rceil \cdot (n + m + q)$), at `n = m = q`, about $10^8$ simple steps per second:
 
@@ -286,7 +286,7 @@ Test: `4 1 1` / `1 2` / `3 4`. Expected `-1`; this prints `2`.
 **5. Bucketing closed queries.**
 
 ```cpp
-for (int j = 0; j < q; ++j) ++start[(lo[j] + hi[j]) / 2 + 1];   // WRONG: also closed ones
+for (int j = 0; j < q; ++j) ++start[(lo[j] + hi[j]) / 2 + 1], ++open;   // WRONG: also closed ones
 ```
 
 A closed query `(t − 1, t]` has its middle at one of its own ends, so its check only rewrites `lo` or `hi` with the value it already has, but if closed queries are counted as open, `open` never reaches 0 and the loop never ends. Test: the sample (it hangs). Count and bucket only the queries with `hi − lo > 1`.
@@ -335,6 +335,28 @@ The core taught the rounds on connectivity with a DSU. This layer adapts them: o
 
 **Problem shape** (POI 2011, SPOJ [METEORS](https://www.spoj.com/problems/METEORS/)): `m` sectors on a circle, each owned by one of `n` countries; shower `t` adds `a_t` stones to every sector of a range; for each country, the first shower after which its sectors hold at least `need_j` stones in total. The events are range additions (a Fenwick tree with range add and point query; a wrapping range `l > r` is two additions); `check(j)` sums the sectors owned by country `j`. Over one round the checks read every sector once: $O(m \log m)$ for all checks together, not per country.
 
+With sectors `1..m`, countries `0..n − 1`, the list `owned[j]` of the sectors of country `j`, and `shower[t] = {l, r, a}` for `t = 1..k`, the three lambdas for the template are:
+
+```cpp
+vector<long long> fen(m + 1);
+auto add = [&](int i, long long v) { for (; i <= m; i += i & -i) fen[i] += v; };  // add v to sectors i..m
+auto reset = [&] { fill(fen.begin(), fen.end(), 0); };
+auto apply = [&](int t) {
+    auto [l, r, a] = shower[t];
+    if (l > r) add(1, a);  // a wrapping range is l..m plus 1..r
+    add(l, a), add(r + 1, -a);
+};
+auto check = [&](int j) {
+    long long sum = 0;
+    for (int sector : owned[j]) {
+        for (int i = sector; i > 0; i -= i & -i) sum += fen[i];
+        if (sum >= need[j]) return true;  // stop early: the full sum can overflow
+    }
+    return false;
+};
+vector<int> ans = parallel_binary_search(n, k, reset, apply, check);  // k + 1 = NIE
+```
+
 **Pitfall:** one sector can collect $3 \cdot 10^5 \cdot 10^9 = 3 \cdot 10^{14}$, and a country with $3 \cdot 10^5$ sectors up to $9 \cdot 10^{19}$, more than `long long` holds: stop adding once the sum reaches `need_j` (the VNOI Wiki solution caps it with `min`).
 
 ### Searching Over Values: k-th Smallest In A Range
@@ -352,6 +374,32 @@ VNOJ *[VOSPLAY](https://oj.vnoi.info/problem/vosplay)* (the VNOI Wiki example): 
 `solve(lo, hi, queries)`: every query in the list has its answer in `(lo, hi]`. Move a pointer of applied events to `mid` (forwards by applying, backwards by undoing), split the queries into "true at `mid`" and "false", and recurse on `(lo, mid]` with the first group and `(mid, hi]` with the second. This is 整体二分 ("overall binary search") in Chinese training material. No reset per round and the same complexity; at one depth the pointer moves $O(T)$ in total, over $O(\log T)$ depths.
 
 **Pitfall:** it needs an **undo**: a DSU with rollback ([DSU Rollback / Offline Dynamic Connectivity](../dsu-rollback/)) (union by size, no path compression) or a Fenwick tree with the negative update. A DSU with path compression cannot go back.
+
+New Roads Queries in this form, with the `RollbackDSU` of that page (`snapshot()` returns the current state, `rollback(s)` returns to state `s`):
+
+```cpp
+RollbackDSU dsu(n);
+vector<int> ans(q), snap(m + 1), all(q);  // snap[t]: the DSU snapshot taken just before road t
+int now = 0;                              // the DSU holds roads 1..now
+auto solve = [&](auto&& self, int lo, int hi, const vector<int>& ids) -> void {
+    if (ids.empty()) return;  // no answer in (lo, hi]
+    if (hi - lo == 1) {
+        for (int j : ids) ans[j] = hi;
+        return;
+    }
+    int mid = (lo + hi) / 2;
+    while (now < mid) snap[++now] = dsu.snapshot(), dsu.unite(road[now].first, road[now].second);
+    while (now > mid) dsu.rollback(snap[now--]);
+    vector<int> yes, no;
+    for (int j : ids) (dsu.same(query[j].first, query[j].second) ? yes : no).push_back(j);
+    self(self, lo, mid, yes);
+    self(self, mid, hi, no);
+};
+iota(all.begin(), all.end(), 0);
+solve(solve, -1, m + 1, all);  // ans[j] = m + 1 means never
+```
+
+The order matters: "true" goes first, to the left half, so at one depth the ranges are visited in increasing time. A leaf `(hi − 1, hi]` needs no test, since `hi` is already the answer.
 
 ### Variant Chooser
 
@@ -371,7 +419,7 @@ For situations where parallel binary search is the wrong tool, see **Do not use 
 
 **Counting sort, not `sort`.** The middles are integers in `[0, T]`, so bucketing costs $O(T + q)$ per round; a comparison sort adds a $\log q$ factor to every round.
 
-**Stopping early.** Rounds end when no query is open; with many answers known early (all `-1`, say), a round with few open queries still sweeps all `T` events. When most queries close early, the recursive form skips empty ranges.
+**Stopping early.** No query closes early: all intervals start with the same length, so every query stays open for at least $\lfloor \log_2(T + 2) \rfloor$ rounds, whatever its answer. What a round can skip is its tail: stop the sweep after the largest middle in use. The recursive form skips more, because it never enters a time range that holds no answer: if all queries have the same answer, its pointer moves only $O(T)$ steps in total.
 
 **Connectivity only.** For "first moment two vertices are connected", give event `t` the weight `t` and build the [Kruskal Reconstruction Tree](../kruskal-reconstruction-tree/): the answer is the value of the LCA, online, in $O(\log n)$ per query.
 
@@ -432,7 +480,7 @@ The recursion moves the pointer of applied events backwards, so unions must be u
 
 ## Practice Ladder
 
-Each note names the section the problem trains. Codeforces problems show their rating from the Codeforces API (tiers: below 1400 Easy, 1400–1900 Medium, above 1900 Hard); other judges are tiered by fit: direct use, one twist, combined with another structure. VOSPLAY comes from the VNOI Wiki article *Chặt nhị phân song song*; its statement was checked on VNOJ (2026-12-03). Two Currencies: statement read on AtCoder; its official review says the intended solution is 並列二分探索 (parallel binary search). Sign on Fence and Qpwoeirut and Vertices: statements read on Codeforces (2026-12-13).
+Each note names the section the problem trains. Codeforces problems show their rating from the Codeforces API (tiers: below 1400 Easy, 1400–1900 Medium, above 1900 Hard); other judges are tiered by fit: direct use, one twist, combined with another structure. VOSPLAY is the example of the VNOI Wiki article *Chặt nhị phân song song*.
 
 <ProblemList
 	title="Easy"
@@ -445,6 +493,7 @@ Each note names the section the problem trains. Codeforces problems show their r
 <ProblemList
 	title="Medium"
 	problems={[
+		{ judge: 'AtCoder', name: 'AGC002 D - Stamp Rally', url: 'https://atcoder.jp/contests/agc002/tasks/agc002_d', note: 'smallest edge index so that x and y together reach z vertices: rounds with a DSU that stores component sizes' },
 		{ judge: 'SPOJ', name: 'METEORS', url: 'https://www.spoj.com/problems/METEORS/', note: 'range additions on a circle, capped sums per country (Range Additions: Meteors)' },
 	]}
 />
@@ -455,7 +504,6 @@ Each note names the section the problem trains. Codeforces problems show their r
 		{ judge: 'Codeforces', name: '1706E - Qpwoeirut and Vertices', url: 'https://codeforces.com/problemset/problem/1706/E', rating: 2300, note: 'smallest k such that vertices l..r are all connected by edges 1..k: a moment per adjacent pair (i, i + 1), then a range maximum (or the KRT)' },
 		{ judge: 'Codeforces', name: '484E - Sign on Fence', url: 'https://codeforces.com/problemset/problem/484/E', rating: 2500, note: 'largest h such that [l, r] has w consecutive boards of height ≥ h: search over values, boards switched on from the tallest, segment tree of the longest run of switched-on boards (Searching Over Values)' },
 		{ judge: 'AtCoder', name: 'JOI SC 2023 Day 1 - Two Currencies', url: 'https://atcoder.jp/contests/joisp2023/tasks/joisp2023_a', note: 'checkpoints on a tree, pay silver for the cheapest ones on the path: binary search on how many checkpoints silver pays for, all citizens in parallel, tree path sums with an Euler tour and a Fenwick tree (official review)' },
-		{ judge: 'AtCoder', name: 'AGC002 D - Stamp Rally', url: 'https://atcoder.jp/contests/agc002/tasks/agc002_d', note: 'smallest edge index so that x and y together reach z vertices: rounds with a DSU that stores component sizes' },
 	]}
 />
 
@@ -467,6 +515,16 @@ For game `i`, the condition "all its players are in one component" is monotone i
 
 <Hint n={2}>
 `check(i)` compares the root of every player of game `i` with the root of the first one; over a round the checks cost the total number of players, not `n` per game.
+</Hint>
+
+For *METEORS*:
+
+<Hint n={1}>
+After each shower a country only gains samples, so "its sectors hold at least `p_i`" is monotone in the number of showers: one first-moment query per country. A shower is a range addition, and a check needs single sectors.
+</Hint>
+
+<Hint n={2}>
+Fenwick tree on differences: add at `l`, subtract at `r + 1`; if `l > r`, also add at 1. The check walks over the country's sectors and stops as soon as the sum reaches `p_i`, which also prevents overflow. "Never" is printed as `NIE`.
 </Hint>
 
 For *Stamp Rally*:
@@ -546,9 +604,9 @@ while (any open) {
 
 ## References And Next Steps
 
-**References (cross-checked):**
+**References:**
 
-- [VNOI Wiki: Chặt nhị phân song song](https://wiki.vnoi.info/algo/search/parallel-binary-search) (in Vietnamese): Meteors with the naive and the parallel search, the cost per round, the recursive form, the general pattern and VOSPLAY; cross-checked for the round structure and the reset.
+- [VNOI Wiki: Chặt nhị phân song song](https://wiki.vnoi.info/algo/search/parallel-binary-search) (in Vietnamese): Meteors with the naive and the parallel search, the cost per round, the recursive form, the general pattern and VOSPLAY.
 - [AlgoWiki: Parallel binary search](https://wiki.algo.is/Parallel%20binary%20search/).
 - [OI Wiki: 整体二分](https://oi-wiki.org/misc/parallel-binsearch/) (in Chinese): the recursive form and its uses (k-th smallest, with modifications).
 - [JOI Spring Camp 2023, Two Currencies, official review](https://www2.ioi-jp.org/camp/2023/2023-sp-tasks/contest1/currencies-review.pdf) (in Japanese): the intended solution by 並列二分探索.

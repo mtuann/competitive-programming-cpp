@@ -169,7 +169,7 @@ Word operations (steps for the plain DP) when the sizes sum to $n$, worst case o
 | 10⁵ | 10¹⁰ ✗ 2.13 s | 1.6·10⁸ ✓ 0.14 s | 2.4·10⁶ ✓ 0.001 s |
 | 10⁶ | 10¹² ✗ | 1.6·10¹⁰ ✗ 15.7 s | 7.5·10⁷ ✓ 0.001 s |
 
-$n = 10^6$ is the limit of [PolandBall and Gifts](https://codeforces.com/problemset/problem/755/F), the same problem with cycles instead of components: there the grouping is required.
+$n = 10^6$ is the limit of [PolandBall and Gifts](https://codeforces.com/problemset/problem/755/F), whose minimum answer needs this subset sum over the cycle lengths of a permutation: there the grouping is required.
 
 <WillItPass rows={[{ ops: 1e12, label: 'plain DP (n²)' }, { ops: 1.6e10, label: 'one shift per item' }, { ops: 7.5e7, label: 'grouped + split' }]} caption="n = 10⁶ (PolandBall and Gifts) · 1 s" />
 
@@ -406,6 +406,29 @@ General subset sum: $n$ items of sizes up to $10^6$, "is sum $X$ reachable" with
 
 **Pitfall:** with a fixed `std::bitset<N>`, bits between $X$ and $N - 1$ fill up with sums above $X$; they are harmless only if you never read them. `count()` over the whole bitset then counts too much.
 
+### Recovering The Subset
+
+The row says that $X$ is reachable, not which items reach it. Store that for each sum at the moment its bit turns on:
+
+```cpp
+bitset<MAXS + 1> reach;                          // MAXS >= X, the target
+reach[0] = 1;
+vector<int> from(X + 1, -1), chosen;             // from[x] = the item that first reached x
+for (int i = 0; i < n; ++i) {
+    auto fresh = (reach << s[i]) & ~reach;       // sums that item i adds
+    for (int x = fresh._Find_first(); x <= X; x = fresh._Find_next(x)) from[x] = i;
+    reach |= fresh;
+}
+if (reach[X])
+    for (int x = X; x > 0; x -= s[from[x]]) chosen.push_back(from[x]);
+```
+
+Each bit turns on once, so all inner loops together make at most $S$ visits: $O(n S / w + S)$ time and one extra `int` per sum. The walk is correct: item $i$ turned bit $x$ on, so $x - s_i$ was already on before item $i$ (Lemma 1). It is 0 or was turned on by an earlier item, so the indices strictly decrease and no item is used twice. With grouping and splitting, the "items" are the pieces: store (size, copies) for each piece, and a piece of $t$ copies on the walk gives $t$ items of that size.
+
+The alternative keeps the row after every piece and walks back from the last one, skipping piece $i$ when $x$ is already on in the row before it. That costs $P \cdot S / 8$ bytes: 18.9 MB for the $1508$ pieces at $S = 10^5$, but 1.25 GB for $10^5$ ungrouped items.
+
+**Pitfall:** writing `from[x] = i` for every bit of `reach << s[i]`, including bits that were already on, lets the walk use an item twice. With sizes `1 1` and $X = 2$, the second item overwrites `from[1]`, and the walk prints that item twice.
+
 ### Cyclic Sums (Modulo m)
 
 "Is there a non-empty subset with sum divisible by $m$" or rotations that must end at 0 degrees: the axis is $\mathbb{Z}_m$, and a shift wraps around. With a bitset of exactly $m$ bits:
@@ -472,6 +495,7 @@ On a DAG, process vertices in reverse topological order: `reach[v] = {v} ∪ (OR
 | --- | --- | --- |
 | subset sums, sizes sum to $n$ (components, cycles) | bits $0..n$, grouped and split | $O(n \sqrt n / w)$ |
 | subset sums up to $X$, arbitrary sizes | bits $0..X$, trimmed | $O(n X / w)$ |
+| print one subset with sum $X$ | the same row plus `from[x]` | $O(n X / w + X)$ |
 | sums modulo $m$ | $m$ bits, rotation | $O(n m / w)$ |
 | "subset with sum $t$ containing a sub-subset with sum $x$" | one row per $t$ | $O(n k^2 / w)$ |
 | fewest items for each sum | no bitset; pieces with cost $t$ | $O(n P)$ |
@@ -492,7 +516,7 @@ For situations where bitsets are the wrong tool, see **Do not use when** in [At 
 for (int x = b._Find_first(); x < N; x = b._Find_next(x)) use(x);  // visits only the set bits
 ```
 
-This lists $k$ set bits in $O(N/w + k)$ instead of $O(N)$: useful for "visit every unvisited vertex adjacent to $v$" (BFS on a complement graph: `cand = unvisited & ~adj[v]`), or for [Earn or Unlock](https://codeforces.com/problemset/problem/1854/B), where each position must be visited once. They exist only in GCC's library (Codeforces, CSES, AtCoder use GCC; MSVC does not have them).
+This lists $k$ set bits in $O(N/w + k)$ instead of $O(N)$: useful for "visit every unvisited vertex adjacent to $v$" (BFS on a complement graph: `cand = unvisited & ~adj[v]`), or for the new sums in [Recovering The Subset](#recovering-the-subset). They exist only in GCC's library (Codeforces, CSES, AtCoder use GCC; MSVC does not have them).
 
 ### A Size Known Only At Run Time
 
@@ -500,13 +524,13 @@ This lists $k$ set bits in $O(N/w + k)$ instead of $O(N)$: useful for "visit eve
 
 - **The largest $N$ of the constraints**, `bitset<MAXN + 1>`: simplest; every operation costs $N/w$ even for small tests, which matters with many test cases (sum of $n$ bounded but each test pays the full $N$).
 - **`vector<uint64_t>` with hand-written shifts**: the [template](#the-template).
-- **Templates on the size:** instantiate a few sizes and dispatch at run time.
+- **Templates on the size:** instantiate a few sizes and dispatch at run time. Below, `n` is the largest sum, so the row needs `n + 1` bits, and `MAXLEN` must be larger than the largest `n`.
 
 ```cpp
 template <int LEN = 1>
 void solve(int n) {
-    if (n > LEN) { solve<min(LEN * 2, MAXLEN)>(n); return; }  // the next power of two
-    bitset<LEN> b;  // LEN >= n: each operation costs LEN / 64, at most 2n / 64
+    if (n >= LEN) { solve<min(LEN * 2, MAXLEN)>(n); return; }  // the next power of two
+    bitset<LEN> b;  // LEN >= n + 1, bits 0..n exist: each operation costs LEN / 64, at most 2n / 64
     // ...
 }
 ```
@@ -617,10 +641,10 @@ Each note names the section the problem trains.
 <ProblemList
 	title="Hard"
 	problems={[
-		{ judge: 'Codeforces', name: '1854B - Earn or Unlock', url: 'https://codeforces.com/problemset/problem/1854/B', rating: 2200, note: 'reachable numbers of unlocked cards as a bitset of length 2n; bits must be cleared once used (Special Cases: std::bitset operations)' },
+		{ judge: 'Codeforces', name: '1854B - Earn or Unlock', url: 'https://codeforces.com/problemset/problem/1854/B', rating: 2200, note: 'reachable numbers of unlocked cards as a bitset of length 2n; at step i only bit i is read and then cleared: test(i), reset(i) (Special Cases: std::bitset operations)' },
 		{ judge: 'Codeforces', name: '981E - Addition on Segments', url: 'https://codeforces.com/problemset/problem/981/E', rating: 2200, note: 'segment tree over positions, bitset copied down a DFS (Variants: Items Added And Removed)' },
 		{ judge: 'Codeforces', name: '95E - Lucky Country', url: 'https://codeforces.com/problemset/problem/95/E', rating: 2500, note: 'fewest components with a lucky total size: grouping and splitting with costs, no bitset (Variants: Minimum Number Of Items)' },
-		{ judge: 'Codeforces', name: '755F - PolandBall and Gifts', url: 'https://codeforces.com/problemset/problem/755/F', rating: 2600, note: 'School Excursion with permutation cycles and n ≤ 10^6: grouping is required (How Far It Scales)' },
+		{ judge: 'Codeforces', name: '755F - PolandBall and Gifts', url: 'https://codeforces.com/problemset/problem/755/F', rating: 2600, note: 'the minimum needs the School Excursion subset sum on permutation cycles, n ≤ 10^6: grouping is required (How Far It Scales)' },
 		{ judge: 'Codeforces', name: '1856E2 - PermuTree (hard version)', url: 'https://codeforces.com/problemset/problem/1856/E2', rating: 2700, note: 'a subset sum at every vertex; the bitset size must follow the subtree size (Special Cases: A Size Known Only At Run Time)' },
 		{ judge: 'CSES', name: 'Reachability Queries', url: 'https://cses.fi/problemset/task/2143/', note: 'general digraph: SCC condensation, then bitset closure (Variants: Transitive Closure)' },
 	]}
@@ -726,8 +750,8 @@ for (int s = 1; s <= n; ++s)
 
 **References (cross-checked):**
 
-- [CSES 1706 School Excursion](https://cses.fi/problemset/task/1706/): statement, limits and sample checked 2026-12-03; [Money Sums](https://cses.fi/problemset/task/1745/), [Reachable Nodes](https://cses.fi/problemset/task/2138/), [Reachability Queries](https://cses.fi/problemset/task/2143/), [Corner Subgrid Count](https://cses.fi/problemset/task/2137/) checked the same day.
-- [USACO Guide: Bitsets](https://usaco.guide/plat/bitsets): School Excursion with `bitset<100001>` and one shift per component (about 0.3 s there, with a faster solution left as a challenge), memory of $n$ bitsets, `_Find_first` / `_Find_next`; checked 2026-12-03.
+- [CSES 1706 School Excursion](https://cses.fi/problemset/task/1706/) (the motivating problem); [Money Sums](https://cses.fi/problemset/task/1745/), [Reachable Nodes](https://cses.fi/problemset/task/2138/), [Reachability Queries](https://cses.fi/problemset/task/2143/), [Corner Subgrid Count](https://cses.fi/problemset/task/2137/).
+- [USACO Guide: Bitsets](https://usaco.guide/plat/bitsets): School Excursion with `bitset<100001>` and one shift per component (about 0.3 s there, with a faster solution left as a challenge), memory of $n$ bitsets, `_Find_first` / `_Find_next`.
 - [VNOI Wiki: Quy hoạch động cái túi, phần 1](https://wiki.vnoi.info/algo/dp/dp-knapsack-1): subset sum with `bitset<2'000'001>`, the pair-merging optimization with its $2\sqrt{S}$ bound, and PolandBall and Gifts in $O(n + k\sqrt n / 64)$; it cites errorgorn's Codeforces tutorial *Knapsack, Subset Sum and the (max, +) Convolution* (2022).
 - A. Laaksonen, [*Competitive Programmer's Handbook*](https://cses.fi/book/book.pdf) (bit optimizations, cited by the USACO Guide) and *Guide to Competitive Programming* (Springer, the extended edition).
 - L. Allison and T. I. Dix, *A bit-string longest-common-subsequence algorithm*, Information Processing Letters 23 (1986); H. Hyyrö, *Bit-parallel LCS-length computation revisited* (2004): the LCS row update.

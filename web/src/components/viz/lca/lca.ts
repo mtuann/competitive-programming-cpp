@@ -18,7 +18,7 @@ export const lcaPageLines = lineTable(lcaCode, {
 	down: ['up[0][v] = u;', 'order.push_back(v);'],
 	fill: 'up[k][v] = up[k - 1][up[k - 1][v]];',
 	swap: 'if (depth[a] < depth[b]) swap(a, b);',
-	lift: ['int lift(int u, int dist)', 'u = up[k][u];'],
+	lift: ['int lift(int u, int steps)', 'u = up[k][u];'],
 	same: 'if (a == b) return a;',
 	cmp: 'if (up[k][a] != up[k][b])',
 	jump: ['if (up[k][a] != up[k][b])', 'a = up[k][a];'],

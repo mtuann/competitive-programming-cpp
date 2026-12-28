@@ -16,7 +16,7 @@
 //          The functions read the vertex data from Ops itself; after changing the data of v, call update(v).
 // Exposes: StaticTopTree<Ops> t(adj, ops, root); t.answer() = the Path of the whole tree (its hole is empty);
 //          t.update(v) recomputes the O(log n) clusters that contain v; t.depth() = height of the cluster tree.
-// Complexity: O(n) build (plus O(n) Ops calls), O(log n) Ops calls per update, O(n) memory.
+// Complexity: O(n log n) build in the worst case (O(n) Ops calls), O(log n) Ops calls per update, O(n) memory.
 // Main trap: compress(top, bottom) is not commutative: top must be the part nearer the root. And the cluster
 //            tree must be split by vertex counts (weighted median), not by the number of pieces, or a heavy path
 //            with heavy light subtrees makes the depth O(log^2 n).

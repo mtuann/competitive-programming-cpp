@@ -2,12 +2,12 @@
 // Signal: only the LCS length is needed and n * m is too large for O(nm) (n = m = 50 000: 2.5 * 10^9 cells),
 //   but n * m / 64 fits (about 4 * 10^7 word operations).
 // Idea: in a row of the LCS table, dp[i][j] - dp[i][j-1] is 0 or 1. Bit j of V is 0 exactly where the row
-//   steps up; for each character c of a: U = V & match[c]; V = (V + U) | (V - U), with + and - carried
-//   across 64-bit words. The LCS length = the number of 0 bits among the m low bits of V.
+//   steps up; for each character c of a: U = V & match[c]; V = (V + U) | (V - U), the + carried across
+//   64-bit words (no borrow: U is part of V). The LCS length = the number of 0 bits in the m low bits of V.
 // Assumes: 0-based std::string a, b; bit j (0-based) of V stands for column j + 1 of the row; chars are bytes.
 // Exposes: lcs_length_bits(a, b) -> LCS length.
 // Complexity: O(n * ceil(m / 64)) time, O(256 * ceil(m / 64)) words of memory for the match masks.
-// Main trap: forgetting the carry (borrow) between words, or counting zeros above bit m - 1.
+// Main trap: forgetting the carry of V + U between words, or counting zeros above bit m - 1.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/sequence-alignment-lcs-edit-distance/
 
@@ -25,14 +25,14 @@ int lcs_length_bits(const string &a, const string &b) {
     vector<uint64_t> V(W, ~0ULL);
     for (char ch : a) {
         const vector<uint64_t> &M = match[(unsigned char)ch];
-        uint64_t carry = 0, borrow = 0;
+        uint64_t carry = 0;
         for (int w = 0; w < W; ++w) {
             uint64_t v = V[w], u = v & M[w];
             uint64_t sum = v + u, s2 = sum + carry;                    // V + U with carry
             carry = (sum < v) | (s2 < sum);
-            uint64_t diff = v - u, d2 = diff - borrow;                 // V - U with borrow
-            borrow = (v < u) | (diff < borrow);
-            V[w] = s2 | d2;
+            // V - U: every bit of u is also in v, so no word borrows from the next one
+            uint64_t diff = v - u;
+            V[w] = s2 | diff;
         }
     }
     int zeros = 0;

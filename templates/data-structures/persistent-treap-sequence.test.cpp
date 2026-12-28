@@ -2,7 +2,8 @@
 // Random insert_after / erase / reverse / range_sum, each applied to a RANDOM old version (as in Luogu P5055), against
 // one vector per version. After every operation: the new version's sequence, size and every range sum; the sizes and
 // sums stored in all its nodes. At the end every version is read again (a push that wrote into a shared child, or a
-// split that changed an old node, fails here). Then a depth check on 2e5 inserts at random positions of the newest
+// split that changed an old node, fails here). Then own operations that paste a piece twice (begin_op() before the
+// reuse). Then a depth check on 2e5 inserts at random positions of the newest
 // version and 2e5 reversals of random old versions.
 #define main template_demo_main
 #include "persistent-treap-sequence.cpp"
@@ -80,6 +81,57 @@ int main() {
                 if (k < int(b.size())) pre += b[k];
             }
             check_nodes(ps, root, seen);
+        }
+        for (size_t v = 0; v < roots.size(); ++v) assert(ps.to_vector(roots[v]) == seqs[v]);
+    }
+
+    // own operations: copy the range [l, r] of a random version and paste it twice after position p
+    {
+        PersistentSequence ps;
+        int v = 0;
+        for (int i = 1; i <= 4; ++i) v = ps.insert_after(v, i - 1, i);
+        ps.begin_op();
+        auto [a, b] = ps.split(v, 2);
+        ps.begin_op();  // a is used twice below: without this line merge(a, a) would overwrite its own input
+        int w = ps.merge(ps.merge(a, a), b);
+        assert((ps.to_vector(w) == vector<int>{1, 2, 1, 2, 3, 4}));
+        assert((ps.to_vector(v) == vector<int>{1, 2, 3, 4}));
+    }
+    for (int round = 0; round < 200; ++round) {
+        PersistentSequence ps;
+        vector<int> roots{0};
+        vector<vector<int>> seqs{{}};
+        unordered_map<int, int> seen;
+        for (int i = 0; i < 5; ++i) {
+            roots.push_back(ps.insert_after(roots.back(), i, i));
+            seqs.push_back(seqs.back());
+            seqs.back().push_back(i);
+        }
+        for (int op = 0; op < 30; ++op) {
+            int v = 1 + int(rng() % (roots.size() - 1));
+            vector<int> a = seqs[v];
+            int n = int(a.size());
+            if (n > 300) continue;
+            int l = 1 + int(rng() % n), r = 1 + int(rng() % n), p = int(rng() % (n + 1));
+            if (l > r) swap(l, r);
+            int from = op % 3 ? roots[v] : ps.reverse(roots[v], l, r);  // sometimes a source with a pending tag
+            if (op % 3 == 0) std::reverse(a.begin() + l - 1, a.begin() + r);
+            ps.begin_op();
+            auto [upto, tail] = ps.split(from, r);
+            auto [head, piece] = ps.split(upto, l - 1);
+            ps.begin_op();  // from is split again
+            auto [x, y] = ps.split(from, p);
+            ps.begin_op();  // piece is used twice
+            int root = ps.merge(ps.merge(ps.merge(x, piece), piece), y);
+            vector<int> cut(a.begin() + l - 1, a.begin() + r), b(a.begin(), a.begin() + p);
+            b.insert(b.end(), cut.begin(), cut.end());
+            b.insert(b.end(), cut.begin(), cut.end());
+            b.insert(b.end(), a.begin() + p, a.end());
+            assert(ps.to_vector(root) == b);
+            assert(ps.to_vector(from) == a);
+            check_nodes(ps, root, seen);
+            roots.push_back(root);
+            seqs.push_back(b);
         }
         for (size_t v = 0; v < roots.size(); ++v) assert(ps.to_vector(roots[v]) == seqs[v]);
     }

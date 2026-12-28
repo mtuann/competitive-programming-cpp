@@ -4,7 +4,7 @@
 // Assumes: vertices 1..n, adj of size n + 1 (index 0 unused), the graph is a tree rooted at `root`; color[1..n].
 // Exposes: subtree_distinct(adj, color, root) returns ans[1..n] = number of distinct colors in the subtree of v.
 //          Every vertex owns a std::set; a parent keeps the LARGEST set (swap is O(1)) and pours the smaller ones in.
-// Complexity: every value is moved O(log n) times, each move is a set insert: O(n log^2 n) time, O(n) memory.
+// Complexity: at most n log2 n moves in total, each move is a set insert: O(n log^2 n) time, O(n) memory.
 // Main trap: pouring the big set into the small one (O(n^2) on a path), or copying a set instead of swapping it.
 // Demo input: n, color[1..n], then n - 1 edges (rooted at 1).   Demo output: ans[1..n].
 // Links:

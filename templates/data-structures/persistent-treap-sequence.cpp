@@ -6,14 +6,14 @@
 //          (0 <= p <= size); merge decides by sizes (no stored priorities, as in persistent-treap-list-sum.cpp).
 //          push(v) COPIES both children before it hands them the tag: the old children belong to other versions.
 //          Every node remembers the operation that created it (stamp); copy(v) returns v itself when v was created by
-//          the current operation (nobody else can see it yet), which halves the nodes of a reverse. Your own
-//          operation built from make / merge / split must start with begin_op().
+//          the current operation (nobody else can see it yet), which halves the nodes of a reverse. Your own operation
+//          starts with begin_op(); a root passed to split / merge is used up until the next begin_op() (Main trap).
 // Exposes: PersistentSequence, insert_after(t, p, x), erase(t, pos), reverse(t, l, r), range_sum(t, l, r) (creates no
 //          node), size(t), to_vector(t) (iterative); begin_op, make, merge, split for your own operations.
 // Complexity: expected O(log n) time and new nodes per operation (each visited node with a tag also copies its two
 //             children); measured 46 nodes per operation at n = 2e5; 32 bytes per node, nodes are never freed.
-// Main trap: a push that flips the children's tags in place: the children are shared, so an older version is
-//            reversed too (and a later operation on it reads the wrong order).
+// Main trap: a push that flips the children's tags in place: the children are shared, so older versions are
+//            reversed too. Also: split, then merge(a, a) in one operation writes a cycle; call begin_op() before it.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/persistent-treap/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/persistent-treap/persistentliterarybalancedtree/

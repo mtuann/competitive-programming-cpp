@@ -38,9 +38,9 @@ struct LCA {
                 up[k][v] = up[k - 1][up[k - 1][v]];  // 2^k = 2^(k-1) + 2^(k-1)
     }
 
-    int lift(int u, int dist) const {
+    int lift(int u, int steps) const {
         for (int k = 0; k < LOG; ++k) {
-            if (dist & (1 << k)) {
+            if (steps & (1 << k)) {
                 u = up[k][u];
             }
         }

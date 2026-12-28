@@ -34,16 +34,16 @@ struct Part {
 static bool evaluate(Part &p, const vector<vector<int>> &s, int K) {
     int n = static_cast<int>(s.size());
     p.best.resize(K);
+    vector<char> skip(p.banned);  // forbidden, or already in the team
+    for (int q = 0; q < p.forced; ++q) skip[p.best[q]] = 1;
     for (int e = p.forced; e < K; ++e) {
         int pick = -1;
         for (int j = 0; j < n; ++j) {
-            if (p.banned[j]) continue;
-            bool used = false;
-            for (int q = 0; q < e; ++q) used |= p.best[q] == j;
-            if (!used && (pick < 0 || s[j][e] > s[pick][e])) pick = j;
+            if (!skip[j] && (pick < 0 || s[j][e] > s[pick][e])) pick = j;
         }
         if (pick < 0) return false;
         p.best[e] = pick;
+        skip[pick] = 1;
     }
     p.score = 0;
     for (int e = 0; e < K; ++e) {

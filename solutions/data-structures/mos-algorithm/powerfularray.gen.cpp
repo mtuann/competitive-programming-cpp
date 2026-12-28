@@ -6,7 +6,7 @@
 //   max    n = t = 200000; by seed % 4: random values up to 10^6 and random ranges; values 1..20
 //          (long runs of equal counts); every value 10^6 with mostly full-length queries
 //          (answers up to 200000^2 * 10^6 = 4 * 10^16, needs 64-bit); or queries alternating between the
-//          two ends ([1, 2], [n - 1, n], ...): n * t moves if the queries are not sorted
+//          two ends ([1, 2], [n - 1, n], ...): about 2 * n * t moves if the queries are not sorted
 // Edge cases:
 //   1. statement sample 1 (answers 3, 6)
 //   2. statement sample 2 (answers 20, 20, 20)

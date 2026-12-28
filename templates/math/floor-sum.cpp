@@ -8,7 +8,7 @@
 //          mod_sum(n, m, a, b)          = sum_{i<n} (a*i + b) mod m          (unsigned long long, < n * m),
 //          count_mod_below(n, m, a, b, c) = #{ i < n : (a*i + b) mod m < c } (0 <= c <= m),
 //          min_mod(n, m, a, b)          = min_{i<n} (a*i + b) mod m          (n >= 1; O(log m) recursion),
-//          min_mod_bsearch(n, m, a, b)  = the same by binary search on count_mod_below (O(log^2 m)).
+//          min_mod_bsearch(n, m, a, b)  = the same by binary search on count_mod_below (O(log^2 m));  floor_sums: f, g, h.
 // Complexity: O(log min(a, m)) loop rounds per floor_sum, like Euclid's algorithm on (m, a); O(1) memory.
 // Main trap: a*n + b and n*(n-1)/2 * q overflow signed 64-bit near 2^32; keep them unsigned (exact modulo 2^64).
 //            C++ "/" truncates toward zero, so negative a or b must be shifted first (floor_sum does it).
@@ -115,11 +115,31 @@ long long min_mod(long long n, long long m, long long a, long long b) {
     return min_mod_rec(n, m, safe_mod(a, m), safe_mod(b, m));
 }
 
+// f = sum F_i, g = sum i * F_i, h = sum F_i^2 over i in [0, n), where F_i = floor((a*i + b) / m), a, b >= 0, m >= 1.
+// O(log m). With a, b < m each floor is below n and h < n^3: exact for n, m up to 10^12.
+struct FloorSums {
+    __int128 f, g, h;
+};
+FloorSums floor_sums(__int128 n, __int128 m, __int128 a, __int128 b) {
+    __int128 p = a / m, q = b / m, s1 = n * (n - 1) / 2, s2 = n * (n - 1) * (2 * n - 1) / 6;
+    a %= m, b %= m;
+    __int128 y = a * n + b, rows = y / m;
+    FloorSums r{0, 0, 0};
+    if (rows > 0) {  // swap: row j from the top holds the last F''_j columns (rows > 0 implies a > 0)
+        FloorSums t = floor_sums(rows, a, m, y % m);
+        r = {t.f, n * t.f - (t.h + t.f) / 2, (2 * rows - 1) * t.f - 2 * t.g};
+    }
+    return {r.f + p * s1 + q * n, r.g + p * s2 + q * s1,  // reduce: F_i = p i + q + (reduced floor)
+            r.h + 2 * p * r.g + 2 * q * r.f + p * p * s2 + 2 * p * q * s1 + q * q * n};
+}
+
 int main() {
     // the worked example: floor((4i + 3)/5) for i = 0..5 is 0 1 2 3 3 4
     cout << floor_sum(6, 5, 4, 3) << '\n';         // 13
     cout << mod_sum(6, 5, 4, 3) << '\n';           // 3 2 1 0 4 3 -> 13
     cout << count_mod_below(6, 5, 4, 3, 2) << '\n';  // residues 0 and 1: i = 2, 3 -> 2
     cout << min_mod(6, 5, 4, 3) << '\n';           // 0
+    FloorSums s = floor_sums(6, 5, 4, 3);
+    cout << (long long)s.f << ' ' << (long long)s.g << ' ' << (long long)s.h << '\n';  // 13 46 39
     return 0;
 }

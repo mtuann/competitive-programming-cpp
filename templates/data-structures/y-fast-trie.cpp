@@ -10,8 +10,8 @@
 // buckets or more, so there are at most n / LO + 1 representatives.
 // Complexity: queries O(log W) expected (one x-fast query, one binary search in a bucket); updates
 // O(log W) expected to find the bucket, plus a shift of at most 2W ints in the vector, plus an x-fast
-// insert / erase (O(W)) only when a bucket splits or merges, which happens at most once per about
-// W / 4 updates: amortized O(1) per update. Memory O(n): about (n / LO) (W + 1) table entries + 4n bytes.
+// insert / erase (O(W)) only when a bucket splits or merges, which happens O(1) times per W / 4
+// updates on average: amortized O(1) per update. Memory O(n): about (n / LO) (W + 1) table entries + 4n bytes.
 // Main trap: a representative is a boundary, not a key: it stays when its key is erased, so the
 // bucket of x is the one of prev_le(x) among the representatives, which always exists because r_0 = 0.
 // Links:
