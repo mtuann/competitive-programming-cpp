@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import FieldError from '../kit/FieldError.svelte';
 	import Player from '../kit/Player.svelte';
 	import TreeView from '../kit/TreeView.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
@@ -9,8 +10,10 @@
 	import template from '../../../../../templates/strings/aho-corasick.cpp?raw';
 	import { EXAMPLE_PATTERNS, EXAMPLE_TEXT, codeFor, messages, parseInput, run, trieSize, type AhoState } from './aho';
 	import { bracketOf, links, textMarks, treeNodes } from './aho-draw';
+	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const ui = {
@@ -112,7 +115,7 @@
 		return `${HASH_KEY}${patterns.join('.')}~${haystack}~${index}`;
 	}
 	async function share() {
-		const url = `${location.origin}${location.pathname}${encode(currentIndex)}`;
+		const url = shareUrl(encode(currentIndex));
 		history.replaceState(null, '', url);
 		try {
 			await navigator.clipboard.writeText(url);
@@ -125,7 +128,7 @@
 
 	onMount(() => {
 		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [p, t, k] = decodeURIComponent(location.hash.slice(HASH_KEY.length)).split('~');
+		const [p, t, k] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
 		const parsed = parseInput((p ?? '').split('.').join(','), t ?? '');
 		if (!parsed) return;
 		patterns = parsed.patterns;
@@ -143,11 +146,11 @@
 	{#snippet controls()}
 		<label class="cpv-field grow">
 			<span>{text.patterns}</span>
-			<input type="text" bind:value={patternsText} aria-invalid={inputError} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={patternsText} aria-invalid={inputError} aria-describedby={inputError ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<label class="cpv-field">
 			<span>{text.text}</span>
-			<input type="text" bind:value={textInput} aria-invalid={inputError} size="12" onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={textInput} aria-invalid={inputError} aria-describedby={inputError ? `${uid}-error` : undefined} size="12" onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={apply}>{labels.apply}</button>
@@ -155,7 +158,7 @@
 			<button type="button" onclick={example}>{labels.example}</button>
 			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
-		{#if inputError}<p class="cpv-error" role="alert">{ERROR[lang]}</p>{/if}
+		{#if inputError}<FieldError id={`${uid}-error`}>{ERROR[lang]}</FieldError>{/if}
 	{/snippet}
 
 	{#snippet visual(s: AhoState)}
@@ -241,7 +244,7 @@
 		gap: 0.4rem;
 		margin: 0;
 		padding: 0.2rem 0.65rem 0.2rem 0.25rem;
-		border-radius: 999px;
+		border-radius: var(--cp-pill);
 		border: 1px solid var(--cp-viz-border);
 		color: var(--sl-color-gray-2);
 	}

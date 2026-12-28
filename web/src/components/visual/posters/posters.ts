@@ -116,8 +116,6 @@ export const INT_TYPES: IntType[] = [
 	mk('double', 'double', 8, 2n ** 53n, '2⁵³'),
 ];
 
-/** log10 of the largest finite double (≈ 1.8·10³⁰⁸). */
-export const DOUBLE_MAX_LOG10 = Math.log10(Number.MAX_VALUE);
 /** The poster's scale: 10⁰ … 10⁴⁰. */
 export const SCALE_MAX_LOG10 = 40;
 

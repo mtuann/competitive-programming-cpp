@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Adding a topic: which steps of the checklist (docs/contributing "Adding A Topic") are still missing for one topic.
 
-The checklist follows level4-reports/site-frame/review-b-maintainer.md (a), updated to the frame of 2026-12-13
+The step numbers are those of the page (1 to 13). It follows the site frame of 2026-12-13
 (ladder pages, the Template Library and the area ladder index are generated; hot sheets render the topic's core with
 <TopicCore>). Each step prints one status:
 
@@ -139,12 +139,12 @@ def check(route: str) -> Report:
         if p.exists():
             r.add("2", f"`// Assumes:` header in {p.name}", "ok" if "Assumes:" in p.read_text(errors="replace")[:3000] else "MISSING")
 
-    # 3 + 5 notes and solutions
+    # 3 notes and solutions
     lad_dir = DOCS / "practice/ladders" / area_folder / leaf
     notes = sorted(lad_dir.glob("*.mdx")) if lad_dir.is_dir() else []
     vi_dir = DOCS / "vi/practice/ladders" / area_folder / leaf
     vnotes = {p.name for p in vi_dir.glob("*.mdx")} if vi_dir.is_dir() else set()
-    r.add("5", f"solved notes practice/ladders/{short}/<note>.mdx (EN + VI)", "ok" if notes else "MISSING",
+    r.add("3", f"solved notes practice/ladders/{short}/<note>.mdx (EN + VI)", "ok" if notes else "MISSING",
           f"{len(notes)} notes" + (f"; VI missing: {', '.join(sorted({p.name for p in notes} - vnotes))}" if {p.name for p in notes} - vnotes else ""))
     sol_dir = ROOT / "solutions" / area_folder / leaf
     missing_sol = [p.stem for p in notes if not (sol_dir / f"{p.stem}.cpp").exists()]
@@ -153,98 +153,97 @@ def check(route: str) -> Report:
     kits = [p.stem for p in notes if (sol_dir / f"{p.stem}.brute.cpp").exists() and (sol_dir / f"{p.stem}.gen.cpp").exists()]
     r.add("3", "test kit (.brute/.gen/.check.cpp) for the motivating problem", "ok" if kits else "todo", ", ".join(kits))
 
-    # 4 ladder page
+    # 13 ladder page
     lad = [page(f"practice/ladders/{short}", lang) for lang in ("en", "vi")]
-    r.add("4", f"ladder page practice/ladders/{short} EN + VI (generated: scripts/consistency/build_ladders.py)",
+    r.add("13", f"ladder page practice/ladders/{short} EN + VI (generated: scripts/consistency/build_ladders.py)",
           "ok" if all(lad) else "MISSING")
 
-    # 6 hot sheet
+    # 4 hot sheet
     hs = fm_value(fm, "hotSheet")
     hs_slug = (hs.strip("/").split("/")[-1] if hs else f"{leaf}-hot-sheet")
     hot = [DOCS / ("vi/" if lang == "vi" else "") / "notebook" / f"{hs_slug}.mdx" for lang in ("en", "vi")]
-    r.add("6", f"hot sheet notebook/{hs_slug} EN + VI", "ok" if all(h.exists() for h in hot) else "MISSING")
+    r.add("4", f"hot sheet notebook/{hs_slug} EN + VI", "ok" if all(h.exists() for h in hot) else "MISSING")
     if hot[0].exists():
         hsrc = hot[0].read_text(encoding="utf-8")
         m = re.search(r"<TopicCore\b[^>]*\btopic\s*=\s*[\"']([^\"']+)[\"']", hsrc)
         ok = bool(m) and m.group(1).strip("/").removeprefix("topics/") == full
-        r.add("6", "hot sheet Code Core renders <TopicCore topic=…> of this topic", "ok" if ok else "MISSING", m.group(1) if m else "no <TopicCore>")
+        r.add("4", "hot sheet Code Core renders <TopicCore topic=…> of this topic", "ok" if ok else "MISSING", m.group(1) if m else "no <TopicCore>")
 
-    # 7 cheatsheet row + 11 area placement
+    # 5 cheatsheet row + 9 area placement
     pl, _errs = area_list.placements()
     p = pl.get(route)
     if p is None:
-        r.add("11", "placed in a Learn area (levels.json sidebarGroups / areas)", "MISSING", "no area places this route: list it in a sidebarGroups group")
+        r.add("9", "placed in a Learn area (levels.json sidebarGroups / areas)", "MISSING", "no area places this route: list it in a sidebarGroups group")
     else:
-        r.add("11", "placed in a Learn area (levels.json sidebarGroups / areas)", "ok", f"{p.area}{'/' + p.part if p.part else ''}, group {p.group}" + (f" / {p.subgroup}" if p.subgroup else ""))
+        r.add("9", "placed in a Learn area (levels.json sidebarGroups / areas)", "ok", f"{p.area}{'/' + p.part if p.part else ''}, group {p.group}" + (f" / {p.subgroup}" if p.subgroup else ""))
         cs = DOCS / "notebook" / f"{p.cheatsheet}.mdx"
         if not cs.exists():
-            r.add("7", f"row in the area cheatsheet {p.cheatsheet}", "n/a", "that cheatsheet does not exist yet")
+            r.add("5", f"row in the area cheatsheet {p.cheatsheet}", "n/a", "that cheatsheet does not exist yet")
         else:
             ok = all(links_to(c.read_text(encoding="utf-8"), c, page(route, lang) or DOCS / f"{route}.mdx")
                      for lang, c in (("en", cs), ("vi", DOCS / "vi/notebook" / f"{p.cheatsheet}.mdx")) if c.exists())
-            r.add("7", f"row in the area cheatsheet {p.cheatsheet} (EN + VI)", "ok" if ok else "MISSING")
+            r.add("5", f"row in the area cheatsheet {p.cheatsheet} (EN + VI)", "ok" if ok else "MISSING")
     lo = area_list.levels().get("learningOrder", [])
-    r.add("11", "learningOrder entry (only when prerequisites leave a tie)", "ok" if route in lo else "manual")
+    r.add("9", "learningOrder entry (only when prerequisites leave a tie)", "ok" if route in lo else "manual")
 
-    # 8, 9, 10 data
+    # 8 data files, 13 catalogs
     res = json.loads((ROOT / "data/topic-resources.json").read_text(encoding="utf-8"))
     key = next((k for k in (full, short) if k in res), None)
     r.add("8", f"data/topic-resources.json entry ({short})", "ok" if key else "MISSING")
     pools = json.loads((ROOT / "data/external-problem-pools.json").read_text(encoding="utf-8"))
-    r.add("9", "data/external-problem-pools.json entry (optional)", "ok" if (full in pools or short in pools) else "todo")
+    r.add("8", "data/external-problem-pools.json entry (optional)", "ok" if (full in pools or short in pools) else "todo")
     cat = json.loads((ROOT / "data/topic-catalog.json").read_text(encoding="utf-8"))
     incat = any(k in cat for k in (full, short)) if isinstance(cat, dict) else any(short in json.dumps(x) for x in cat)
-    r.add("10", "regenerated catalogs (python3 scripts/generate_problem_catalog.py)", "ok" if incat else "MISSING",
+    r.add("13", "regenerated catalogs (python3 scripts/generate_problem_catalog.py)", "ok" if incat else "MISSING",
           "" if incat else "topic not in data/topic-catalog.json")
 
-    # 12 sidebar + VI labels + notes index
+    # 13 sidebar and notes index, 9 VI labels
     sb = (ROOT / "web/src/sidebar.json").read_text(encoding="utf-8")
-    r.add("12", "web/src/sidebar.json lists it (python3 scripts/build_sidebar.py)", "ok" if f'"{route}"' in sb else "MISSING")
+    r.add("13", "web/src/sidebar.json lists it (python3 scripts/build_sidebar.py)", "ok" if f'"{route}"' in sb else "MISSING")
     if p is not None:
         cfg = (ROOT / "web/astro.config.mjs").read_text(encoding="utf-8")
         labels = [x for x in (p.subgroup,) if x]
         miss = [x for x in labels if not re.search(rf"^\s*'?{re.escape(x)}'?\s*:", cfg, re.M)]
-        r.add("12", "sub-group label in SIDEBAR_VI (web/astro.config.mjs)", "ok" if not miss else "MISSING", ", ".join(miss))
+        r.add("9", "sub-group label in SIDEBAR_VI (web/astro.config.mjs)", "ok" if not miss else "MISSING", ", ".join(miss))
         area = area_list.area_by_slug()[p.area]
         notes_idx = (DOCS / "practice/notes.mdx").read_text(encoding="utf-8")
-        r.add("12", f'<NotesIndex area="{area["en"]}"> in practice/notes', "ok" if f'area="{area["en"]}"' in notes_idx else "MISSING")
+        r.add("13", f'<NotesIndex area="{area["en"]}"> in practice/notes', "ok" if f'area="{area["en"]}"' in notes_idx else "MISSING")
 
-    # 13 visualizer
+    # 6 figures
     viz = ROOT / "web/src/components/viz" / leaf
     has_fig = (viz / "figures.ts").exists()
-    r.add("13", f"figures web/src/components/viz/{leaf}/figures.ts + figures.test.ts", "ok" if has_fig and (viz / "figures.test.ts").exists() else "todo",
+    r.add("6", f"figures web/src/components/viz/{leaf}/figures.ts + figures.test.ts", "ok" if has_fig and (viz / "figures.test.ts").exists() else "todo",
           "" if has_fig else "no figures folder under the topic leaf name (may use another folder name)")
 
-    # 14 glossary
-    r.add("14", "key terms in web/src/i18n/glossary.yml", "manual", "compare the topic's Key terms line with glossary.yml")
+    # 11 glossary
+    r.add("11", "key terms in web/src/i18n/glossary.yml", "manual", "compare the topic's Key terms line with glossary.yml")
 
-    # 15, 16, 17 hand lists (most are generated now)
-    r.add("15", f"area overview topics/{area_folder} (topic list is <AreaTopics>; hand text 'How This Area Splits')", "manual")
-    r.add("16", "area ladder index practice/ladders/<area> (generated)", "n/a")
-    r.add("17", "Template Library (generated catalog)", "n/a")
 
-    # 18 roadmap
+    # 12 roadmap
     rm = DOCS / "docs/roadmap.mdx"
-    r.add("18", "docs/roadmap: plan row marked shipped", "ok" if rm.exists() and route.split("/", 1)[1] in rm.read_text(encoding="utf-8") else "todo")
+    listed = rm.exists() and f"{full}/" in rm.read_text(encoding="utf-8")
+    r.add("12", "docs/roadmap does not list the topic as open work", "todo" if listed else "ok", "remove its line when the work is done" if listed else "")
 
-    # 19 neighbours
+    # 7 neighbors
     inbound = []
     if en:
         for f in (DOCS / "topics").rglob("*.mdx"):
             if f != en and (f"topics/{full}" in f.read_text(encoding="utf-8").split("\n---", 1)[0] or links_to(f.read_text(encoding="utf-8"), f, en)):
                 inbound.append(f.relative_to(DOCS / "topics").with_suffix("").as_posix())
-    r.add("19", "linked from other topic pages (Connections, related, prerequisites)", "ok" if inbound else "MISSING",
+    r.add("7", "linked from other topic pages (Connections, related, prerequisites)", "ok" if inbound else "MISSING",
           f"{len(inbound)} pages" if inbound else "no other topic links or lists it")
     bad = [q for q in fm_list(fm, "prerequisites") + fm_list(fm, "related") if not page(q, "en")]
-    r.add("19", "prerequisites / related routes exist", "ok" if not bad else "MISSING", ", ".join(bad))
+    r.add("7", "prerequisites / related routes exist", "ok" if not bad else "MISSING", ", ".join(bad))
 
-    # 20 indexes
+    r.add("7", f"area overview topics/{area_folder}: hand text 'How This Area Splits' still true", "manual")
+
+    # 10 indexes
     hits = [n for n in ("cses-tasks.json", "usaco-index.json") if f'"{short}"' in (ROOT / "data" / n).read_text(encoding="utf-8") or f'"{full}"' in (ROOT / "data" / n).read_text(encoding="utf-8")]
-    r.add("20", "CSES / USACO / contest tags point here where they should", "manual", f"found in {', '.join(hits)}" if hits else "not referenced yet")
+    r.add("10", "CSES / USACO / contest tags point here where they should", "manual", f"found in {', '.join(hits)}" if hits else "not referenced yet")
 
-    # 21 decision tree, summaries, statements
+    # 10 decision tree, 11 summaries, statements
     trees = (ROOT / "web/src/components/visual/decision-tree/trees.ts").read_text(encoding="utf-8")
-    r.add("21", "decision-tree leaf (web/src/components/visual/decision-tree/trees.ts)", "ok" if f"'{full}'" in trees or f"'{short}'" in trees else "todo")
+    r.add("10", "decision-tree leaf (web/src/components/visual/decision-tree/trees.ts)", "ok" if f"'{full}'" in trees or f"'{short}'" in trees else "todo")
     if en:
         urls = re.findall(r"\burl:\s*'(https?://[^']+)'", en.read_text(encoding="utf-8"))
         sums = json.loads((ROOT / "data/problem-summaries.json").read_text(encoding="utf-8")).get("summaries", {})
@@ -252,13 +251,14 @@ def check(route: str) -> Report:
         noted = {re.sub(r"/$", "", m) for n in notes for m in re.findall(r"Original URL:\s*\[?(https?://[^\]\s)]+)", n.read_text(encoding="utf-8"))}
         need = canon - noted
         missing = [u for u in sorted(need) if u not in sums]
-        r.add("21", "problem summaries for ladder problems without a note (merge_summaries.py)", "ok" if not missing else "todo",
+        r.add("11", "problem summaries for ladder problems without a note (merge_summaries.py)", "ok" if not missing else "todo",
               f"{len(need) - len(missing)} of {len(need)}")
         idx = ROOT / "statements/index.json"
         if idx.exists():
             src = {re.sub(r"/$", "", e.get("source", "")) for e in json.loads(idx.read_text(encoding="utf-8"))}
             miss = [u for u in sorted(canon) if u not in src]
-            r.add("21", "statements saved (statements/, prefetch_round.py)", "ok" if not miss else "todo", f"{len(canon) - len(miss)} of {len(canon)}")
+            r.add("11", "statements saved (statements/, prefetch_round.py)", "ok" if not miss else "todo", f"{len(canon) - len(miss)} of {len(canon)}")
+    r.rows.sort(key=lambda x: int(x["step"]))
     return r
 
 

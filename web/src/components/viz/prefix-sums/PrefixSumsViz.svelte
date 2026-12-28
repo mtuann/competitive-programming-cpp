@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import FieldError from '../kit/FieldError.svelte';
 	import Player from '../kit/Player.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
 	import Legend from '../kit/Legend.svelte';
@@ -7,6 +8,7 @@
 	import type { Mark } from '../kit/marks';
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/foundations/prefix-sum-1d.cpp?raw';
+	import { shareUrl } from '../kit/stepper/hash';
 	import {
 		errorText,
 		EXAMPLE_A,
@@ -23,6 +25,7 @@
 	} from './prefix-sums';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const text = $derived(
@@ -108,7 +111,7 @@
 		return `${HASH_KEY}${input.a.join('.')}~${encodeURIComponent(formatQueries(input.queries))}~${index}`;
 	}
 	async function share() {
-		const url = `${location.origin}${location.pathname}${encode(currentIndex)}`;
+		const url = shareUrl(encode(currentIndex));
 		history.replaceState(null, '', url);
 		try {
 			await navigator.clipboard.writeText(url);
@@ -231,7 +234,7 @@
 		{#snippet controls()}
 			<label class="cpv-field grow">
 				<span>{text.array}</span>
-				<input type="text" bind:value={arrayText} aria-invalid={error?.code === 'n' || error?.code === 'value'} onkeydown={(e) => e.key === 'Enter' && apply()} />
+				<input type="text" bind:value={arrayText} aria-invalid={error?.code === 'n' || error?.code === 'value'} aria-describedby={(error?.code === 'n' || error?.code === 'value') ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 			</label>
 			<label class="cpv-field grow">
 				<span>{text.queries}</span>
@@ -239,6 +242,7 @@
 					type="text"
 					bind:value={queriesText}
 					aria-invalid={error !== null && ['syntax', 'range', 'count'].includes(error.code)}
+					aria-describedby={(error !== null && ['syntax', 'range', 'count'].includes(error.code)) ? `${uid}-error` : undefined}
 					onkeydown={(e) => e.key === 'Enter' && apply()}
 				/>
 			</label>
@@ -248,7 +252,7 @@
 				<button type="button" onclick={() => setFields(exampleInput())}>{labels.example}</button>
 				<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 			</div>
-			{#if error}<p class="cpv-error" role="alert">{errorText(lang, error, errorN)}</p>{/if}
+			{#if error}<FieldError id={`${uid}-error`}>{errorText(lang, error, errorN)}</FieldError>{/if}
 		{/snippet}
 
 		{#snippet visual(s: PrefixState)}

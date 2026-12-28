@@ -2,10 +2,12 @@
 	/** Visualizer of the BSGS / Discrete Log page: discrete_log(a, b, m) of the template, gcd reduction then baby and giant steps. */
 	import { collect, type Lang } from '../kit/types';
 	import { playerLabels } from '../kit/labels';
+	import FieldError from '../kit/FieldError.svelte';
 	import DpTable from '../engines/dp-table/DpTable.svelte';
 	import { BSGS_CODE, EXAMPLE, MAX_M, bsgsSteps, messages } from './bsgs';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const T = {
@@ -56,13 +58,13 @@
 	{#snippet controls()}
 		<label class="cpv-field grow">
 			<span>{labels.input} ({text.hint})</span>
-			<input type="text" bind:value={raw} aria-invalid={error} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={raw} aria-invalid={error} aria-describedby={error ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={() => apply()}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={() => apply(EX)}>{labels.example}</button>
 		</div>
-		{#if error}<p class="cpv-error">{text.err}</p>{/if}
+		{#if error}<FieldError id={`${uid}-error`}>{text.err}</FieldError>{/if}
 	{/snippet}
 </DpTable>

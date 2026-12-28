@@ -3,6 +3,7 @@
 	import { collect, type Lang } from '../../kit/types';
 	import { playerLabels } from '../../kit/labels';
 	import type { LegendItems } from '../../kit/stepper/figure';
+	import FieldError from '../../kit/FieldError.svelte';
 	import DpTable from './DpTable.svelte';
 	import {
 		COIN_CODE,
@@ -30,6 +31,7 @@
 		note?: string;
 	}
 	let { demo = 'knapsack', lang = 'en', hashKey, legend, note }: Props = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const T = {
@@ -128,13 +130,13 @@
 	{#snippet controls()}
 		<label class="cpv-field grow">
 			<span>{labels.input} ({text[demo].hint})</span>
-			<input type="text" bind:value={raw} aria-invalid={error} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={raw} aria-invalid={error} aria-describedby={error ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={() => apply()}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={() => apply(EXAMPLES[demo])}>{labels.example}</button>
 		</div>
-		{#if error}<p class="cpv-error">{text[demo].err}</p>{/if}
+		{#if error}<FieldError id={`${uid}-error`}>{text[demo].err}</FieldError>{/if}
 	{/snippet}
 </DpTable>

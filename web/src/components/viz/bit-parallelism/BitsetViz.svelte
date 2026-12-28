@@ -1,11 +1,13 @@
 <script lang="ts">
 	/** Bitset subset sums (bits engine) running subset_sums + add_copies of templates/dp/bitset-reachability-shift.cpp. */
+	import FieldError from '../kit/FieldError.svelte';
 	import Bits from '../engines/bits/Bits.svelte';
 	import { playerLabels } from '../kit/labels';
 	import { collect, type Lang } from '../kit/types';
 	import { bitsetSteps, CODE, EXAMPLE, legend, messages, parseSizes } from './bitset';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 	const labels = $derived(playerLabels[lang]);
 	const T = {
 		en: {
@@ -54,13 +56,13 @@
 	{#snippet controls()}
 		<label class="cpv-field grow">
 			<span>{text.a}</span>
-			<input type="text" bind:value={raw} aria-invalid={error} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={raw} aria-invalid={error} aria-describedby={error ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={() => apply()}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={() => apply(EXAMPLE.join(' '))}>{labels.example}</button>
 		</div>
-		{#if error}<p class="cpv-error" role="alert">{text.err}</p>{/if}
+		{#if error}<FieldError id={`${uid}-error`}>{text.err}</FieldError>{/if}
 	{/snippet}
 </Bits>

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import FieldError from '../kit/FieldError.svelte';
 	import Player from '../kit/Player.svelte';
 	import GraphView from '../kit/GraphView.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
@@ -9,8 +10,10 @@
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/strings/suffix-automaton.cpp?raw';
 	import { EXAMPLE_STRING, extractCode, messages, parseInput, run, type SamState } from './sam';
+	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const ui = {
@@ -132,7 +135,7 @@
 		inputError = false;
 	}
 	async function share() {
-		const url = `${location.origin}${location.pathname}${HASH_KEY}${word}~${currentIndex}`;
+		const url = shareUrl(`${HASH_KEY}${word}~${currentIndex}`);
 		history.replaceState(null, '', url);
 		try {
 			await navigator.clipboard.writeText(url);
@@ -144,7 +147,7 @@
 	}
 	onMount(() => {
 		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [w, k] = decodeURIComponent(location.hash.slice(HASH_KEY.length)).split('~');
+		const [w, k] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
 		const parsed = parseInput(w ?? '');
 		if (!parsed) return;
 		word = parsed;
@@ -212,7 +215,7 @@
 	{#snippet controls()}
 		<label class="cpv-field">
 			<span>{text.input}</span>
-			<input type="text" bind:value={wordInput} aria-invalid={inputError} size="14" onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={wordInput} aria-invalid={inputError} aria-describedby={inputError ? `${uid}-error` : undefined} size="14" onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={apply}>{labels.apply}</button>
@@ -228,7 +231,7 @@
 				{/each}
 			</div>
 		</div>
-		{#if inputError}<p class="cpv-error" role="alert">{ERROR[lang]}</p>{/if}
+		{#if inputError}<FieldError id={`${uid}-error`}>{ERROR[lang]}</FieldError>{/if}
 	{/snippet}
 
 	{#snippet visual(s: SamState)}

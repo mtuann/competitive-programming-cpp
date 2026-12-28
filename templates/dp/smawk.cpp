@@ -10,8 +10,8 @@
 //          smawk(H, W, select)            O(H + W)        (REDUCE + odd rows + interpolation)
 //          by_value(A)                    select from a value function A(i, j)
 //          min_plus_convex_arbitrary(a, b) c[k] = min_{i+j=k} a[i] + b[j], a convex, O(n + m)
-// Main trap: a matrix that is not totally monotone (prove Monge with the 2 x 2 test first), ties
-// broken differently in different places, and infinite entries that break monotonicity.
+// Complexity: smawk O(H + W) calls of select, monotone_minima O(H + W log H).
+// Main trap: a matrix that is not totally monotone (do the 2 x 2 Monge test first), ties broken in two ways, infinite entries.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/dp/monge-smawk/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/dp/monge-smawk/minplusconvolutionconvexarbitrary/

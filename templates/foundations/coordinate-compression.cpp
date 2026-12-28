@@ -1,6 +1,6 @@
 // Template: coordinate compression (sort + unique + lower_bound), with the way back and interval blocks.
-// Use when: values up to 1e9 or 1e18 must become array indices (counts, a Fenwick tree, a grid), and only
-//           their order or equality matters; every value that will ever be looked up is known first.
+// Signal: values up to 1e9 or 1e18 must become array indices (counts, a Fenwick tree, a grid), and only
+//         their order or equality matters; every value that will ever be looked up is known first.
 // Assumes: 0-based ranks 0..m-1 (use rank + 1 for a 1-based Fenwick tree); rank(x) needs x in the list.
 //          Interval blocks: a closed integer interval [l, r] is stored half-open as [l, r + 1);
 //          block k is [xs[k], xs[k + 1]) and has length xs[k + 1] - xs[k].

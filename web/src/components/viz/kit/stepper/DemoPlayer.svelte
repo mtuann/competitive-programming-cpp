@@ -7,6 +7,7 @@
 	import type { Snippet } from 'svelte';
 	import { playerLabels } from '../labels';
 	import type { Lang, Step } from '../types';
+	import FieldError from '../FieldError.svelte';
 	import StepPlayer from './StepPlayer.svelte';
 	import { fieldParts, partsToFields, stepsOf, type EngineDemo } from './demo';
 
@@ -22,6 +23,7 @@
 		extraControls?: Snippet;
 	}
 	let { demo, lang = 'en', input, readonly = false, draw, extraControls }: Props = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	// svelte-ignore state_referenced_locally
@@ -63,6 +65,7 @@
 					type="text"
 					bind:value={raw[f.key]}
 					aria-invalid={error !== ''}
+					aria-describedby={error !== '' ? `${uid}-error` : undefined}
 					spellcheck="false"
 					autocomplete="off"
 					onkeydown={(e) => e.key === 'Enter' && apply()}
@@ -75,7 +78,7 @@
 			<button type="button" onclick={() => setInput(demo.random(Math.random))}>{labels.random}</button>
 			<button type="button" onclick={() => setInput(demo.example)}>{labels.example}</button>
 		</div>
-		{#if errorText}<p class="cpv-error" role="alert">{errorText}</p>{/if}
+		{#if errorText}<FieldError id={`${uid}-error`}>{errorText}</FieldError>{/if}
 	{/snippet}
 	{#snippet visual(s: F, step: Step<F>)}{@render draw(s, step)}{/snippet}
 </StepPlayer>

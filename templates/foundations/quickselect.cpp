@@ -5,7 +5,7 @@
 // Exposes:
 //   quickselect(a, k)   returns the k-th smallest; afterwards a[k] holds it, a[0..k) <= a[k] <= a(k..n)
 //                       (the same post-condition as std::nth_element(a.begin(), a.begin() + k, a.end()))
-// Cost: expected O(n) time (about 3.4n element visits for the median), O(1) extra memory (a loop, no recursion).
+// Complexity: expected O(n) time (about 3.4n element visits for the median), O(1) extra memory (a loop, no recursion).
 // Main trap: a fixed pivot (first / last / middle) or a two-way partition is O(n^2) on crafted or all-equal input.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/foundations/selection-median-finding/

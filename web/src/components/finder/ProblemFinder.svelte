@@ -47,6 +47,8 @@
 	import { loadItems } from './load';
 	import { PROGRESS_EVENT } from './progress';
 	import { STRINGS, fmt } from './strings';
+	import TierChip from '../practice/TierChip.svelte';
+	import FieldError from '../viz/kit/FieldError.svelte';
 	import EmptyState from '../visual/empty-state/EmptyState.svelte';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
@@ -198,10 +200,11 @@
 	let topicCards = $state<Record<string, TopicCard> | null>(null);
 	let topicPhase = $state<'idle' | 'loading' | 'ready' | 'error'>('idle');
 	$effect(() => {
-		if (!f.topic || topicPhase !== 'idle') return;
+		// After a failed load, choosing another topic tries again. The phase is not tracked: else a failure would restart it.
+		if (!f.topic || untrack(() => topicPhase === 'loading' || topicPhase === 'ready')) return;
 		topicPhase = 'loading';
 		fetch(topicUrl)
-			.then((r) => r.json())
+			.then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
 			.then((data: Record<string, TopicCard>) => {
 				topicCards = data;
 				topicPhase = 'ready';
@@ -345,7 +348,7 @@
 			{#if topicPhase === 'loading'}
 				<p class="pf-note">{t.topicCard.loading}</p>
 			{:else if topicPhase === 'error'}
-				<p class="cpv-error">{t.topicCard.error}</p>
+				<FieldError>{t.topicCard.error}</FieldError>
 			{:else if card}
 				<div class="pf-topic-head">
 					<h3>
@@ -433,7 +436,7 @@
 	{#if phase === 'loading'}
 		<p class="pf-note">{t.loading}</p>
 	{:else if phase === 'error'}
-		<p class="cpv-error">{t.error}</p>
+		<FieldError>{t.error}</FieldError>
 	{:else if results.length === 0}
 		{#if emptyKind(f, listLog) === 'empty'}
 			<EmptyState kind="empty" {lang} hint={t.emptyList[f.status as keyof typeof t.emptyList]} actionLabel={t.showAll} onaction={() => setFilters(clearFilters(f))} />
@@ -465,7 +468,7 @@
 						</select>
 					</div>
 					<div class="pf-meta">
-						{#if item.difficulty}<span class="pf-diff" data-d={item.difficulty}>{diffLabel(item.difficulty)}</span>{/if}
+						{#if item.difficulty}<TierChip tier={item.difficulty} label={diffLabel(item.difficulty)} />{/if}
 						{#if item.kind !== 'external'}<span class="pf-kind">{t.kindsOne[item.kind]}</span>{/if}
 						{#if item.stat?.avg !== undefined}<span class="pf-tag" title={t.statAvgTitle}>{fmt(t.statAvg, { avg: item.stat.avg })}</span>
 						{:else if item.stat?.teams}<span class="pf-tag" title={t.statSolvedTitle}>{fmt(t.statSolved, { solved: item.stat.solved ?? 0, teams: item.stat.teams })}</span>{/if}
@@ -891,7 +894,6 @@
 		font-size: var(--sl-text-xs);
 		color: var(--sl-color-gray-2);
 	}
-	.pf-diff,
 	.pf-kind,
 	.pf-tag {
 		display: inline-flex;
@@ -901,37 +903,6 @@
 		border-radius: 1rem;
 		line-height: 1.5;
 		white-space: nowrap;
-	}
-	.pf-diff {
-		--pf-d: var(--sl-color-gray-3);
-		font-weight: 600;
-		color: var(--sl-color-white);
-		background: color-mix(in srgb, var(--pf-d) 18%, transparent);
-		border: 1px solid color-mix(in srgb, var(--pf-d) 55%, transparent);
-	}
-	.pf-diff::before {
-		content: '';
-		width: 0.45rem;
-		height: 0.45rem;
-		border-radius: 50%;
-		background: var(--pf-d);
-	}
-	.pf-diff[data-d='easy'],
-	.pf-diff[data-d='easy-medium'] {
-		--pf-d: var(--cp-mark-done);
-	}
-	.pf-diff[data-d='medium'] {
-		--pf-d: var(--sl-color-accent);
-	}
-	.pf-diff[data-d='medium-hard'],
-	.pf-diff[data-d='hard'] {
-		--pf-d: var(--cp-viz-active);
-	}
-	.pf-diff[data-d='very-hard'] {
-		--pf-d: var(--cp-mark-bad);
-	}
-	.pf-diff[data-d='theory'] {
-		--pf-d: var(--cp-mark-candidate);
 	}
 	.pf-kind,
 	.pf-tag {
@@ -995,7 +966,7 @@
 		font-size: var(--sl-text-xs);
 	}
 
-	@media (max-width: 50rem) {
+	@media (max-width: 49.99rem) {
 		.pf-filters {
 			order: -1;
 		}

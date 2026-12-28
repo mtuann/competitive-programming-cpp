@@ -2,6 +2,7 @@
 	/** Gallery demo for the recursion-tree engine: fib (with / without memo), subset sum with pruning, merge sort. */
 	import { collect, type Lang } from '../../kit/types';
 	import { playerLabels } from '../../kit/labels';
+	import FieldError from '../../kit/FieldError.svelte';
 	import RecursionTree from './RecursionTree.svelte';
 	import {
 		FIB_CODE,
@@ -20,6 +21,7 @@
 
 	type Demo = 'fib' | 'subsets' | 'merge-sort';
 	let { demo = 'fib', lang = 'en', memo: memoInit = false, hashKey }: { demo?: Demo; lang?: Lang; memo?: boolean; hashKey?: string } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const T = {
@@ -119,7 +121,7 @@
 	{#snippet controls()}
 		<label class="cpv-field" class:narrow={demo === 'fib'} class:grow={demo !== 'fib'}>
 			<span>{labels.input} ({text[demo].hint})</span>
-			<input type="text" bind:value={raw} aria-invalid={error} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={raw} aria-invalid={error} aria-describedby={error ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			{#if demo === 'fib'}
@@ -129,6 +131,6 @@
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={() => apply(EXAMPLES[demo])}>{labels.example}</button>
 		</div>
-		{#if error}<p class="cpv-error">{text[demo].err}</p>{/if}
+		{#if error}<FieldError id={`${uid}-error`}>{text[demo].err}</FieldError>{/if}
 	{/snippet}
 </RecursionTree>

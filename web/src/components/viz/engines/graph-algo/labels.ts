@@ -41,7 +41,7 @@ export const engineLabels = {
 		weightHint: 'trọng số viết u-v:w',
 		treeInput: (n: number, b = 0) =>
 			b ? `Cây (tối đa ${n} đỉnh): mảng cha "0 1 1 2" (0 = gốc) hoặc cạnh "1-2 1-3"` : `Cây (tối đa ${n} đỉnh): mảng cha "-1 0 0 1" hoặc cạnh "0-1 0-2"`,
-		pqHint: 'khoá nhỏ nhất đứng đầu',
+		pqHint: 'khóa nhỏ nhất đứng đầu',
 		front: 'đầu',
 		top: 'đỉnh',
 		frame: 'Khung tĩnh',

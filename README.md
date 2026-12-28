@@ -9,7 +9,7 @@ Project site: [mtuann.github.io/competitive-programming-cpp](https://mtuann.gith
 It holds more than 200 topic pages with interactive visualizers, more than 400 solved notes with test kits, more than 300 tested C++ templates, and the archives of official contests with links from each task to the topics it needs.
 
 <p align="center">
-  <a href="https://mtuann.github.io/competitive-programming-cpp/"><img alt="The Algorithm Galaxy: every topic as a star; distance from the center is the level, the sector is the area, and arcs join each topic to its prerequisites" src="web/public/showcase/galaxy/galaxy.gif" width="480"></a>
+  <a href="https://mtuann.github.io/competitive-programming-cpp/"><img alt="The Algorithm Galaxy: every topic as a star; distance from the center is the level, the sector is the area, and arcs join each topic to its prerequisites" src="docs-assets/showcase/galaxy/galaxy.gif" width="480"></a>
 </p>
 
 New here? Open [Start Here](https://mtuann.github.io/competitive-programming-cpp/docs/start-here/): it walks you through the Level 0 pages in order and explains how levels, ladders and testing work.
@@ -31,8 +31,8 @@ The [algorithm map on the homepage](https://mtuann.github.io/competitive-program
 Every topic page has a `level` (0-4) set by difficulty, not by folder: a graph page can be Level 1 and a data-structure page Level 4. The definitions live in one place, [`web/src/lib/levels.json`](web/src/lib/levels.json), and drive the homepage algorithm map and the level badge on each page.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="web/public/showcase/city/topic-city-dark.png">
-  <img alt="Topic City: every topic as one floor, areas as districts and levels as streets" src="web/public/showcase/city/topic-city-light.png" width="720">
+  <source media="(prefers-color-scheme: dark)" srcset="docs-assets/showcase/city/topic-city-dark.png">
+  <img alt="Topic City: every topic as one floor, areas as districts and levels as streets" src="docs-assets/showcase/city/topic-city-light.png" width="720">
 </picture>
 
 | Curriculum level | Name | What a student at this level can do | Reference points | Typical topics |
@@ -63,8 +63,8 @@ Levels are the only difficulty scale on the site. Contest tracks such as `USACO`
 - [About And Contribute](https://mtuann.github.io/competitive-programming-cpp/docs/contributing/): how pages are written and checked, the roadmap, and the checks to run
 
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="web/public/showcase/area-tiles/area-tiles-light.gif">
-  <img alt="The 10 areas as small animations: binary search, segment tree, BFS, DP table, interval scheduling, sieve, Pascal's triangle, trie, convex hull, max flow" src="web/public/showcase/area-tiles/area-tiles.gif" width="720">
+  <source media="(prefers-color-scheme: light)" srcset="docs-assets/showcase/area-tiles/area-tiles-light.gif">
+  <img alt="The 10 areas as small animations: binary search, segment tree, BFS, DP table, interval scheduling, sieve, Pascal's triangle, trie, convex hull, max flow" src="docs-assets/showcase/area-tiles/area-tiles.gif" width="720">
 </picture>
 
 Each mature topic page should help a reader answer the whole learning loop, not just the definition:
@@ -139,7 +139,7 @@ python3 scripts/run_cpp_tests.py solutions/graphs  # one subtree
 python3 scripts/run_cpp_tests.py solutions/foundations --max 3 --time-limit 2
 ```
 
-In a contest (no Python), the same loop is `scripts/stress.sh NAME [rounds]` (bash) or `scripts\stress.bat NAME [rounds]` (Windows), run in the folder with `NAME.cpp`, `NAME.brute.cpp` and `NAME.gen.cpp`. The generator skeleton is [templates/testing/random-gen.cpp](templates/testing/random-gen.cpp).
+In a contest (no Python), the same loop is `scripts/stress.sh NAME [rounds]` (bash) or `scripts\stress.bat NAME [rounds]` (Windows), run in the folder with `NAME.cpp`, `NAME.brute.cpp` and `NAME.gen.cpp`. Both compile with `g++` and C++20; set `CXX` or `STD` to change that, for example `CXX=g++-16 STD=c++17 bash scripts/stress.sh NAME`. The generator skeleton is [templates/testing/random-gen.cpp](templates/testing/random-gen.cpp).
 
 ## References And Standards
 

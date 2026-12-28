@@ -34,6 +34,8 @@
 		edges: GEdge[];
 		directed?: boolean;
 		title?: string;
+		/** What a screen reader says when no title is drawn. */
+		label?: string;
 		/** Drawing size before scaling (the SVG scales down to fit narrow screens). */
 		width?: number;
 		height?: number;
@@ -50,7 +52,7 @@
 		minScale?: number;
 	}
 
-	let { nodes, edges, directed = false, title, width = 560, height = 300, radius = 20, autoBend = false, minScale }: Props = $props();
+	let { nodes, edges, directed = false, title, label, width = 560, height = 300, radius = 20, autoBend = false, minScale }: Props = $props();
 
 	const PAD = $derived(radius + 8);
 	const titleH = $derived(title ? 20 : 0);
@@ -104,7 +106,7 @@
 </script>
 
 {#snippet drawing()}
-<svg class="cpv-svg" viewBox={`0 0 ${width} ${totalH}`} style={svgFit(width, minScale)} role="img" aria-label={title ?? 'graph'}>
+<svg class="cpv-svg" viewBox={`0 0 ${width} ${totalH}`} style={svgFit(width, minScale)} role="img" aria-label={title ?? label ?? nodes.map((n) => n.label).join(', ')}>
 	<ArrowMarkers {uid} prefix="cpv-arrow" size={HEAD} />
 	{#if title}<text class="cpv-title" x="1" y="12">{title}</text>{/if}
 

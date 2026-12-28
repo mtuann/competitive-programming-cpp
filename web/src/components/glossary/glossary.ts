@@ -1,7 +1,7 @@
 // Parse, sort, group and filter the EN -> VI terminology list (web/src/i18n/glossary.yml).
 //
 // The file is a flat YAML map of `english term: vietnamese term` lines, with `#` comment lines
-// between batches. The repo has no YAML package of its own, and the file uses only this one
+// between batches (a ` # note` at the end of a line is dropped too). The repo has no YAML package of its own, and the file uses only this one
 // shape, so a line parser is enough (and it can see duplicate keys, which a YAML loader would
 // either reject or silently overwrite).
 
@@ -84,7 +84,7 @@ export function parseGlossary(text: string): GlossaryEntry[] {
 	const byKey = new Map<string, GlossaryEntry>();
 	const out: GlossaryEntry[] = [];
 	text.split(/\r?\n/).forEach((rawLine, i) => {
-		const m = ENTRY.exec(rawLine);
+		const m = ENTRY.exec(rawLine.replace(/\s+#.*$/, ''));
 		if (!m) return;
 		const en = m[1].trim();
 		const { vi, kept, keptPart } = cleanValue(en, m[2]);

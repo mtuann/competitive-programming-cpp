@@ -3,12 +3,14 @@
 	import { svgFit } from '../kit/fit';
 	import '../kit/kit.css';
 	import { onMount } from 'svelte';
+	import FieldError from '../kit/FieldError.svelte';
 	import Player from '../kit/Player.svelte';
 	import Legend from '../kit/Legend.svelte';
 	import { playerLabels } from '../kit/labels';
 	import type { Mark } from '../kit/marks';
 	import { collect, type Lang } from '../kit/types';
 	import source from '../../../../../solutions/foundations/sorting/moviefestival.cpp?raw';
+	import { decodeText, shareUrl } from '../kit/stepper/hash';
 	import {
 		codeFor,
 		EXAMPLE,
@@ -25,6 +27,7 @@
 	} from './sorting';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const text = $derived(
@@ -155,7 +158,7 @@
 		return `${HASH_KEY}${key}~${tie === '>=' ? 'ge' : 'gt'}~${pairs.map(([a, b]) => `${a}-${b}`).join('.')}~${index}`;
 	}
 	async function share() {
-		const url = `${location.origin}${location.pathname}${encode(currentIndex)}`;
+		const url = shareUrl(encode(currentIndex));
 		history.replaceState(null, '', url);
 		try {
 			await navigator.clipboard.writeText(url);
@@ -168,7 +171,7 @@
 
 	onMount(() => {
 		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [keyPart, tiePart, pairPart, stepPart] = decodeURIComponent(location.hash.slice(HASH_KEY.length)).split('~');
+		const [keyPart, tiePart, pairPart, stepPart] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
 		if ((KEYS as string[]).includes(keyPart)) key = keyPart as SortKey;
 		if (tiePart === 'ge' || tiePart === 'gt') tie = tiePart === 'ge' ? '>=' : '>';
 		const parsed = parseMovies((pairPart ?? '').replace(/[-.]/g, ' '));
@@ -252,6 +255,7 @@
 				type="text"
 				bind:value={pairsText}
 				aria-invalid={inputError !== ''}
+				aria-describedby={inputError !== '' ? `${uid}-error` : undefined}
 				onkeydown={(e) => e.key === 'Enter' && applyPairs()}
 			/>
 		</label>
@@ -261,7 +265,7 @@
 			<button type="button" onclick={example}>{labels.example}</button>
 			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
-		{#if inputError}<p class="cpv-error" role="alert">{text.errors[inputError]}</p>{/if}
+		{#if inputError}<FieldError id={`${uid}-error`}>{text.errors[inputError]}</FieldError>{/if}
 	{/snippet}
 
 	{#snippet visual(s: SortingState)}

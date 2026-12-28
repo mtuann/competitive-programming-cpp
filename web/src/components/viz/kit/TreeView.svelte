@@ -37,6 +37,8 @@
 		/** Non-tree edges drawn as dashed curves with an arrow head in the mark's color (suffix / failure links). */
 		extraEdges?: ExtraEdge[];
 		title?: string;
+		/** What a screen reader says when there is no title (default: the caption). */
+		label?: string;
 		/** Node box width; grows automatically with the longest label. */
 		nodeWidth?: number;
 		/**
@@ -57,7 +59,7 @@
 		caption?: string;
 	}
 
-	let { nodes, extraEdges = [], title, nodeWidth, directed = false, slotGap = 10, levelHeight = 74, minScale, caption }: Props = $props();
+	let { nodes, extraEdges = [], title, label, nodeWidth, directed = false, slotGap = 10, levelHeight = 74, minScale, caption }: Props = $props();
 
 	/** Arrow head length: curves stop this far before the target border so the tip lands on it. */
 	const HEAD = 10;
@@ -125,7 +127,7 @@
 </script>
 
 {#snippet drawing()}
-<svg class="cpv-svg" viewBox={`0 0 ${width} ${height}`} style={svgStyle} role="img" aria-label={title ?? caption ?? 'tree'}>
+<svg class="cpv-svg" viewBox={`0 0 ${width} ${height}`} style={svgStyle} role="img" aria-label={title ?? label ?? caption ?? nodes.map((n) => n.label).join(', ')}>
 	<ArrowMarkers {uid} prefix="cpv-tree" size={HEAD} />
 	{#if title}<text class="cpv-title" x="1" y="12">{title}</text>{/if}
 

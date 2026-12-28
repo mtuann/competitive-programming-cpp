@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { BUGS, BUG_IDS, SEVERITY_LABEL, ZOO_ORDER, codeParts, isBugId, zooHref } from './bugs';
-import { badgesIn, spotsByBug, stripCode } from './bug-spots';
+import { BUGS, BUG_IDS, SEVERITY_LABEL, codeParts, isBugId, zooHref } from './bugs';
+import { badgesIn, spotsByBug, stripCode, zooOrder } from './bug-spots';
 
 const LANGS = ['en', 'vi'] as const;
 
@@ -9,7 +9,6 @@ describe('bug zoo data', () => {
 	it('has one entry per id and nothing else', () => {
 		expect(Object.keys(BUGS).sort()).toEqual([...BUG_IDS].sort());
 		expect(new Set(BUG_IDS).size).toBe(BUG_IDS.length);
-		expect(ZOO_ORDER).toHaveLength(BUG_IDS.length);
 	});
 
 	it.each(BUG_IDS)('%s has every text in both languages', (id) => {
@@ -64,6 +63,22 @@ describe('spotted-on scan', () => {
 		].join('\n');
 		expect(stripCode(body)).not.toContain('slow-io');
 		expect(badgesIn(body)).toEqual({ bugs: ['overflow', 'tie', 'lazy'], unknown: ['ghost'] });
+	});
+
+	it('keeps the badges between two code blocks that follow blank lines', () => {
+		const body = ['Text', '', '```cpp', 'int a;', '```', 'Prose <BugBadge bug="overflow" />', '', '```cpp', 'int b;', '```', '', '  ~~~', '<BugBadge bug="tie" />', '  ~~~'].join('\n');
+		expect(badgesIn(body)).toEqual({ bugs: ['overflow'], unknown: [] });
+		expect(stripCode(body)).not.toMatch(/int [ab]/);
+	});
+
+	it('orders the zoo by the number of pages, ties by id order', () => {
+		const pages = [
+			{ id: 'topics/a', title: 'A', body: '<BugBadge bug="tie" /> <BugBadge bug="float" />' },
+			{ id: 'topics/b', title: 'B', body: '<BugBadge bug="float" />' },
+		];
+		const order = zooOrder(spotsByBug(pages, 'en', '/cp/'));
+		expect(order.slice(0, 3)).toEqual(['float', 'tie', 'overflow']);
+		expect([...order].sort()).toEqual([...BUG_IDS].sort());
 	});
 
 	it('builds per-language lists, skips the zoo and authoring pages, falls back to English badges', () => {

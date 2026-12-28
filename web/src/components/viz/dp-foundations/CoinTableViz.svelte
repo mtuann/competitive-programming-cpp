@@ -1,11 +1,13 @@
 <script lang="ts">
 	/** Bottom-up min-coins table (dp-table engine) running min_coins_table of templates/dp/min-coins.cpp. */
+	import FieldError from '../kit/FieldError.svelte';
 	import DpTable from '../engines/dp-table/DpTable.svelte';
 	import { playerLabels } from '../kit/labels';
 	import { collect, type Lang } from '../kit/types';
 	import { coinTable, EXAMPLE, parseCoins, TABLE_CODE, tableMessages } from './min-coins';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 	const labels = $derived(playerLabels[lang]);
 	const T = {
 		en: { coins: 'Coin values (1–4 integers in 1..9)', x: 'Total x (0..12)', err: 'Enter 1–4 coin values from 1 to 9 and a total x from 0 to 12.', note: 'One row: dp[x] for x = 0..X. Gray cells are not final yet; the blue cells are the dp[x − c] the loop reads, the green arrow is the best last coin.' },
@@ -45,17 +47,17 @@
 	{#snippet controls()}
 		<label class="cpv-field grow">
 			<span>{text.coins}</span>
-			<input type="text" bind:value={rawC} aria-invalid={error} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={rawC} aria-invalid={error} aria-describedby={error ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<label class="cpv-field narrow">
 			<span>{text.x}</span>
-			<input type="text" bind:value={rawX} aria-invalid={error} inputmode="numeric" onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={rawX} aria-invalid={error} aria-describedby={error ? `${uid}-error` : undefined} inputmode="numeric" onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={() => apply()}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={() => apply(EXAMPLE.coins.join(' '), String(EXAMPLE.X))}>{labels.example}</button>
 		</div>
-		{#if error}<p class="cpv-error" role="alert">{text.err}</p>{/if}
+		{#if error}<FieldError id={`${uid}-error`}>{text.err}</FieldError>{/if}
 	{/snippet}
 </DpTable>

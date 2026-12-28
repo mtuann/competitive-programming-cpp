@@ -1,6 +1,6 @@
 // Template: axis-aligned rectangles: area, intersection, union area of two or three, bounding box.
-// Use when: rectangles with sides parallel to the axes are given by two opposite corners, and the question is
-//           an overlap, a visible or covered area, or the smallest rectangle that contains several others.
+// Signal: rectangles with sides parallel to the axes are given by two opposite corners, and the question is
+//         an overlap, a visible or covered area, or the smallest rectangle that contains several others.
 // Assumes: integer corners, lower-left (x1, y1) and upper-right (x2, y2); a rectangle is the half-open region
 //          [x1, x2) x [y1, y2): it covers the unit cells (x, y) with x1 <= x < x2 and y1 <= y < y2, so its area
 //          is (x2 - x1) * (y2 - y1) and two rectangles that only touch share no area. A rectangle with

@@ -1,11 +1,13 @@
 <script lang="ts">
 	/** Divide and conquer DP visualizer (dp-table engine): partition_dp / compute_dnc_row of templates/dp/divide-and-conquer-dp.cpp on a CF 321E matrix. */
+	import FieldError from '../kit/FieldError.svelte';
 	import DpTable from '../engines/dp-table/DpTable.svelte';
 	import { playerLabels } from '../kit/labels';
 	import { collect, type Lang } from '../kit/types';
 	import { CODE, dncSteps, EXAMPLE, legend, messages, parseMatrix, randomMatrix, showMatrix } from './dncdp';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 	const labels = $derived(playerLabels[lang]);
 	const T = {
 		en: {
@@ -55,17 +57,17 @@
 	{#snippet controls()}
 		<label class="cpv-field grow">
 			<span>{text.u}</span>
-			<input type="text" bind:value={raw} aria-invalid={error} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={raw} aria-invalid={error} aria-describedby={error ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<label class="cpv-field">
 			<span>{text.k}</span>
-			<input type="number" min="1" max="4" bind:value={rawK} aria-invalid={error} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="number" min="1" max="4" bind:value={rawK} aria-invalid={error} aria-describedby={error ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={() => apply()}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={() => apply(showMatrix(EXAMPLE.u), String(EXAMPLE.k))}>{labels.example}</button>
 		</div>
-		{#if error}<p class="cpv-error" role="alert">{text.err}</p>{/if}
+		{#if error}<FieldError id={`${uid}-error`}>{text.err}</FieldError>{/if}
 	{/snippet}
 </DpTable>

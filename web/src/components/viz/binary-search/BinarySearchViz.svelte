@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import FieldError from '../kit/FieldError.svelte';
 	import Player from '../kit/Player.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
 	import Legend from '../kit/Legend.svelte';
@@ -17,8 +18,10 @@
 		type Variant,
 	} from './binary-search';
 	import { stripBracket as bracket, stripMarks, stripPointers as pointers, stripSubs, stripValues } from './figures';
+	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const text = $derived(
@@ -120,7 +123,7 @@
 		return `${HASH_KEY}${variant === 'first' ? 'f' : 'l'}.${target}~${values.join('.')}~${index}`;
 	}
 	async function share() {
-		const url = `${location.origin}${location.pathname}${encode(currentIndex)}`;
+		const url = shareUrl(encode(currentIndex));
 		history.replaceState(null, '', url);
 		try {
 			await navigator.clipboard.writeText(url);
@@ -133,7 +136,7 @@
 
 	onMount(() => {
 		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [head, valuePart, stepPart] = decodeURIComponent(location.hash.slice(HASH_KEY.length)).split('~');
+		const [head, valuePart, stepPart] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
 		const parsed = parse((valuePart ?? '').replaceAll('.', ' '));
 		if (parsed) {
 			values = parsed;
@@ -160,7 +163,7 @@
 		</label>
 		<label class="cpv-field narrow">
 			<span>x</span>
-			<input type="number" bind:value={x} min="-999" max="999" step="1" aria-invalid={xError} />
+			<input type="number" bind:value={x} min="-999" max="999" step="1" aria-invalid={xError} aria-describedby={xError ? `${uid}-x-error` : undefined} />
 		</label>
 		<label class="cpv-field grow">
 			<span>{labels.input} ({text.valuesHint})</span>
@@ -168,6 +171,7 @@
 				type="text"
 				bind:value={valuesText}
 				aria-invalid={inputError}
+				aria-describedby={inputError ? `${uid}-error` : undefined}
 				onkeydown={(e) => e.key === 'Enter' && applyValues()}
 			/>
 		</label>
@@ -177,8 +181,8 @@
 			<button type="button" onclick={example}>{labels.example}</button>
 			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
-		{#if xError}<p class="cpv-error" role="alert">{text.badX}</p>{/if}
-		{#if inputError}<p class="cpv-error" role="alert">{text.unsorted}</p>{/if}
+		{#if xError}<FieldError id={`${uid}-x-error`}>{text.badX}</FieldError>{/if}
+		{#if inputError}<FieldError id={`${uid}-error`}>{text.unsorted}</FieldError>{/if}
 	{/snippet}
 
 	{#snippet visual(s: BinarySearchState)}

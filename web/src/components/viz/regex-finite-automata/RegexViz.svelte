@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import FieldError from '../kit/FieldError.svelte';
 	import Player from '../kit/Player.svelte';
 	import GraphView from '../kit/GraphView.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
@@ -9,8 +10,10 @@
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/strings/regex-thompson-nfa.cpp?raw';
 	import { CONCAT, EXAMPLE_REGEX, EXAMPLE_TEXT, extractCode, layoutNfa, messages, parseInput, run, type RxState } from './regex';
+	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const ui = {
@@ -107,7 +110,7 @@
 		inputError = false;
 	}
 	async function share() {
-		const url = `${location.origin}${location.pathname}${HASH_KEY}${encodeURIComponent(regex)}~${word}~${currentIndex}`;
+		const url = shareUrl(`${HASH_KEY}${encodeURIComponent(regex)}~${word}~${currentIndex}`);
 		history.replaceState(null, '', url);
 		try {
 			await navigator.clipboard.writeText(url);
@@ -119,7 +122,7 @@
 	}
 	onMount(() => {
 		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [r, t, k] = decodeURIComponent(location.hash.slice(HASH_KEY.length)).split('~');
+		const [r, t, k] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
 		const parsed = parseInput(r ?? '', t ?? '');
 		if (!parsed) return;
 		regex = parsed.regex;
@@ -176,11 +179,11 @@
 	{#snippet controls()}
 		<label class="cpv-field">
 			<span>{text.regex}</span>
-			<input type="text" bind:value={regexInput} aria-invalid={inputError} size="14" onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={regexInput} aria-invalid={inputError} aria-describedby={inputError ? `${uid}-error` : undefined} size="14" onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<label class="cpv-field">
 			<span>{text.text}</span>
-			<input type="text" bind:value={wordInput} aria-invalid={inputError} size="12" onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={wordInput} aria-invalid={inputError} aria-describedby={inputError ? `${uid}-error` : undefined} size="12" onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={apply}>{labels.apply}</button>
@@ -188,7 +191,7 @@
 			<button type="button" onclick={example}>{labels.example}</button>
 			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
-		{#if inputError}<p class="cpv-error" role="alert">{ERROR[lang]}</p>{/if}
+		{#if inputError}<FieldError id={`${uid}-error`}>{ERROR[lang]}</FieldError>{/if}
 	{/snippet}
 
 	{#snippet visual(s: RxState)}

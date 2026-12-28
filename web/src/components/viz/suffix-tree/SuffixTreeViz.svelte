@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import FieldError from '../kit/FieldError.svelte';
 	import Player from '../kit/Player.svelte';
 	import TreeView from '../kit/TreeView.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
@@ -10,8 +11,10 @@
 	import template from '../../../../../templates/strings/suffix-tree.cpp?raw';
 	import { EXAMPLE_PATTERN, EXAMPLE_TEXT, extractCode, messages, pointString, run, validPattern, validText, type StState } from './ukkonen';
 	import { drawTree, pointMarks, type DrawOptions } from './figures';
+	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const ui = {
@@ -98,7 +101,7 @@
 		set(w, p);
 	}
 	async function share() {
-		const url = `${location.origin}${location.pathname}${HASH_KEY}${word}~${pattern}~${currentIndex}`;
+		const url = shareUrl(`${HASH_KEY}${word}~${pattern}~${currentIndex}`);
 		history.replaceState(null, '', url);
 		try {
 			await navigator.clipboard.writeText(url);
@@ -110,7 +113,7 @@
 	}
 	onMount(() => {
 		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [w, p, k] = decodeURIComponent(location.hash.slice(HASH_KEY.length)).split('~');
+		const [w, p, k] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
 		if (!validText(w ?? '') || !validPattern(p ?? '')) return;
 		set(w, p);
 		startIndex = Math.max(0, Number(k) || 0);
@@ -151,11 +154,11 @@
 	{#snippet controls()}
 		<label class="cpv-field">
 			<span>{text.text}</span>
-			<input type="text" bind:value={wordInput} aria-invalid={inputError} size="12" onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={wordInput} aria-invalid={inputError} aria-describedby={inputError ? `${uid}-error` : undefined} size="12" onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<label class="cpv-field">
 			<span>{text.pattern}</span>
-			<input type="text" bind:value={patternInput} aria-invalid={inputError} size="10" onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={patternInput} aria-invalid={inputError} aria-describedby={inputError ? `${uid}-error` : undefined} size="10" onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={apply}>{labels.apply}</button>
@@ -163,7 +166,7 @@
 			<button type="button" onclick={() => set(EXAMPLE_TEXT, EXAMPLE_PATTERN)}>{labels.example}</button>
 			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
-		{#if inputError}<p class="cpv-error" role="alert">{ERROR[lang]}</p>{/if}
+		{#if inputError}<FieldError id={`${uid}-error`}>{ERROR[lang]}</FieldError>{/if}
 	{/snippet}
 
 	{#snippet visual(s: StState)}

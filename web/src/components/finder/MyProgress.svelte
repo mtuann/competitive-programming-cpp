@@ -4,7 +4,9 @@
 	 * save the marks to a file, load such a file and clear them. Everything stays on the reader's device. The problem
 	 * lists load only when there is something to show; the Finder on the same page shares them (load.ts).
 	 */
+	import FieldError from '../viz/kit/FieldError.svelte';
 	import { onMount } from 'svelte';
+	import terms from '../../lib/site-terms.json';
 	import type { TopicLadder } from '../../lib/topic-ladders';
 	import { BELT_COLOR, BELT_NAME, type Tier } from '../visual/progress-belt/belt';
 	import { docHref, logCounts, type Item, type Lang } from './finder';
@@ -39,7 +41,7 @@
 			finished: (n: number) => `${n} ${n === 1 ? 'ladder' : 'ladders'} finished`,
 			next: 'Continue a ladder',
 			more: (n: number) => `${n} more started ${n === 1 ? 'ladder' : 'ladders'}`,
-			tiers: { easy: 'Easy', medium: 'Medium', hard: 'Hard' } as Record<Tier, string>,
+			tiers: terms.tiers.en as Record<Tier, string>,
 			levels: 'Pages learned',
 			level: (l: number, a: number, b: number) => `Level ${l}: ${a} of ${b}`,
 			save: 'Download marks',
@@ -65,7 +67,7 @@
 			finished: (n: number) => `xong ${n} thang bài`,
 			next: 'Làm tiếp thang bài',
 			more: (n: number) => `${n} thang bài khác đã bắt đầu`,
-			tiers: { easy: 'Dễ', medium: 'Trung bình', hard: 'Khó' } as Record<Tier, string>,
+			tiers: terms.tiers.vi as Record<Tier, string>,
 			levels: 'Trang đã học',
 			level: (l: number, a: number, b: number) => `Level ${l}: ${a} / ${b}`,
 			save: 'Tải các dấu về máy',
@@ -203,7 +205,7 @@
 	{#if !any}
 		<p>{#each strong(T.none) as part, i}{#if i % 2}<strong>{part}</strong>{:else}{part}{/if}{/each}</p>
 	{:else if phase === 'error'}
-		<p class="cpv-error">{T.error}</p>
+		<FieldError>{T.error}</FieldError>
 	{:else if phase !== 'ready'}
 		<p>{T.loading}</p>
 	{:else}

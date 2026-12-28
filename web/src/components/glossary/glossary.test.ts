@@ -108,6 +108,15 @@ describe('real glossary.yml', () => {
 		}
 		expect(entries.filter((e) => e.kept).length).toBeGreaterThan(25);
 	});
+	it('shows no editor note: no comment, no "not ...", no unpaired quote', () => {
+		for (const e of entries) {
+			expect(e.vi, e.en).not.toMatch(/#|not "/);
+			expect((e.vi.match(/"/g) ?? []).length % 2, e.en).toBe(0);
+		}
+	});
+	it('drops a comment at the end of a line', () => {
+		expect(parseGlossary('a: b  # not "c"')[0]).toMatchObject({ en: 'a', vi: 'b' });
+	});
 	it('groups every entry exactly once in both languages', () => {
 		for (const lang of ['en', 'vi'] as const) {
 			const groups = groupByLetter(entries, lang);

@@ -5,6 +5,7 @@
 	import bitTricks from '../../../../../../templates/foundations/bit-tricks.cpp?raw';
 	import fenwick from '../../../../../../templates/data-structures/fenwick-point-prefix.cpp?raw';
 	import sosTemplate from '../../../../../../templates/dp/sos-dp-zeta.cpp?raw';
+	import FieldError from '../../kit/FieldError.svelte';
 	import Bits from './Bits.svelte';
 	import {
 		extractAdd,
@@ -22,6 +23,7 @@
 
 	type Demo = 'submask' | 'lowbit' | 'sos';
 	let { demo = 'submask', lang = 'en', hashKey }: { demo?: Demo; lang?: Lang; hashKey?: string } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const CODE = { submask: extractSubmask(bitTricks), query: extractSumPrefix(fenwick), update: extractAdd(fenwick), sos: extractSos(sosTemplate) };
@@ -108,13 +110,13 @@
 		{/if}
 		<label class="cpv-field" class:narrow={demo !== 'sos'} class:grow={demo === 'sos'}>
 			<span>{text[demo].hint}</span>
-			<input type="text" bind:value={raw} aria-invalid={error} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={raw} aria-invalid={error} aria-describedby={error ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={() => apply()}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={() => apply(EXAMPLES[demo])}>{labels.example}</button>
 		</div>
-		{#if error}<p class="cpv-error">{text[demo].err}</p>{/if}
+		{#if error}<FieldError id={`${uid}-error`}>{text[demo].err}</FieldError>{/if}
 	{/snippet}
 </Bits>

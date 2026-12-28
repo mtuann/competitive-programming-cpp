@@ -13,7 +13,7 @@
 // Release:
 //   c++ -std=c++20 -O2 -Wall -Wextra -pedantic main.cpp -o main
 // Debug:
-//   c++ -std=c++20 -O0 -g -Wall -Wextra -Wshadow -fsanitize=address,undefined -DLOCAL main.cpp -o main_dbg
+//   c++ -std=c++20 -O0 -g -Wall -Wextra -Wshadow -fsanitize=address,undefined -fno-sanitize-recover=all -DLOCAL main.cpp -o main_dbg
 
 #include <iostream>
 

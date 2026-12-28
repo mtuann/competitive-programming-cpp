@@ -3,11 +3,13 @@
 	import { untrack } from 'svelte';
 	import { collect, type Lang } from '../kit/types';
 	import { playerLabels } from '../kit/labels';
+	import FieldError from '../kit/FieldError.svelte';
 	import DpTable from '../engines/dp-table/DpTable.svelte';
 	import { CODE, EXAMPLE, formatInput, matMulSteps, messages, parseInput, type Order } from './matmul';
 	import { legend } from './figures';
 
 	let { lang = 'en', order: startOrder = 'ikj' }: { lang?: Lang; order?: Order } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const T = {
@@ -66,7 +68,7 @@
 	{#snippet controls()}
 		<label class="cpv-field grow">
 			<span>{labels.input} ({text.hint})</span>
-			<input type="text" bind:value={raw} aria-invalid={error} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={raw} aria-invalid={error} aria-describedby={error ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<label class="cpv-field">
 			<span>{text.order}</span>
@@ -80,6 +82,6 @@
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={() => { order = 'ikj'; apply(EX); }}>{labels.example}</button>
 		</div>
-		{#if error}<p class="cpv-error">{text.err}</p>{/if}
+		{#if error}<FieldError id={`${uid}-error`}>{text.err}</FieldError>{/if}
 	{/snippet}
 </DpTable>

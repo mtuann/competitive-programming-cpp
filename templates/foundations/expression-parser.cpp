@@ -1,7 +1,7 @@
 // Template: infix expression parsing: one tokenizer, a recursive-descent evaluator and the shunting-yard
 //           algorithm (two stacks, no recursion), which can also print the postfix (reverse Polish) form.
-// Use when: "evaluate the expression", "the usual precedence", "convert to postfix", a formula with + - * / ^,
-//           unary minus and parentheses whose value is wanted exactly, modulo p, or as a real number.
+// Signal: "evaluate the expression", "the usual precedence", "convert to postfix", a formula with + - * / ^,
+//         unary minus and parentheses whose value is wanted exactly, modulo p, or as a real number.
 // Assumes: 0-based std::string input; tokens are non-negative integer literals (at most 18 digits), the binary
 //          operators + - * / ^, unary - and +, parentheses and spaces. Precedence, weakest first:
 //            + -  (binary, left-associative)

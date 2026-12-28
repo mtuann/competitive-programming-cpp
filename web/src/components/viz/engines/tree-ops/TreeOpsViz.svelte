@@ -3,6 +3,7 @@
 	 * tree-ops engine: interactive player. A page wraps it once per algorithm:
 	 *   <TreeOpsViz def={lcaDef} {lang} />   (inside a tiny LcaViz.svelte, hydrated with client:visible)
 	 */
+	import FieldError from '../../kit/FieldError.svelte';
 	import StepPlayer from '../../kit/stepper/StepPlayer.svelte';
 	import { playerLabels } from '../../kit/labels';
 	import { collect, type Lang } from '../../kit/types';
@@ -12,6 +13,7 @@
 	import { tr, type TOState, type TreeInput, type TreeOpsDef } from './types';
 
 	let { def, lang = 'en' }: { def: TreeOpsDef; lang?: Lang } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const L = $derived(engineLabels[lang]);
@@ -98,14 +100,14 @@
 			{/each}
 			<label class="cpv-field grow">
 				<span>{L.treeInput(MAX_TREE_N, base)}</span>
-				<input type="text" bind:value={text} aria-invalid={error !== null} spellcheck="false" autocomplete="off" onkeydown={(e) => e.key === 'Enter' && apply()} />
+				<input type="text" bind:value={text} aria-invalid={error !== null} aria-describedby={error !== null ? `${uid}-error` : undefined} spellcheck="false" autocomplete="off" onkeydown={(e) => e.key === 'Enter' && apply()} />
 			</label>
 			<div class="cpv-buttons">
 				<button type="button" onclick={apply}>{labels.apply}</button>
 				<button type="button" onclick={randomize}>{labels.random}</button>
 				<button type="button" onclick={example}>{labels.example}</button>
 			</div>
-			{#if error}<p class="cpv-error" role="alert">{error(lang)}</p>{/if}
+			{#if error}<FieldError id={`${uid}-error`}>{error(lang)}</FieldError>{/if}
 		{/snippet}
 
 		{#snippet visual(s: TOState)}

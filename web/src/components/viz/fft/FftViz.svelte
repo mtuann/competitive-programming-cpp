@@ -3,6 +3,7 @@
 	import { svgFit } from '../kit/fit';
 	import '../kit/kit.css';
 	import { onMount } from 'svelte';
+	import FieldError from '../kit/FieldError.svelte';
 	import Player from '../kit/Player.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
 	import Legend from '../kit/Legend.svelte';
@@ -11,8 +12,10 @@
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/math/ntt.cpp?raw';
 	import { EXAMPLE_A, EXAMPLE_B, MOD, ROOT, bitReverse, extractCode, log2, messages, modPow, parseList, poly, run, validPair, type Butterfly, type FftState, type Stage } from './fft';
+	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const ui = {
@@ -121,7 +124,7 @@
 		inputError = false;
 	}
 	async function share() {
-		const url = `${location.origin}${location.pathname}${HASH_KEY}${a.join('.')}~${b.join('.')}~${currentIndex}`;
+		const url = shareUrl(`${HASH_KEY}${a.join('.')}~${b.join('.')}~${currentIndex}`);
 		history.replaceState(null, '', url);
 		try {
 			await navigator.clipboard.writeText(url);
@@ -133,7 +136,7 @@
 	}
 	onMount(() => {
 		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [x, y, k] = decodeURIComponent(location.hash.slice(HASH_KEY.length)).split('~');
+		const [x, y, k] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
 		const pa = parseList((x ?? '').replaceAll('.', ','));
 		const pb = parseList((y ?? '').replaceAll('.', ','));
 		if (!pa || !pb || !validPair(pa, pb)) return;
@@ -261,11 +264,11 @@
 	{#snippet controls()}
 		<label class="cpv-field">
 			<span>{text.a}</span>
-			<input type="text" bind:value={aText} aria-invalid={inputError} size="12" onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={aText} aria-invalid={inputError} aria-describedby={inputError ? `${uid}-error` : undefined} size="12" onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<label class="cpv-field">
 			<span>{text.b}</span>
-			<input type="text" bind:value={bText} aria-invalid={inputError} size="12" onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={bText} aria-invalid={inputError} aria-describedby={inputError ? `${uid}-error` : undefined} size="12" onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={apply}>{labels.apply}</button>
@@ -273,7 +276,7 @@
 			<button type="button" onclick={example}>{labels.example}</button>
 			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
-		{#if inputError}<p class="cpv-error">{labels.invalidInput} ({text.hint}; |a| + |b| − 1 ≤ 8)</p>{/if}
+		{#if inputError}<FieldError id={`${uid}-error`}>{labels.invalidInput} ({text.hint}; |a| + |b| − 1 ≤ 8)</FieldError>{/if}
 	{/snippet}
 
 	{#snippet visual(s: FftState)}
@@ -414,7 +417,7 @@
 		gap: 0.4rem;
 		margin: 0;
 		padding: 0.2rem 0.65rem 0.2rem 0.25rem;
-		border-radius: 999px;
+		border-radius: var(--cp-pill);
 		border: 1px solid var(--cp-viz-border);
 		color: var(--sl-color-gray-2);
 	}

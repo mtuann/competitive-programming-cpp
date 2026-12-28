@@ -184,7 +184,7 @@
 		justify-items: start;
 		gap: 0.1rem;
 		padding: 0.5rem 0.9rem;
-		border-radius: 0.6rem;
+		border-radius: var(--cp-radius);
 		background: var(--cp-mark-done);
 		color: var(--cp-mark-done-text);
 		align-self: center;

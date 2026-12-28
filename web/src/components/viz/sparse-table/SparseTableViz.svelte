@@ -1,11 +1,13 @@
 <script lang="ts">
 	/** Sparse table build + queries on the dp-table engine, with array / query input, Random, Example and share link. */
+	import FieldError from '../kit/FieldError.svelte';
 	import DpTable from '../engines/dp-table/DpTable.svelte';
 	import { playerLabels } from '../kit/labels';
 	import { collect, type Lang } from '../kit/types';
 	import { formatInput, parseInput, sparseTable, ST_CODE, ST_EXAMPLE, stLegend, stMessages } from './sparse-table';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 	const labels = $derived(playerLabels[lang]);
 	const T = {
 		en: { a: 'Array a (1–10 integers in -99..99)', q: 'Queries l r, 1-based inclusive (up to 4, separated by ;)', err: 'Enter 1–10 integers, and up to 4 queries "l r" with 1 ≤ l ≤ r ≤ n.', note: 'Rows: k (block length 2^k); columns: start index i, 1-based like a[1..n]. Gray cells do not exist: the block would end past n.' },
@@ -49,17 +51,17 @@
 	{#snippet controls()}
 		<label class="cpv-field grow">
 			<span>{text.a}</span>
-			<input type="text" bind:value={rawA} aria-invalid={error} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={rawA} aria-invalid={error} aria-describedby={error ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<label class="cpv-field grow">
 			<span>{text.q}</span>
-			<input type="text" bind:value={rawQ} aria-invalid={error} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={rawQ} aria-invalid={error} aria-describedby={error ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={() => apply()}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={() => apply(EX.a, EX.q)}>{labels.example}</button>
 		</div>
-		{#if error}<p class="cpv-error" role="alert">{text.err}</p>{/if}
+		{#if error}<FieldError id={`${uid}-error`}>{text.err}</FieldError>{/if}
 	{/snippet}
 </DpTable>

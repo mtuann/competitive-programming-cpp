@@ -5,6 +5,7 @@
 	 * belt, so nothing breaks without JS or without a log. Use it through LadderBelt.astro, which computes `items`.
 	 */
 	import { onMount } from 'svelte';
+	import terms from '../../../lib/site-terms.json';
 	import { LOG_KEY, PROGRESS_EVENT, parseLog } from '../../finder/progress';
 	import { BELTS, BELT_COLOR, BELT_LINE, BELT_NAME, computeBelt, type BeltMode, type Lang, type LadderItem, type Status } from './belt';
 
@@ -55,7 +56,7 @@
 				label: (n?: string) => (n ? `Your belt on the ${n} ladder` : 'Your belt on this ladder'),
 				solved: (s: number, t: number) => `${s} / ${t} solved`,
 				attempted: (a: number) => `${a} attempted`,
-				tiers: { easy: 'Easy', medium: 'Medium', hard: 'Hard' },
+				tiers: terms.tiers.en,
 				next: (b: string) => `next: ${b}`,
 				finder: 'All problems in the Problem Finder',
 				waiting: 'Tick “Done” next to a problem in the lists on its topic page, or mark it solved in the Problem Finder, and your belt appears here (saved only in this browser).',
@@ -65,7 +66,7 @@
 				label: (n?: string) => (n ? `Đai của bạn ở thang ${n}` : 'Đai của bạn ở thang này'),
 				solved: (s: number, t: number) => `đã giải ${s} / ${t}`,
 				attempted: (a: number) => `${a} bài đang thử`,
-				tiers: { easy: 'Dễ', medium: 'Trung bình', hard: 'Khó' },
+				tiers: terms.tiers.vi,
 				next: (b: string) => `tiếp theo: ${b}`,
 				finder: 'Xem mọi bài trong trang Tìm bài',
 				waiting: 'Tích ô “Đã làm” cạnh một bài trong danh sách bài tập ở trang chủ đề, hoặc đánh dấu đã giải trong trang Tìm bài, đai của bạn sẽ hiện ở đây (chỉ lưu trên trình duyệt này).',
@@ -160,7 +161,7 @@
 		margin: 1rem 0;
 		padding: 0.85rem 1rem 0.8rem;
 		border: 1px solid var(--cp-viz-border);
-		border-radius: 0.8rem;
+		border-radius: var(--cp-radius-l);
 		background: var(--cp-viz-bg);
 	}
 	@media (min-width: 40rem) {
@@ -252,13 +253,13 @@
 		position: relative;
 		height: 0.5rem;
 		margin: 0.35rem 0.3rem 0.25rem 0;
-		border-radius: 999px;
+		border-radius: var(--cp-pill);
 		background: var(--cp-viz-cell);
 	}
 	.pb-fill {
 		position: absolute;
 		inset: 0 auto 0 0;
-		border-radius: 999px;
+		border-radius: var(--cp-pill);
 		background: var(--cp-mark-done);
 		transition: width 0.5s ease;
 	}

@@ -1,5 +1,5 @@
 // Template: hash map with separate chaining (the layout std::unordered_map uses inside)
-// Use when you want to see, test or tune what unordered_map does: buckets, chains, load factor, rehash.
+// Signal: you want to see, test or tune what unordered_map does: buckets, chains, load factor, rehash.
 // In a contest prefer unordered_map with SplitMixHash (templates/foundations/splitmix-hash.cpp).
 // Assumes: 64-bit integer keys; m buckets numbered 0..m-1, bucket(key) = h(key) mod m (a remainder, so 0-based);
 //          h = splitmix64 with a fixed seed, or the identity (what libstdc++'s std::hash<long long> does) when

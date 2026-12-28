@@ -1,9 +1,9 @@
-// Local interactor (judge) for Codeforces 1520F1 "Guess the K-th Zero (Easy version)": lets you run an
-// interactive solution on your own machine before submitting. It plays the judge's side of the protocol:
-//   judge -> solution:  "n t" (t = 1), then k
-//   solution -> judge:  "? l r" (reply: the sum of a[l..r], or -1 for a bad query / more than 20 queries)
-//                       "! x"   (the position of the k-th zero; the run ends)
-// Assumes: positions in "? l r" and "! x" are 1-based and inclusive, as the problem's protocol fixes them.
+// Template: local interactor (judge) for Codeforces 1520F1 "Guess the K-th Zero (Easy version)"
+// Signal: you have an interactive solution and want to run it on your own machine before you submit.
+// Assumes: positions are 1-based and inclusive. judge -> solution: "n t" (t = 1), then k. solution -> judge: "? l r" (reply: the
+//          sum of a[l..r], or -1 for a bad query / more than 20 queries) or "! x" (the position of the k-th zero; the run ends).
+// Exposes: a program with the usage below; struct Judge {query(l, r), kth_zero()} is the part to change for another problem.
+// Complexity: O(n) to load the hidden array, O(1) per query. Main trap: a judge reply without a flush blocks both programs.
 // Usage:
 //   ./interactor <test-file> [-v]     test file: "n k" on the first line, the hidden array as a 0/1 string on the second
 //   ./interactor --seed S [n] [-v]    random hidden array (n default 20) and k from seed S

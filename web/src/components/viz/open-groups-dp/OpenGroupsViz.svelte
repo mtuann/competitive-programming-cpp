@@ -1,11 +1,13 @@
 <script lang="ts">
 	/** Interactive open-groups DP (dp-table engine) running count_by_cost of templates/dp/open-groups-dp.cpp. */
+	import FieldError from '../kit/FieldError.svelte';
 	import DpTable from '../engines/dp-table/DpTable.svelte';
 	import { playerLabels } from '../kit/labels';
 	import type { Lang } from '../kit/types';
 	import { CODE, EXAMPLE, messages, parseInput, stepsFor, tableLegend } from './open-groups';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 	const labels = $derived(playerLabels[lang]);
 	const T = {
 		en: { t: 'Skills (1–6 integers in 0..9)', x: 'Limit X (0..7)', err: 'Enter 1–6 skills from 0 to 9 and a limit X from 0 to 7.', note: 'Rows: j = teams still open; columns: c = penalty paid so far; a cell counts the ways. Blue: cells that just paid a gap. Purple: the layer after placing a coder. Green: the answer row (every team closed).' },
@@ -43,17 +45,17 @@
 	{#snippet controls()}
 		<label class="cpv-field grow">
 			<span>{text.t}</span>
-			<input type="text" bind:value={rawT} aria-invalid={error} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={rawT} aria-invalid={error} aria-describedby={error ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<label class="cpv-field narrow">
 			<span>{text.x}</span>
-			<input type="text" bind:value={rawX} aria-invalid={error} inputmode="numeric" onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={rawX} aria-invalid={error} aria-describedby={error ? `${uid}-error` : undefined} inputmode="numeric" onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={() => apply()}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={() => apply(EXAMPLE.t.join(' '), String(EXAMPLE.X))}>{labels.example}</button>
 		</div>
-		{#if error}<p class="cpv-error" role="alert">{text.err}</p>{/if}
+		{#if error}<FieldError id={`${uid}-error`}>{text.err}</FieldError>{/if}
 	{/snippet}
 </DpTable>

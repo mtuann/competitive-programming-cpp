@@ -1,11 +1,13 @@
 <script lang="ts">
 	/** Karatsuba call tree (recursion-tree engine), kara_rec with cutoff 1. MDX: <KaratsubaViz client:visible lang="en" />. */
+	import FieldError from '../kit/FieldError.svelte';
 	import RecursionTree from '../engines/recursion-tree/RecursionTree.svelte';
 	import { playerLabels } from '../kit/labels';
 	import { collect, type Lang } from '../kit/types';
 	import { CODE, EXAMPLE, karaSteps, legend, messages, parseInput } from './karatsuba';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 	const labels = $derived(playerLabels[lang]);
 	const T = {
 		en: { hint: 'two numbers, 1–4 digits each (a b)', err: 'Type two non-negative integers of 1 to 4 digits, e.g. 1234 5678.' },
@@ -35,13 +37,13 @@
 	{#snippet controls()}
 		<label class="cpv-field">
 			<span>{T[lang].hint}</span>
-			<input type="text" bind:value={raw} aria-invalid={error} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={raw} aria-invalid={error} aria-describedby={error ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={() => apply()}>{labels.apply}</button>
 			<button type="button" onclick={random}>{labels.random}</button>
 			<button type="button" onclick={() => apply(EX)}>{labels.example}</button>
 		</div>
-		{#if error}<p class="cpv-error" role="alert">{T[lang].err}</p>{/if}
+		{#if error}<FieldError id={`${uid}-error`}>{T[lang].err}</FieldError>{/if}
 	{/snippet}
 </RecursionTree>

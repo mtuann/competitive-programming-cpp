@@ -15,8 +15,8 @@
 	let { state: s, lang = 'en', showTable = true }: { state: ProfileState; lang?: Lang; showTable?: boolean } = $props();
 
 	const T = {
-		en: { board: 'Board and profile', mask: 'profile', bitWord: 'bit', out: 'outside', dp: 'dp', nxt: 'nxt', dpEnd: 'dp' },
-		vi: { board: 'Bảng và biên', mask: 'biên', bitWord: 'bit', out: 'ngoài bảng', dp: 'dp', nxt: 'nxt', dpEnd: 'dp' },
+		en: { board: 'Board and profile', mask: 'profile', bitWord: 'bit', out: 'outside', dp: 'dp', nxt: 'nxt', dpEnd: 'dp', table: 'DP values by profile' },
+		vi: { board: 'Bảng và biên', mask: 'biên', bitWord: 'bit', out: 'ngoài bảng', dp: 'dp', nxt: 'nxt', dpEnd: 'dp', table: 'Giá trị DP theo biên' },
 	};
 	const text = $derived(T[lang]);
 
@@ -131,6 +131,7 @@
 			rowHeaders={s.phase === 'cell' ? [text.dp, text.nxt] : [text.dpEnd]}
 			colHeaders={Array.from({ length: size }, (_, x) => maskBin(x, s.n))}
 			marks={tableMarks}
+				label={text.table}
 			cellHeight={28}
 			minScale={0.75}
 		/>

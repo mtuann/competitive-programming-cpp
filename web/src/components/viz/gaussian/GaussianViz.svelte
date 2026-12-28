@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import FieldError from '../kit/FieldError.svelte';
 	import Player from '../kit/Player.svelte';
 	import Matrix from '../kit/Matrix.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
@@ -9,8 +10,10 @@
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/math/gaussian-elimination-mod-prime.cpp?raw';
 	import { EXAMPLE_MOD, EXAMPLE_ROWS, MODS, extractCode, gaussCellMarks, gaussRowMarks, formatMatrix, gauss, messages, parseMatrix, randomMatrix, varNames, type GaussState } from './gaussian';
+	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const text = $derived(
@@ -77,7 +80,7 @@
 		return `${HASH_KEY}${mod}~${rows.map((r) => r.join('.')).join('_')}~${index}`;
 	}
 	async function share() {
-		const url = `${location.origin}${location.pathname}${encode(currentIndex)}`;
+		const url = shareUrl(encode(currentIndex));
 		history.replaceState(null, '', url);
 		try {
 			await navigator.clipboard.writeText(url);
@@ -89,7 +92,7 @@
 	}
 	onMount(() => {
 		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [modPart, rowPart, stepPart] = decodeURIComponent(location.hash.slice(HASH_KEY.length)).split('~');
+		const [modPart, rowPart, stepPart] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
 		const p = Number(modPart);
 		const parsed = parseMatrix((rowPart ?? '').replaceAll('_', ';').replaceAll('.', ' '));
 		if (!MODS.includes(p) || !parsed) return;
@@ -121,7 +124,7 @@
 		</label>
 		<label class="cpv-field grow">
 			<span>{labels.input} ({text.hint})</span>
-			<input type="text" bind:value={rowsText} aria-invalid={inputError} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={rowsText} aria-invalid={inputError} aria-describedby={inputError ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={apply}>{labels.apply}</button>
@@ -129,7 +132,7 @@
 			<button type="button" onclick={example}>{labels.example}</button>
 			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
-		{#if inputError}<p class="cpv-error" role="alert">{ERROR[lang]}</p>{/if}
+		{#if inputError}<FieldError id={`${uid}-error`}>{ERROR[lang]}</FieldError>{/if}
 	{/snippet}
 
 	{#snippet visual(s: GaussState)}

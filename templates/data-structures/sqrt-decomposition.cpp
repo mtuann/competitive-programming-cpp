@@ -1,18 +1,18 @@
-// Sqrt decomposition with block lazy tags: range add, range assign and range sum on an array of n values,
-// O(sqrt n) per operation, O(n) memory.
+// Template: sqrt decomposition with block lazy tags
+// Signal: range add, range assign and range sum on an array of n values, with n and q small enough for
+//         O(sqrt n) per operation, and you want blocks instead of a lazy segment tree.
 // Assumes: 0-based cells, so cell i is in block i / B and block b starts at b * B (no -1 shifts); inclusive ranges [l, r]; block b is [lo(b), hi(b)]. 1-based judge input is converted once where it is read.
-// The array is cut into blocks of B consecutive cells (B = sqrt n by default). Every block keeps the sum of
-// its cells and two tags that apply to the whole block:
+// Exposes: SqrtRange s(values) or s(values, block_size); s.range_add(l, r, x), s.range_set(l, r, x),
+//          s.range_sum(l, r) -> long long (cells l..r, 0-based, inclusive; l > r is empty).
+// Complexity: O(sqrt n) per operation, O(n) memory.
+// Main trap: changing single cells of a block before its tags are pushed into them.
+// Idea: blocks of B consecutive cells (B = sqrt n by default). Every block keeps the sum of its cells and two tags:
 //   is_set[b], setv[b]  every cell of the block equals setv[b] (the stored cells a[i] are stale)
 //   add[b]              add[b] is added to every cell of the block
 // so the true value of cell i in block b is  (is_set[b] ? setv[b] : a[i]) + add[b].
 // An operation on [l, r] touches at most two partial blocks cell by cell and tags every whole block between.
-//
-// Usage:
-//   SqrtRange s(values);          // or SqrtRange s(values, block_size)
-//   s.range_add(l, r, x);         // cells l..r (0-based, inclusive; l > r is empty)
-//   s.range_set(l, r, x);
-//   long long t = s.range_sum(l, r);
+// Links:
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/sqrt-decomposition/
 
 #include <algorithm>
 #include <cmath>

@@ -4,6 +4,7 @@ import starlight from '@astrojs/starlight';
 import starlightLinksValidator from 'starlight-links-validator';
 import { unified } from '@astrojs/markdown-remark';
 import svelte from '@astrojs/svelte';
+import sitemap from '@astrojs/sitemap'; // installed with Starlight, which adds its own copy only when the config has none
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import rehypeKatexNowrap from './src/lib/rehype-katex-nowrap.mjs';
@@ -364,5 +365,10 @@ export default defineConfig({
 			sidebar: localizeSidebar(JSON.parse(readFileSync(new URL('./src/sidebar.json', import.meta.url), 'utf8'))),
 		}),
 		svelte(),
+		// The same i18n options as Starlight's own sitemap, without the component test pages (they are `noindex` too).
+		sitemap({
+			i18n: { defaultLocale: 'root', locales: { root: 'en', vi: 'vi' } },
+			filter: (page) => !/\/docs\/authoring\/(showcase|visual)-/.test(page),
+		}),
 	],
 });

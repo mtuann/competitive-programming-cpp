@@ -6,7 +6,7 @@
 import { collect, type Lang } from '../kit/types';
 import type { DpTableState } from '../engines/dp-table/dp-table';
 import type { BitsState } from '../engines/bits/bits';
-import { EXAMPLE, bin, hamiltonSteps, legend, rowMasks } from './bitmask';
+import { EXAMPLE, hamiltonSteps, legend, rowMasks } from './bitmask';
 
 export const exampleSteps = () => collect(hamiltonSteps(EXAMPLE));
 
@@ -57,5 +57,3 @@ export function orFigure(): BitsState {
 		],
 	};
 }
-
-export const binExample = (m: number) => bin(m, EXAMPLE.n);

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import FieldError from '../kit/FieldError.svelte';
 	import Player from '../kit/Player.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
 	import Legend from '../kit/Legend.svelte';
@@ -7,6 +8,7 @@
 	import type { Mark } from '../kit/marks';
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/foundations/difference-array.cpp?raw';
+	import { shareUrl } from '../kit/stepper/hash';
 	import {
 		brokenCells,
 		bruteForce,
@@ -25,6 +27,7 @@
 	} from './difference-arrays';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const text = $derived(
@@ -135,7 +138,7 @@
 		return `${HASH_KEY}${input.n}~${start}~${encodeURIComponent(formatUpdates(input.updates))}~${index}`;
 	}
 	async function share() {
-		const url = `${location.origin}${location.pathname}${encode(currentIndex)}`;
+		const url = shareUrl(encode(currentIndex));
 		history.replaceState(null, '', url);
 		try {
 			await navigator.clipboard.writeText(url);
@@ -258,7 +261,7 @@
 	{#snippet controls()}
 		<label class="cpv-field narrow">
 			<span>{text.n} (1–{MAX_N})</span>
-			<input type="text" inputmode="numeric" bind:value={nText} aria-invalid={error?.code === 'n'} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" inputmode="numeric" bind:value={nText} aria-invalid={error?.code === 'n'} aria-describedby={(error?.code === 'n') ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<label class="cpv-field">
 			<span>{text.start}</span>
@@ -266,6 +269,7 @@
 				type="text"
 				bind:value={startText}
 				aria-invalid={error?.code === 'start' || error?.code === 'value'}
+				aria-describedby={(error?.code === 'start' || error?.code === 'value') ? `${uid}-error` : undefined}
 				onkeydown={(e) => e.key === 'Enter' && apply()}
 			/>
 		</label>
@@ -275,6 +279,7 @@
 				type="text"
 				bind:value={updatesText}
 				aria-invalid={error !== null && ['syntax', 'range', 'x', 'count'].includes(error.code)}
+				aria-describedby={(error !== null && ['syntax', 'range', 'x', 'count'].includes(error.code)) ? `${uid}-error` : undefined}
 				onkeydown={(e) => e.key === 'Enter' && apply()}
 			/>
 		</label>
@@ -284,7 +289,7 @@
 			<button type="button" onclick={example}>{labels.example}</button>
 			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
-		{#if error}<p class="cpv-error" role="alert">{errorText(lang, error, errorN)}</p>{/if}
+		{#if error}<FieldError id={`${uid}-error`}>{errorText(lang, error, errorN)}</FieldError>{/if}
 	{/snippet}
 
 	{#snippet visual(s: DiffState)}

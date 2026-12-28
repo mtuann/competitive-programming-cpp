@@ -1,4 +1,4 @@
-// Template: B-Tree (Search + Insert)
+// Template: B-Tree (Search + Insert), the short teaching version; the full one (erase, rank) is b-tree-ordered-set.cpp
 // Signal: one high-fanout ordered dictionary where node splitting and separator
 // keys are the real lesson, not binary rotations or contest-first order stats.
 // Assumes: set semantics; duplicate inserts are ignored.

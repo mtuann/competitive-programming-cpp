@@ -10,7 +10,6 @@
  */
 export const FUN_MODE_KEY = 'cp-fun-mode';
 export const FUN_MODE_ATTR = 'data-fun';
-export const FUN_ONLY_CLASS = 'fun-only';
 
 /** Inline script for the page head: reads the stored choice and sets data-fun on <html> before paint. */
 export const FUN_MODE_HEAD_SCRIPT = `try{if(localStorage.getItem('${FUN_MODE_KEY}')==='off')document.documentElement.setAttribute('${FUN_MODE_ATTR}','off')}catch(e){}`;

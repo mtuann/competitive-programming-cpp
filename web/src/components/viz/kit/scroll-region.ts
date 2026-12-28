@@ -33,11 +33,13 @@ export function updateScrollRegion(node: HTMLElement) {
 }
 
 /**
- * Page start-up of the kit, called once by overrides/MarkdownContent: scrolls to the player of a share link, then
- * observes every `.cpv-scroll` under `root` (sizes change with the viewport, fonts and hydration).
+ * Page start-up of the kit, called once by overrides/MarkdownContent: scrolls to the player of a share link (also when
+ * one is opened while the page is open), then observes every `.cpv-scroll` under `root` (sizes change with the
+ * viewport, fonts and hydration).
  */
 export function watchScrollRegions(root: ParentNode = document) {
 	openSharedPlayer();
+	addEventListener('hashchange', openSharedPlayer);
 	if (typeof ResizeObserver !== 'function') return;
 	const ro = new ResizeObserver((entries) => {
 		for (const { target } of entries) {

@@ -1,6 +1,7 @@
 <script lang="ts">
 	/** Broken profile visualizer: runs count_domino_tilings of templates/dp/broken-profile-domino-tiling.cpp cell by cell. */
 	import { onMount } from 'svelte';
+	import FieldError from '../kit/FieldError.svelte';
 	import Player from '../kit/Player.svelte';
 	import Legend from '../kit/Legend.svelte';
 	import { playerLabels } from '../kit/labels';
@@ -9,8 +10,10 @@
 	import { brokenProfile, EXAMPLE_COLS, EXAMPLE_ROWS, extractCode, MAX_LARGE, MAX_SMALL, messages, type ProfileState } from './broken-profile';
 	import { legend } from './figures';
 	import ProfileView from './ProfileView.svelte';
+	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const T = {
@@ -59,7 +62,7 @@
 		inputError = false;
 	}
 	async function share(): Promise<boolean> {
-		const url = `${location.origin}${location.pathname}${HASH_KEY}${rows}x${cols}~${currentIndex}`;
+		const url = shareUrl(`${HASH_KEY}${rows}x${cols}~${currentIndex}`);
 		history.replaceState(null, '', url);
 		try {
 			await navigator.clipboard.writeText(url);
@@ -70,7 +73,7 @@
 	}
 	onMount(() => {
 		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [size, stepPart] = decodeURIComponent(location.hash.slice(HASH_KEY.length)).split('~');
+		const [size, stepPart] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
 		const [r, c] = (size ?? '').split('x').map(Number);
 		if (okSize(r, c)) {
 			rows = rowsIn = r;
@@ -84,18 +87,18 @@
 	{#snippet controls()}
 		<label class="cpv-field narrow">
 			<span>{text.rows}</span>
-			<input type="number" min="1" max={MAX_LARGE} bind:value={rowsIn} aria-invalid={inputError} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="number" min="1" max={MAX_LARGE} bind:value={rowsIn} aria-invalid={inputError} aria-describedby={inputError ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<label class="cpv-field narrow">
 			<span>{text.cols}</span>
-			<input type="number" min="1" max={MAX_LARGE} bind:value={colsIn} aria-invalid={inputError} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="number" min="1" max={MAX_LARGE} bind:value={colsIn} aria-invalid={inputError} aria-describedby={inputError ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={apply}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={example}>{labels.example}</button>
 		</div>
-		{#if inputError}<p class="cpv-error" role="alert">{labels.invalidInput}: {text.limit}</p>{/if}
+		{#if inputError}<FieldError id={`${uid}-error`}>{labels.invalidInput}: {text.limit}</FieldError>{/if}
 	{/snippet}
 
 	{#snippet visual(s: ProfileState)}
@@ -121,7 +124,7 @@
 		justify-items: start;
 		gap: 0.1rem;
 		padding: 0.5rem 0.9rem;
-		border-radius: 0.6rem;
+		border-radius: var(--cp-radius);
 		background: var(--cp-mark-done);
 		color: var(--cp-mark-done-text);
 		align-self: center;

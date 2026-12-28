@@ -3,12 +3,14 @@
 	 * The jump table of a functional graph and one k-th successor query (dp-table engine).
 	 * Input: next[1..n] (n <= 8, vertices 1..n), then "; x k" with k <= 15. MDX: <JumpTableViz client:visible lang="en" />.
 	 */
+	import FieldError from '../kit/FieldError.svelte';
 	import DpTable from '../engines/dp-table/DpTable.svelte';
 	import { playerLabels } from '../kit/labels';
 	import { collect, type Lang } from '../kit/types';
 	import { EXAMPLE_NEXT, EXAMPLE_QUERY, JUMPS_CODE, VIZ_MAX_K, fromList, jumpMessages, jumpSteps } from './functional-graphs';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 
 	const T = {
 		en: {
@@ -65,13 +67,13 @@
 	{#snippet controls()}
 		<label class="cpv-field grow">
 			<span>{labels.input} ({text.hint})</span>
-			<input type="text" bind:value={raw} aria-invalid={error} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={raw} aria-invalid={error} aria-describedby={error ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={() => apply()}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={() => apply(EXAMPLE)}>{labels.example}</button>
 		</div>
-		{#if error}<p class="cpv-error">{text.err}</p>{/if}
+		{#if error}<FieldError id={`${uid}-error`}>{text.err}</FieldError>{/if}
 	{/snippet}
 </DpTable>

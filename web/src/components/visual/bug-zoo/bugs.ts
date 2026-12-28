@@ -22,8 +22,6 @@ export interface Bug {
 	severity: Severity;
 	/** The verdicts it usually causes. */
 	verdicts: Verdict[];
-	/** Approximate number of topic pages whose Common Mistakes name this bug (both audits, 2026-12-03). */
-	auditPages: number;
 }
 
 export const BUG_IDS = [
@@ -62,7 +60,6 @@ export const BUGS: Record<BugId, Bug> = {
 		color: '#7cc36b',
 		severity: 3,
 		verdicts: ['WA'],
-		auditPages: 68,
 	},
 	'off-by-one': {
 		name: { en: 'Off-by-One Gremlin', vi: 'Quỷ Lùn Lệch Một' },
@@ -77,7 +74,6 @@ export const BUGS: Record<BugId, Bug> = {
 		color: '#3fb8aa',
 		severity: 3,
 		verdicts: ['WA', 'RE'],
-		auditPages: 45,
 	},
 	'stack-depth': {
 		name: { en: 'Recursion Kraken', vi: 'Thủy Quái Đệ Quy' },
@@ -92,7 +88,6 @@ export const BUGS: Record<BugId, Bug> = {
 		color: '#e0729a',
 		severity: 2,
 		verdicts: ['RE'],
-		auditPages: 16,
 	},
 	tie: {
 		name: { en: 'Equality Imp', vi: 'Tiểu Quỷ Dấu Bằng' },
@@ -107,7 +102,6 @@ export const BUGS: Record<BugId, Bug> = {
 		color: '#ef7d45',
 		severity: 2,
 		verdicts: ['WA', 'RE'],
-		auditPages: 17,
 	},
 	lazy: {
 		name: { en: 'Lazy Sloth', vi: 'Con Lười Quên Đẩy' },
@@ -122,7 +116,6 @@ export const BUGS: Record<BugId, Bug> = {
 		color: '#b08a66',
 		severity: 3,
 		verdicts: ['WA'],
-		auditPages: 7,
 	},
 	leftover: {
 		name: { en: 'Leftover Leech', vi: 'Con Đỉa Test Cũ' },
@@ -137,7 +130,6 @@ export const BUGS: Record<BugId, Bug> = {
 		color: '#8b6fd6',
 		severity: 2,
 		verdicts: ['WA'],
-		auditPages: 7,
 	},
 	'neg-mod': {
 		name: { en: 'Modulo Mimic', vi: 'Rương Ma Số Âm' },
@@ -152,7 +144,6 @@ export const BUGS: Record<BugId, Bug> = {
 		color: '#c98a3d',
 		severity: 2,
 		verdicts: ['WA'],
-		auditPages: 9,
 	},
 	'fake-prime': {
 		name: { en: 'Prime Impostor', vi: 'Kẻ Giả Danh Số Nguyên Tố' },
@@ -167,7 +158,6 @@ export const BUGS: Record<BugId, Bug> = {
 		color: '#5b8def',
 		severity: 3,
 		verdicts: ['WA'],
-		auditPages: 7,
 	},
 	float: {
 		name: { en: 'Float Fog', vi: 'Sương Mù Số Thực' },
@@ -182,7 +172,6 @@ export const BUGS: Record<BugId, Bug> = {
 		color: '#9fb4d6',
 		severity: 2,
 		verdicts: ['WA'],
-		auditPages: 8,
 	},
 	identity: {
 		name: { en: 'Phantom Zero', vi: 'Bóng Ma Số Không' },
@@ -197,7 +186,6 @@ export const BUGS: Record<BugId, Bug> = {
 		color: '#c9c3f0',
 		severity: 2,
 		verdicts: ['WA'],
-		auditPages: 10,
 	},
 	order: {
 		name: { en: 'Wrong-Way Worm', vi: 'Sâu Đi Ngược' },
@@ -212,7 +200,6 @@ export const BUGS: Record<BugId, Bug> = {
 		color: '#8fcb3e',
 		severity: 2,
 		verdicts: ['WA'],
-		auditPages: 10,
 	},
 	'max-heap': {
 		name: { en: 'Upside-Down Bat', vi: 'Dơi Lộn Ngược' },
@@ -227,7 +214,6 @@ export const BUGS: Record<BugId, Bug> = {
 		color: '#7a68b0',
 		severity: 2,
 		verdicts: ['WA', 'TLE'],
-		auditPages: 5,
 	},
 	'slow-io': {
 		name: { en: 'endl Snail', vi: 'Ốc Sên endl' },
@@ -242,7 +228,6 @@ export const BUGS: Record<BugId, Bug> = {
 		color: '#e5a63b',
 		severity: 1,
 		verdicts: ['TLE'],
-		auditPages: 3,
 	},
 	restart: {
 		name: { en: 'Restart Goldfish', vi: 'Cá Vàng Hay Quên' },
@@ -257,7 +242,6 @@ export const BUGS: Record<BugId, Bug> = {
 		color: '#ff9a3c',
 		severity: 1,
 		verdicts: ['TLE'],
-		auditPages: 3,
 	},
 	'one-way': {
 		name: { en: 'One-Way Arrow', vi: 'Mũi Tên Một Chiều' },
@@ -272,7 +256,6 @@ export const BUGS: Record<BugId, Bug> = {
 		color: '#f07167',
 		severity: 2,
 		verdicts: ['WA'],
-		auditPages: 4,
 	},
 	parent: {
 		name: { en: 'Boomerang', vi: 'Boomerang Quay Đầu' },
@@ -287,7 +270,6 @@ export const BUGS: Record<BugId, Bug> = {
 		color: '#c86dd7',
 		severity: 2,
 		verdicts: ['WA', 'TLE', 'RE'],
-		auditPages: 2,
 	},
 	uncapped: {
 		name: { en: 'Funhouse Mirror', vi: 'Gương Phóng Đại' },
@@ -302,7 +284,6 @@ export const BUGS: Record<BugId, Bug> = {
 		color: '#6cc4e8',
 		severity: 2,
 		verdicts: ['WA'],
-		auditPages: 2,
 	},
 };
 
@@ -315,9 +296,6 @@ export const SEVERITY_LABEL: Record<Severity, Record<Lang, string>> = {
 export function isBugId(id: string): id is BugId {
 	return (BUG_IDS as readonly string[]).includes(id);
 }
-
-/** Zoo order: most widespread first. */
-export const ZOO_ORDER: BugId[] = [...BUG_IDS].sort((a, b) => BUGS[b].auditPages - BUGS[a].auditPages || BUG_IDS.indexOf(a) - BUG_IDS.indexOf(b));
 
 /** Anchor id of a creature's card on the zoo page. */
 export const bugAnchor = (id: BugId) => `bug-${id}`;

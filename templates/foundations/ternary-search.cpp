@@ -1,6 +1,6 @@
 // Template: ternary search for the minimum of a unimodal function
 // Signal: f falls, then rises (or is convex), and you want its smallest value; the domain is huge.
-// Assumes (integer versions): inclusive value domain [lo, hi] (both ends are candidates); f is convex
+// Assumes: (integer versions) inclusive value domain [lo, hi] (both ends are candidates); f is convex
 //          (f(x+1) - f(x) never decreases) or strictly unimodal. Plateaus away from the minimum break it.
 // Exposes:
 //   ternary_min(lo, hi, f)        integer x in [lo, hi] with the smallest f(x); about 2 log_{3/2}(hi - lo) calls
@@ -8,8 +8,8 @@
 //                                 another point of a flat bottom); binary search on f(x) <= f(x + 1), 2 log2 calls
 //   ternary_min_real(lo, hi, f)   real x minimizing f on [lo, hi], fixed number of iterations
 //   golden_min_real(lo, hi, f)    the same with one new call of f per iteration (golden-section search)
-// For a maximum, pass the negated function (or flip every comparison).
-// Main trap: f is not unimodal, or the loop makes no progress (see the page).
+// Complexity: O(log(hi - lo)) calls of f for the integer versions, a fixed number for the real ones.
+// Main trap: f is not unimodal, or the loop makes no progress (see the page). For a maximum, pass the negated function.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/foundations/patterns/ternary-search/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/foundations/ternary-search/devuandhisbrother/

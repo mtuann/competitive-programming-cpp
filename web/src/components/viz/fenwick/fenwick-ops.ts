@@ -5,8 +5,6 @@
  * carries the `idx` pointer. Operations: `?r` prefix sum, `?l..r` range sum (two prefix walks), `i+d` / `i-d`
  * point add, `i=u` set (an add of u − a[i]). figures.ts picks steps for the page; the page's
  * figures and the interactive player use the same generator.
- *
- * The older bespoke FenwickViz.svelte (fenwick.ts) is kept as the GUIDE's reference implementation.
  */
 import template from '../../../../../templates/data-structures/fenwick-point-prefix.cpp?raw';
 import { apErrors } from '../engines/array-pointers/labels';

@@ -32,7 +32,8 @@ const trim = (s: string) => s.replace(/^\/+|\/+$/g, '');
 
 /** Removes fenced code blocks and inline code spans, so examples in docs are not counted. */
 export function stripCode(body: string): string {
-	return body.replace(/^(\s*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\1\2[^\n]*$/gm, '').replace(/`[^`\n]*`/g, '');
+	// [ \t]*, not \s*: \s also takes the blank line before a fence, and the match then runs on past the closing fence.
+	return body.replace(/^([ \t]*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\1\2[^\n]*$/gm, '').replace(/`[^`\n]*`/g, '');
 }
 
 /** Bug ids used by BugBadge in one page body, in first-use order. Unknown ids are returned in `unknown`. */
@@ -49,6 +50,11 @@ export function badgesIn(body: string): { bugs: BugId[]; unknown: string[] } {
 }
 
 const skipped = (route: string) => route === 'docs/bug-zoo' || route.startsWith('docs/authoring/');
+
+/** Zoo order: the creature seen on most pages first; ties keep the order of BUG_IDS. */
+export function zooOrder(spots: Record<BugId, Spot[]>): BugId[] {
+	return [...BUG_IDS].sort((a, b) => spots[b].length - spots[a].length || BUG_IDS.indexOf(a) - BUG_IDS.indexOf(b));
+}
 
 /** Every creature -> the pages where it is spotted, for the zoo page in `lang`. */
 export function spotsByBug(pages: PageSource[], lang: Lang, base: string): Record<BugId, Spot[]> {

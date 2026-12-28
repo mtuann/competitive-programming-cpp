@@ -46,8 +46,8 @@ export const playerLabels = {
 		copied: 'Đã sao chép link',
 		input: 'Dữ liệu',
 		invalidInput: 'Dữ liệu không hợp lệ',
-		visualizer: 'Minh hoạ',
-		roleDescription: 'minh hoạ thuật toán',
+		visualizer: 'Minh họa',
+		roleDescription: 'minh họa thuật toán',
 		noScript: 'Bật JavaScript để xem ví dụ này từng bước.',
 	},
 } satisfies Record<Lang, Record<string, string>>;
@@ -57,5 +57,5 @@ export type PlayerLabels = (typeof playerLabels)['en'];
 /** Texts of kit/Panels.svelte. */
 export const panelLabels = {
 	en: { empty: 'empty', pqHint: 'smallest key first', front: 'front', top: 'top' },
-	vi: { empty: 'rỗng', pqHint: 'khoá nhỏ nhất đứng đầu', front: 'đầu', top: 'đỉnh' },
+	vi: { empty: 'rỗng', pqHint: 'khóa nhỏ nhất đứng đầu', front: 'đầu', top: 'đỉnh' },
 } satisfies Record<Lang, Record<string, string>>;

@@ -4,8 +4,8 @@
 // Assumes: 0-based vector a of size n >= 1, 0-based rank k with 0 <= k < n. T has operator<. a is reordered.
 // Exposes:
 //   median_of_medians(a, k)   returns the k-th smallest; afterwards a[0..k) <= a[k] <= a(k..n)
-// Cost: O(n) time in the worst case (T(n) <= T(n/5) + T(7n/10 + 6) + O(n)), O(log n) recursion depth,
-//       no extra arrays (the group medians are moved to the front of the range).
+// Complexity: O(n) time in the worst case (T(n) <= T(n/5) + T(7n/10 + 6) + O(n)), O(log n) recursion depth,
+//             no extra arrays (the group medians are moved to the front of the range).
 // Main trap: groups of 3 give T(n/3) + T(2n/3) + O(n) = O(n log n); groups of 5 (or 7) are the linear ones.
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/foundations/selection-median-finding/

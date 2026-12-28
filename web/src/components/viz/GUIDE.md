@@ -1,8 +1,9 @@
 # Visualizer design guide
 
 Every interactive visualizer on the site follows the same model, look, and behavior, so a student who
-has used one already knows how to use the next. The Fenwick tree visualizer (`fenwick/`) is the reference
-implementation: read it before starting a new one.
+has used one already knows how to use the next. Two to read before starting a new one: `fenwick/`
+(`FenwickOpsViz.svelte` + `fenwick-ops.ts`: an engine demo, played by `DemoPlayer`) and `recursion-backtracking/`
+(`QueensTreeViz.svelte` + `queens-tree.ts`: own controls around an engine, played by `StepPlayer`).
 
 ## Goals
 
@@ -71,11 +72,11 @@ One player shell for every engine (and for new bespoke visualizers):
 
 | File | What |
 | --- | --- |
-| `StepPlayer.svelte` | `kit/Player` + locale, share link restored on mount, copy-link button (in the transport row). Props: `steps`, `code`, `messages` (both locales), `lang`, `hashKey`, `hashInput` (string, or parts), `onhashinput(input, parts)`, `initialIndex`, `visual` snippet, `controls` snippet, `readonly`, `onindex` |
+| `StepPlayer.svelte` | `kit/Player` + locale, share link restored on mount and on `hashchange`, copy-link button (in the transport row). Props: `steps`, `code`, `messages` (both locales), `lang`, `hashKey`, `hashInput` (string, or parts), `onhashinput(input, parts)`, `initialIndex`, `visual` snippet, `controls` snippet, `readonly`, `onindex` |
 | `DemoPlayer.svelte` | StepPlayer + a field-based input editor for an `EngineDemo` (one text box per field, Run / Random / Example, validation errors); `extraControls` snippet, `readonly` |
 | `Figure.svelte` | the static frame (border, drawing, optional legend, caption); no `client:` |
 | `DemoFigure.svelte` | Figure for one step of an `EngineDemo` |
-| `hash.ts` | share links `#<key>=<input>~<step>`; parts joined by `~` (`#<id>=<f1>~<f2>~<step>`) |
+| `hash.ts` | share links `#<key>=<input>~<step>`; parts joined by `~` (`#<id>=<f1>~<f2>~<step>`); `decodeText` (never throws) and `shareUrl` for a player that is not a StepPlayer yet |
 | `code.ts` | `extractBlock(template, start)` (to the matching brace) or `(template, start, end, inclusive?)`, `lineOf`, `lineFinder`, `lineTable`, `dedent`, `missingMessages` |
 | `rng.ts` | `seeded(seed)` (the one PRNG), `randInt` |
 | `figure.ts` | `pickStep(steps, at)` (`at`: index, negative from the end, or `'last'`; type `StepAt`), `stepCaption`, `legendFor`, `normaliseLegend` |
@@ -129,14 +130,15 @@ Imports use relative paths (`../kit/...`) or the `~/` alias. Templates are impor
 - `labels = playerLabels[lang]` gives shared button texts (`random`, `example`, `apply`, `share`, `copied`,
   `input`, `invalidInput`). Put visualizer-specific UI text in a local `{ en, vi }` object.
 - Controls use the global classes from `src/styles/theme.css`: `cpv-field` (with `narrow` / `grow`),
-  `cpv-buttons`, `cpv-error`. Do not restyle them locally.
+  `cpv-buttons`. Do not restyle them locally.
 - Layout of the visual: wrap several primitives in `<div class="cpv-stack">` (vertical) or
   `<div class="cpv-row">` (side by side, wraps on phones).
 - Shareable link: use `kit/stepper/StepPlayer.svelte` (`hashKey`, `hashInput`, `onhashinput`) instead of
   writing hash code; validate everything read from the hash.
 - Input limits: keep inputs small enough to read (arrays ≤ 16, graphs ≤ 10 nodes, trees ≤ 15 nodes,
   strings ≤ 16 chars with a text ≤ 20 for pattern demos (strings engine; give wide rows `minScale`),
-  matrices ≤ 5×6, DP tables ≤ 7×8). Reject bad input with `cpv-error` + `aria-invalid`, never throw.
+  matrices ≤ 5×6, DP tables ≤ 7×8). Reject bad input, never throw: `aria-invalid` on the field and
+  `kit/FieldError.svelte` for the message (a screen reader says it), joined by `aria-describedby`; the file's header shows how.
 
 ## Drawing: kit primitives first
 

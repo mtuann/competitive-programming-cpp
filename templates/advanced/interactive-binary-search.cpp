@@ -1,15 +1,15 @@
-// Interactive problems: a query helper that flushes and stops on the judge's -1, an answer helper, and
-// binary search on a monotone predicate whose values come from the judge.
-// The judge is another program: it reads what you print and prints replies you must read. Output is buffered,
-// so every query must be flushed (endl or cout.flush()) before you wait for the reply, or both programs wait
-// forever (Idleness limit exceeded). Reading cin flushes cout only while cin is tied to cout: the usual fast-IO
-// line cin.tie(nullptr) removes that, so with it a query ending in '\n' is never sent. In many problems a reply of -1 means your last query was invalid or over the budget (some judges give plain Wrong Answer instead): exit at
-// once, or the judge's next line is read as data and the verdict becomes a misleading Wrong Answer.
+// Template: interactive problems: a query helper that flushes and stops on the judge's -1, an answer helper,
+//           and binary search on a monotone predicate whose values come from the judge.
+// Signal: "this is an interactive problem", "print ? ..., then read the reply", at most Q queries.
 // Assumes: positions are the judge's 1-based inclusive ones, used as the protocol states them; first_true uses the Binary Search idiom: l bad, r good, answer in (l, r]; for positions 1..n call first_true(0, n, pred) (0 is a virtual bad).
-// Usage:
-//   long long s = ask(l, r);                                    // prints "? l r", flushes, reads the reply
-//   int x = first_true(l, r, [&](int m) { return ...; });       // <= ceil(log2(r - l)) predicate calls
-//   answer(x);                                                  // prints "! x", flushes
+// Exposes: ask(l, r) prints "? l r", flushes, reads the reply; answer(x) prints "! x", flushes;
+//          first_true(l, r, [&](int m) { return ...; }) -> the first good position.
+// Complexity: at most ceil(log2(r - l)) predicate calls in first_true.
+// Main trap: a missing flush. Output is buffered, so every query must be flushed (endl or cout.flush()) before you wait for the reply, or both programs wait forever (Idleness limit exceeded). Reading cin flushes cout only while cin is tied to cout: the usual fast-IO
+//            line cin.tie(nullptr) removes that, so with it a query ending in '\n' is never sent. In many problems a reply of -1 means your last query was invalid or over the budget (some judges give plain Wrong Answer instead): exit at
+//            once, or the judge's next line is read as data and the verdict becomes a misleading Wrong Answer.
+// Links:
+//   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/advanced/interactive-problems/
 // main solves Codeforces 1520F1 "Guess the K-th Zero (Easy version)".
 
 #include <cstdlib>

@@ -5,8 +5,8 @@
 // Exposes:
 //   sort_count_inversions(a)   sorts a stably, returns the number of inversions as long long
 //                              (up to n(n-1)/2: 1.25e11 at n = 5e5, so never int)
-// Cost: O(n log n) time (at most n * ceil(log2 n) comparisons), O(n) extra memory (one buffer),
-//       recursion depth ceil(log2 n).
+// Complexity: O(n log n) time (at most n * ceil(log2 n) comparisons), O(n) extra memory (one buffer),
+//             recursion depth ceil(log2 n).
 // Main trap: on a tie take the LEFT element first (!(a[j] < a[i])): equal values are not inversions,
 //            and taking the right one first both counts them and breaks stability.
 // Links:

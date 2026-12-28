@@ -1,6 +1,7 @@
 /**
  * Line parser for web/src/i18n/glossary.yml (flat `english: vietnamese` lines grouped by `# section` comments),
- * used by Terminology.astro. No YAML library: the file is one mapping, and the parser only needs the first ": ".
+ * and `foldText`, the accent-free search text of the filter boxes. The glossary page has its own parser
+ * (glossary/glossary.ts). No YAML library: the file is one mapping, and the parser only needs the first ": ".
  *
  * - The header comment block (comment lines before the first blank line) is skipped.
  * - A `# ...` line starts a section; its title drops a trailing "(Level 4, wave 4a)"-style provenance note and is

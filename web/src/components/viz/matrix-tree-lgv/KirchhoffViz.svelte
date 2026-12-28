@@ -1,5 +1,6 @@
 <script lang="ts">
 	/** Interactive matrix-tree theorem (templates/math/matrix-tree.cpp): Laplacian, delete vertex 1, determinant. Use with client:visible. */
+	import FieldError from '../kit/FieldError.svelte';
 	import Player from '../kit/Player.svelte';
 	import Matrix from '../kit/Matrix.svelte';
 	import GraphView from '../kit/GraphView.svelte';
@@ -31,6 +32,7 @@
 	} from './kirchhoff';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const text = $derived(
@@ -133,14 +135,14 @@
 		</label>
 		<label class="cpv-field grow">
 			<span>{labels.input} ({text.edges})</span>
-			<input type="text" bind:value={edgesText} aria-invalid={inputError} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={edgesText} aria-invalid={inputError} aria-describedby={inputError ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={apply}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={example}>{labels.example}</button>
 		</div>
-		{#if inputError}<p class="cpv-error" role="alert">{ERROR[lang]}</p>{/if}
+		{#if inputError}<FieldError id={`${uid}-error`}>{ERROR[lang]}</FieldError>{/if}
 	{/snippet}
 
 	{#snippet visual(s: KState)}
@@ -148,7 +150,7 @@
 		<div class="cpv-stack">
 			<div class="cpv-row">
 				<div class="graph">
-					<GraphView nodes={g.nodes} edges={g.edges} width={240} height={200} radius={16} autoBend />
+					<GraphView nodes={g.nodes} edges={g.edges} width={240} height={200} radius={16} autoBend label={lang === 'vi' ? 'Đồ thị' : 'Graph'} />
 				</div>
 				<div class="matrix">
 					<Matrix

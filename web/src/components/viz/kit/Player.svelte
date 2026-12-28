@@ -345,7 +345,6 @@
 		background: var(--cp-viz-bg);
 		box-shadow: 0 -1px 0 var(--cp-viz-border);
 	}
-	/* Present mode: stay above the fixed slide control bar (bottom right, about 3rem tall). */
 	.transport button {
 		min-width: 2.4rem;
 		height: 2.2rem;

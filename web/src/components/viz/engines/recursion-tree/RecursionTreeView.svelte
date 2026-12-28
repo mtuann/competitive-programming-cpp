@@ -54,7 +54,7 @@
 <div class="rt-wrap"><div class="rt" class:with-stack={!hideStack}>
 	<div class="tree">
 		{#if s.nodes.length}
-			<TreeView nodes={treeNodes} {nodeWidth} />
+			<TreeView nodes={treeNodes} {nodeWidth} label={text.tree} />
 		{/if}
 	</div>
 	{#if !hideStack}

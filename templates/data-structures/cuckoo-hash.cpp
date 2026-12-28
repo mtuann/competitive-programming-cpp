@@ -1,5 +1,5 @@
 // Template: cuckoo hash map (two tables, two hash functions, worst-case O(1) lookup)
-// Use when lookups must cost at most two probes (static or read-heavy dictionaries), or to study cuckoo hashing;
+// Signal: lookups must cost at most two probes (static or read-heavy dictionaries), or you study cuckoo hashing;
 // for ordinary contest use, unordered_map with SplitMixHash is shorter.
 // Assumes: 64-bit integer keys; two tables of m slots each, slot index = splitmix64(key ^ seed_t) mod m
 //          (0-based); at most 4m/5 keys in 2m slots (load <= 0.4), else the tables double.

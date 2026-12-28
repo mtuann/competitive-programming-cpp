@@ -1,6 +1,6 @@
 // Template: sort records by several keys with an explicit tie rule; sort indices (argsort).
-// Use when: the solution needs one canonical order (by end time, by value, by key then tie-break),
-//           or the output needs original positions after sorting.
+// Signal: the solution needs one canonical order (by end time, by value, by key then tie-break),
+//         or the output needs original positions after sorting.
 // Assumes: the comparator is a strict weak ordering (it answers "must lhs come strictly before rhs?").
 // Exposes: Item + item_before, sorted_order(a), is_strict_weak_ordering(v, cmp) (debug helper).
 // Complexity: O(n log n) comparisons for a sort; the debug check is O(n^3), small n only.

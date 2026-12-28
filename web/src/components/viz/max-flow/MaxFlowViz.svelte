@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import FieldError from '../kit/FieldError.svelte';
 	import Player from '../kit/Player.svelte';
 	import GraphView from '../kit/GraphView.svelte';
 	import Legend from '../kit/Legend.svelte';
@@ -9,8 +10,10 @@
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/graphs/dinic.cpp?raw';
 	import { EXAMPLE, TEMPLATE_EXAMPLE, dinic, extractCode, formatNetwork, messages, parseNetwork, randomNetwork, type FlowState, type Network } from './max-flow';
+	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const text = $derived(
@@ -76,7 +79,7 @@
 		return `${HASH_KEY}${encodeURIComponent(formatNetwork(net).replaceAll(', ', '.'))}~${index}`;
 	}
 	async function share() {
-		const url = `${location.origin}${location.pathname}${encode(currentIndex)}`;
+		const url = shareUrl(encode(currentIndex));
 		history.replaceState(null, '', url);
 		try {
 			await navigator.clipboard.writeText(url);
@@ -88,7 +91,7 @@
 	}
 	onMount(() => {
 		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [netPart, stepPart] = decodeURIComponent(location.hash.slice(HASH_KEY.length)).split('~');
+		const [netPart, stepPart] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
 		if (!load((netPart ?? '').replaceAll('.', ', '))) {
 			inputError = false;
 			return;
@@ -179,7 +182,7 @@
 	{#snippet controls()}
 		<label class="cpv-field grow">
 			<span>{labels.input} ({text.hint})</span>
-			<input type="text" bind:value={netText} aria-invalid={inputError} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={netText} aria-invalid={inputError} aria-describedby={inputError ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={apply}>{labels.apply}</button>
@@ -188,7 +191,7 @@
 			<button type="button" onclick={templateExample}>{text.templateExample}</button>
 			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
-		{#if inputError}<p class="cpv-error" role="alert">{ERROR[lang]}</p>{/if}
+		{#if inputError}<FieldError id={`${uid}-error`}>{ERROR[lang]}</FieldError>{/if}
 	{/snippet}
 
 	{#snippet visual(s: FlowState)}

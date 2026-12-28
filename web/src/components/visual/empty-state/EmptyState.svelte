@@ -207,7 +207,7 @@
 		margin-top: 0.35rem;
 		padding: 0.3rem 0.85rem;
 		border: 1px solid var(--sl-color-accent);
-		border-radius: 999px;
+		border-radius: var(--cp-pill);
 		background: var(--sl-color-accent-low);
 		color: var(--sl-color-white);
 		font: inherit;

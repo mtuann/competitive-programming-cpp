@@ -9,7 +9,7 @@
 // Exposes: struct ParallelCost {work, span};
 //          blelloch_exclusive_scan(a, op, id, cost = nullptr);
 //          hillis_steele_inclusive_scan(a, op, cost = nullptr).
-// Complexity (EREW / CREW PRAM rounds; m = n rounded up to a power of two, L = log2 m):
+// Complexity: (EREW / CREW PRAM rounds; m = n rounded up to a power of two, L = log2 m):
 //   Blelloch: work 2(m - 1) applications of op, span 2L + 1 rounds (L up, 1 reset, L down), EREW;
 //   Hillis-Steele: work sum over rounds of (n - d), d = 1, 2, 4, ... < n, i.e. Theta(n log n);
 //                  span ceil(log2 n) rounds, CREW (a[j] is read by processors j and j + d).

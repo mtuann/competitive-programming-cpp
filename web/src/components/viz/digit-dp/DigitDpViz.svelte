@@ -1,13 +1,16 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import FieldError from '../kit/FieldError.svelte';
 	import Player from '../kit/Player.svelte';
 	import DigitDpView from './DigitDpView.svelte';
 	import { playerLabels } from '../kit/labels';
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/dp/digit-dp-skeleton.cpp?raw';
 	import { digitDp, EXAMPLE_BOUND, EXAMPLE_RULE, extractCode, messages, type DigitDpState, type Rule } from './digit-dp';
+	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const T = {
@@ -50,7 +53,7 @@
 		inputError = false;
 	}
 	async function share() {
-		const url = `${location.origin}${location.pathname}${HASH_KEY}${rule}.${bound}~${currentIndex}`;
+		const url = shareUrl(`${HASH_KEY}${rule}.${bound}~${currentIndex}`);
 		history.replaceState(null, '', url);
 		try {
 			await navigator.clipboard.writeText(url);
@@ -62,7 +65,7 @@
 	}
 	onMount(() => {
 		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [head, stepPart] = decodeURIComponent(location.hash.slice(HASH_KEY.length)).split('~');
+		const [head, stepPart] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
 		const [r, b] = (head ?? '').split('.');
 		if (r === 'adj' || r === 'all') rule = r;
 		if (b && valid(b)) {
@@ -90,6 +93,7 @@
 				inputmode="numeric"
 				bind:value={boundText}
 				aria-invalid={inputError}
+				aria-describedby={inputError ? `${uid}-error` : undefined}
 				onkeydown={(e) => e.key === 'Enter' && apply()}
 			/>
 		</label>
@@ -99,7 +103,7 @@
 			<button type="button" onclick={example}>{labels.example}</button>
 			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
-		{#if inputError}<p class="cpv-error">{labels.invalidInput}: 1 – 9999</p>{/if}
+		{#if inputError}<FieldError id={`${uid}-error`}>{labels.invalidInput}: 1 – 9999</FieldError>{/if}
 	{/snippet}
 
 	{#snippet visual(s: DigitDpState)}

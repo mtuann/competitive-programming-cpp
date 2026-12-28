@@ -1,10 +1,10 @@
 /**
  * Model of the "greedy with regret" section of Heaps And Ordered Sets: `min_nonadjacent` of
- * templates/data-structures/regret-nonadjacent.cpp on the array-pointers engine. The original items stay in one row
+ * templates/greedy/regret-nonadjacent.cpp on the array-pointers engine. The original items stay in one row
  * (chosen ones green); the second row shows every live node of the linked list at the middle of the span of items it
  * stands for, with a bracket over that span; the heap is a chip panel. Also the plain numbers of the section.
  */
-import template from '../../../../../templates/data-structures/regret-nonadjacent.cpp?raw';
+import template from '../../../../../templates/greedy/regret-nonadjacent.cpp?raw';
 import type { Mark } from '../kit/marks';
 import type { Lang, Messages, Step } from '../kit/types';
 import { extractBlock, lineTable, parseIntList, randInt, type EngineDemo } from '../kit/stepper/demo';

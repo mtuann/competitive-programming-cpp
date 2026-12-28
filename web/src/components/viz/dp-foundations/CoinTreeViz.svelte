@@ -1,11 +1,13 @@
 <script lang="ts">
 	/** best(x) of templates/dp/min-coins.cpp on the recursion-tree engine, with the memo switched on or off. */
+	import FieldError from '../kit/FieldError.svelte';
 	import RecursionTree from '../engines/recursion-tree/RecursionTree.svelte';
 	import { playerLabels } from '../kit/labels';
 	import { collect, type Lang } from '../kit/types';
 	import { coinTree, EXAMPLE, MEMO_CODE, NAIVE_CODE, naiveTreeSize, parseCoins, treeLegend, treeMessages } from './min-coins';
 
 	let { lang = 'en', memo: memoStart = false }: { lang?: Lang; memo?: boolean } = $props();
+	const uid = $props.id();
 	const labels = $derived(playerLabels[lang]);
 	const MAX_NODES = 40;
 	const T = {
@@ -48,11 +50,11 @@
 	{#snippet controls()}
 		<label class="cpv-field grow">
 			<span>{text.coins}</span>
-			<input type="text" bind:value={rawC} aria-invalid={!!error} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={rawC} aria-invalid={!!error} aria-describedby={error ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<label class="cpv-field narrow">
 			<span>{text.x}</span>
-			<input type="text" bind:value={rawX} aria-invalid={!!error} inputmode="numeric" onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={rawX} aria-invalid={!!error} aria-describedby={error ? `${uid}-error` : undefined} inputmode="numeric" onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<label class="cpv-field">
 			<span>{text.memo}</span>
@@ -65,6 +67,6 @@
 			<button type="button" onclick={() => apply()}>{labels.apply}</button>
 			<button type="button" onclick={() => apply(EXAMPLE.coins.join(' '), String(EXAMPLE.X))}>{labels.example}</button>
 		</div>
-		{#if error}<p class="cpv-error" role="alert">{error}</p>{/if}
+		{#if error}<FieldError id={`${uid}-error`}>{error}</FieldError>{/if}
 	{/snippet}
 </RecursionTree>

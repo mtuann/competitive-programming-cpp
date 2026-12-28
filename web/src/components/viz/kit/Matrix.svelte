@@ -31,6 +31,8 @@
 		/** Mark for a whole column (row and cell marks win). */
 		colMarks?: Record<number, Mark | undefined>;
 		title?: string;
+		/** What a screen reader says when there is no title (default: the caption, else the column headers). */
+		label?: string;
 		cellWidth?: number;
 		cellHeight?: number;
 		/** Draw a vertical separator before this column (e.g. the augmented "| rhs" column). */
@@ -43,7 +45,7 @@
 		caption?: string;
 	}
 
-	let { rows, rowHeaders, colHeaders, marks = {}, rowMarks = {}, colMarks = {}, title, cellWidth, cellHeight = 34, separatorBefore, overlay, minScale, caption }: Props = $props();
+	let { rows, rowHeaders, colHeaders, marks = {}, rowMarks = {}, colMarks = {}, title, label, cellWidth, cellHeight = 34, separatorBefore, overlay, minScale, caption }: Props = $props();
 
 	const GAP = 4;
 	const cols = $derived(Math.max(0, ...rows.map((r) => r.length)));
@@ -64,7 +66,7 @@
 
 {#snippet drawing()}
 
-<svg class="cpv-svg" viewBox={`0 0 ${viewW} ${height}`} style={svgStyle} role="img" aria-label={title ?? 'table'}>
+<svg class="cpv-svg" viewBox={`0 0 ${viewW} ${height}`} style={svgStyle} role="img" aria-label={title ?? label ?? caption ?? (colHeaders ?? rowHeaders ?? []).join(', ')}>
 	{#if title}<text class="cpv-title" x="1" y="12">{title}</text>{/if}
 	{#if colHeaders}
 		{#each colHeaders as h, c (c)}

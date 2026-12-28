@@ -1,7 +1,7 @@
 <script lang="ts" generics="S">
 	/**
 	 * The one step-player shell of the visualizer engines: kit/Player plus locale lookup, the share link
-	 * (`#<hashKey>=<input>~<step>`, see hash.ts) restored on mount, and the copy-link button.
+	 * (`#<hashKey>=<input>~<step>`, see hash.ts) restored on mount and on `hashchange`, and the copy-link button.
 	 * Engines that build their own controls use this directly; field-based demos use DemoPlayer.svelte.
 	 */
 	import type { Snippet } from 'svelte';
@@ -10,7 +10,7 @@
 	import { playerLabels } from '../labels';
 	import type { Lang, Messages, Step } from '../types';
 	import { clampIndex } from './code';
-	import { decodeHash, encodeHash } from './hash';
+	import { decodeHash, encodeHash, shareUrl } from './hash';
 
 	interface Props {
 		steps: Step<S>[];
@@ -41,7 +41,7 @@
 	let playerKey = $state(0);
 	let current = 0;
 
-	onMount(() => {
+	function restore() {
 		if (!hashKey) return;
 		const parsed = decodeHash(location.hash, hashKey);
 		if (!parsed) return;
@@ -51,11 +51,19 @@
 			restoredStart = clampIndex(parsed.step, steps.length);
 			playerKey += 1;
 		});
+	}
+
+	// On load, and when a link to another example of this page is opened or pasted while the page is open.
+	// share() uses replaceState, which fires no hashchange.
+	onMount(() => {
+		restore();
+		addEventListener('hashchange', restore);
+		return () => removeEventListener('hashchange', restore);
 	});
 
 	async function share(): Promise<boolean> {
 		if (!hashKey) return false;
-		const url = `${location.origin}${location.pathname}${location.search}${encodeHash(hashKey, hashInput, current)}`;
+		const url = shareUrl(encodeHash(hashKey, hashInput, current));
 		history.replaceState(null, '', url);
 		try {
 			await navigator.clipboard.writeText(url);

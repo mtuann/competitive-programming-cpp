@@ -4,11 +4,11 @@
 // Assumes: the subproblem size is floor(n * num / den) with num < den (n / b is num = 1, den = b);
 //          T(n) = 1 for n <= 1. Sizes up to about 2^60 / num.
 // Exposes:
-//   Recurrence{a, num, den, f}.T(n)     exact value of the recurrence (long double), memoized:
-//                                       only O(log n) distinct sizes appear, so it is instant
+//   Recurrence{a, num, den, f}.T(n)     value of the recurrence (long double), memoized
 //   growth_ratio(rec, g, n)             T(n) / g(n); it settles to a constant exactly when T = Theta(g)
 //   merge_sort_moves(v, buf, l, r)      a real merge sort that counts element moves (one per level per
 //                                       element), to compare the code with its recurrence
+// Complexity: T(n) meets only O(log n) distinct sizes, so it is instant; merge_sort_moves is O(n log n).
 // Main trap: a ratio that keeps growing (or shrinking) by a constant factor per doubling means the guess
 //            is off by a polynomial factor; one that drifts slowly means a missing log factor.
 // Links:

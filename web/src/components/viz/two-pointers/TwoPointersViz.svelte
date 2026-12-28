@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import FieldError from '../kit/FieldError.svelte';
 	import Player from '../kit/Player.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
 	import Legend from '../kit/Legend.svelte';
@@ -8,8 +9,10 @@
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/foundations/two-pointers-variable-window.cpp?raw';
 	import { EXAMPLE_LIMIT, EXAMPLE_VALUES, extractLoop, messages, slidingWindow, type TwoPointersState } from './two-pointers';
+	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	const text = $derived(
@@ -87,7 +90,7 @@
 		return `${HASH_KEY}${limit}~${values.join('.')}~${index}`;
 	}
 	async function share() {
-		const url = `${location.origin}${location.pathname}${encode(currentIndex)}`;
+		const url = shareUrl(encode(currentIndex));
 		history.replaceState(null, '', url);
 		try {
 			await navigator.clipboard.writeText(url);
@@ -100,7 +103,7 @@
 
 	onMount(() => {
 		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [limitPart, valuePart, stepPart] = decodeURIComponent(location.hash.slice(HASH_KEY.length)).split('~');
+		const [limitPart, valuePart, stepPart] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
 		const parsed = parse(valuePart ?? '');
 		if (parsed) {
 			values = parsed;
@@ -157,6 +160,7 @@
 				type="text"
 				bind:value={valuesText}
 				aria-invalid={inputError}
+				aria-describedby={inputError ? `${uid}-error` : undefined}
 				onkeydown={(e) => e.key === 'Enter' && applyValues()}
 			/>
 		</label>
@@ -166,7 +170,7 @@
 			<button type="button" onclick={example}>{labels.example}</button>
 			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
-		{#if inputError}<p class="cpv-error">{text.invalid}</p>{/if}
+		{#if inputError}<FieldError id={`${uid}-error`}>{text.invalid}</FieldError>{/if}
 	{/snippet}
 
 	{#snippet visual(s: TwoPointersState)}

@@ -3,6 +3,7 @@
 	 * pairing engine: interactive player. A page wraps it once per algorithm (functions cannot cross client:):
 	 *   <PairingViz def={kuhnDef} {lang} />   inside a tiny KuhnViz.svelte, hydrated with client:visible.
 	 */
+	import FieldError from '../../kit/FieldError.svelte';
 	import StepPlayer from '../../kit/stepper/StepPlayer.svelte';
 	import { playerLabels } from '../../kit/labels';
 	import { collect, type Lang } from '../../kit/types';
@@ -10,6 +11,7 @@
 	import { tr, type LText, type PairingDef, type PairState } from './types';
 
 	let { def, lang = 'en' }: { def: PairingDef<I>; lang?: Lang } = $props();
+	const uid = $props.id();
 
 	const labels = $derived(playerLabels[lang]);
 	// svelte-ignore state_referenced_locally
@@ -58,14 +60,14 @@
 	{#snippet controls()}
 		<label class="cpv-field grow">
 			<span>{tr(def.inputLabel, lang)}</span>
-			<input type="text" bind:value={text} aria-invalid={error !== null} spellcheck="false" autocomplete="off" onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={text} aria-invalid={error !== null} aria-describedby={error !== null ? `${uid}-error` : undefined} spellcheck="false" autocomplete="off" onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<div class="cpv-buttons">
 			<button type="button" onclick={apply}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={example}>{labels.example}</button>
 		</div>
-		{#if error}<p class="cpv-error" role="alert">{tr(error, lang)}</p>{/if}
+		{#if error}<FieldError id={`${uid}-error`}>{tr(error, lang)}</FieldError>{/if}
 	{/snippet}
 
 	{#snippet visual(s: PairState)}

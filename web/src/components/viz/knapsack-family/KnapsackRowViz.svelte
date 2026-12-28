@@ -1,11 +1,13 @@
 <script lang="ts">
 	/** 1D knapsack (dp-table engine) running knapsack_01 / knapsack_unbounded of templates/dp/knapsack-01.cpp. */
+	import FieldError from '../kit/FieldError.svelte';
 	import DpTable from '../engines/dp-table/DpTable.svelte';
 	import { playerLabels } from '../kit/labels';
 	import { collect, type Lang } from '../kit/types';
 	import { CODE, EXAMPLE, parseItems, row1dSteps, rowLegend, rowMessages, type Items, type Mode } from './knapsack';
 
 	let { lang = 'en', mode: startMode = 'down' }: { lang?: Lang; mode?: Mode } = $props();
+	const uid = $props.id();
 	const labels = $derived(playerLabels[lang]);
 	const T = {
 		en: {
@@ -66,11 +68,11 @@
 	{#snippet controls()}
 		<label class="cpv-field grow">
 			<span>{text.items}</span>
-			<input type="text" bind:value={rawI} aria-invalid={error} onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={rawI} aria-invalid={error} aria-describedby={error ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<label class="cpv-field narrow">
 			<span>{text.W}</span>
-			<input type="text" bind:value={rawW} aria-invalid={error} inputmode="numeric" onkeydown={(e) => e.key === 'Enter' && apply()} />
+			<input type="text" bind:value={rawW} aria-invalid={error} aria-describedby={error ? `${uid}-error` : undefined} inputmode="numeric" onkeydown={(e) => e.key === 'Enter' && apply()} />
 		</label>
 		<label class="cpv-field grow">
 			<span>{text.mode}</span>
@@ -85,6 +87,6 @@
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={() => apply(show(EXAMPLE), String(EXAMPLE.W))}>{labels.example}</button>
 		</div>
-		{#if error}<p class="cpv-error" role="alert">{text.err}</p>{/if}
+		{#if error}<FieldError id={`${uid}-error`}>{text.err}</FieldError>{/if}
 	{/snippet}
 </DpTable>
