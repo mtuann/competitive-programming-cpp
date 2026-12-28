@@ -1,16 +1,14 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import FieldError from '../kit/FieldError.svelte';
-	import Player from '../kit/Player.svelte';
 	import GraphView from '../kit/GraphView.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
 	import Legend from '../kit/Legend.svelte';
+	import StepPlayer from '../kit/stepper/StepPlayer.svelte';
 	import { playerLabels } from '../kit/labels';
 	import type { Mark } from '../kit/marks';
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/strings/eertree.cpp?raw';
 	import { EXAMPLE_STRING, extractCode, messages, parseInput, run, type EerState } from './eertree';
-	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
 	const uid = $props.id();
@@ -44,7 +42,6 @@
 	};
 	const text = $derived(ui[lang]);
 	const code = extractCode(template);
-	const HASH_KEY = '#eertree=';
 
 	let word = $state(EXAMPLE_STRING);
 	let wordInput = $state(EXAMPLE_STRING);
@@ -53,9 +50,6 @@
 		vi: 'Xâu phải có 1 đến 10 chữ a–z, ví dụ abaabab.',
 	};
 	let inputError = $state(false);
-	let startIndex = $state(0);
-	let currentIndex = 0;
-	let copied = $state(false);
 	const VIEWS = ['both', 'next', 'link'] as const;
 	let view = $state<(typeof VIEWS)[number]>('both');
 
@@ -129,26 +123,13 @@
 		wordInput = word;
 		inputError = false;
 	}
-	async function share() {
-		const url = shareUrl(`${HASH_KEY}${word}~${currentIndex}`);
-		history.replaceState(null, '', url);
-		try {
-			await navigator.clipboard.writeText(url);
-			copied = true;
-			setTimeout(() => (copied = false), 1500);
-		} catch {
-			/* clipboard may be unavailable; the URL bar still has the link */
-		}
-	}
-	onMount(() => {
-		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [w, k] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
-		const parsed = parseInput(w ?? '');
+	function restore(link: string) {
+		const parsed = parseInput(link);
 		if (!parsed) return;
 		word = parsed;
 		wordInput = parsed;
-		startIndex = Math.max(0, Number(k) || 0);
-	});
+		inputError = false;
+	}
 
 	function nodeMark(s: EerState, id: number): Mark | undefined {
 		if (s.created === id) return 'active';
@@ -204,7 +185,7 @@
 	}
 </script>
 
-<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<StepPlayer {steps} {code} {messages} {lang} hashKey="eertree" hashInput={word} onhashinput={restore}>
 	{#snippet controls()}
 		<label class="cpv-field">
 			<span>{text.input}</span>
@@ -214,7 +195,6 @@
 			<button type="button" onclick={apply}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={example}>{labels.example}</button>
-			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
 		<div class="cpv-field">
 			<span>{text.show}</span>
@@ -233,7 +213,7 @@
 			<div class="strip">
 				<ArrayStrip title={text.strip} values={s.s.split('')} marks={stripMarks(s)} indexBase={1} cellWidth={34} />
 			</div>
-			<div bind:clientWidth={boxWidth}>
+			<div class="fit" bind:clientWidth={boxWidth}>
 				<GraphView title={text.graph} directed nodes={g.nodes} edges={g.edges} width={layout.width} height={layout.height} radius={layout.R} />
 			</div>
 			<div>
@@ -250,9 +230,13 @@
 			</div>
 		</div>
 	{/snippet}
-</Player>
+</StepPlayer>
 
 <style>
+	/* a grid item grows to its content unless told not to; the layout is chosen from this width */
+	.fit {
+		min-width: 0;
+	}
 	.strip {
 		max-width: 26rem;
 	}

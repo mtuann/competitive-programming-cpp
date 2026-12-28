@@ -1,7 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import FieldError from '../kit/FieldError.svelte';
-	import Player from '../kit/Player.svelte';
+	import StepPlayer from '../kit/stepper/StepPlayer.svelte';
 	import GraphView from '../kit/GraphView.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
 	import Legend from '../kit/Legend.svelte';
@@ -10,7 +9,6 @@
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/strings/regex-thompson-nfa.cpp?raw';
 	import { CONCAT, EXAMPLE_REGEX, EXAMPLE_TEXT, extractCode, layoutNfa, messages, parseInput, run, type RxState } from './regex';
-	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
 	const uid = $props.id();
@@ -50,7 +48,6 @@
 	};
 	const text = $derived(ui[lang]);
 	const code = extractCode(template);
-	const HASH_KEY = '#regex=';
 
 	let regex = $state(EXAMPLE_REGEX);
 	let word = $state(EXAMPLE_TEXT);
@@ -61,9 +58,6 @@
 		vi: 'Biểu thức phải đúng cú pháp (ngoặc đóng đủ, không có phần rỗng), tối đa 14 ký tự trong a–z . | * + ? ( ), ví dụ (a|b)*abb; văn bản có tối đa 12 chữ a–z.',
 	};
 	let inputError = $state(false);
-	let startIndex = $state(0);
-	let currentIndex = 0;
-	let copied = $state(false);
 
 	const steps = $derived(collect(run(regex, word, code)));
 	const final = $derived(steps.find((s) => s.msg === 'accept')!.state);
@@ -88,49 +82,22 @@
 			inputError = true;
 			return;
 		}
+		set(parsed.regex, parsed.text);
+	}
+	function set(r: string, t: string) {
+		regex = regexInput = r;
+		word = wordInput = t;
 		inputError = false;
-		regex = parsed.regex;
-		word = parsed.text;
-		regexInput = regex;
-		wordInput = word;
 	}
 	function randomize() {
 		const [r, t] = EXAMPLES[Math.floor(Math.random() * EXAMPLES.length)];
-		regex = r;
-		word = t;
-		regexInput = r;
-		wordInput = t;
-		inputError = false;
+		set(r, t);
 	}
-	function example() {
-		regex = EXAMPLE_REGEX;
-		word = EXAMPLE_TEXT;
-		regexInput = regex;
-		wordInput = word;
-		inputError = false;
+	/** Input of a shared link: `<regex>~<text>`. */
+	function restore(_: string, parts: string[] | null) {
+		const parsed = parseInput(parts?.[0] ?? '', parts?.[1] ?? '');
+		if (parsed) set(parsed.regex, parsed.text);
 	}
-	async function share() {
-		const url = shareUrl(`${HASH_KEY}${encodeURIComponent(regex)}~${word}~${currentIndex}`);
-		history.replaceState(null, '', url);
-		try {
-			await navigator.clipboard.writeText(url);
-			copied = true;
-			setTimeout(() => (copied = false), 1500);
-		} catch {
-			/* clipboard may be unavailable; the URL bar still has the link */
-		}
-	}
-	onMount(() => {
-		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [r, t, k] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
-		const parsed = parseInput(r ?? '', t ?? '');
-		if (!parsed) return;
-		regex = parsed.regex;
-		word = parsed.text;
-		regexInput = regex;
-		wordInput = word;
-		startIndex = Math.max(0, Number(k) || 0);
-	});
 
 	function nodeMark(s: RxState, id: number): Mark | undefined {
 		if (s.phase === 'build') return s.created.includes(id) ? 'active' : undefined;
@@ -175,7 +142,7 @@
 	}
 </script>
 
-<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<StepPlayer {steps} {code} {messages} {lang} hashKey="regex" hashInput={[regex, word]} onhashinput={restore}>
 	{#snippet controls()}
 		<label class="cpv-field">
 			<span>{text.regex}</span>
@@ -188,8 +155,7 @@
 		<div class="cpv-buttons">
 			<button type="button" onclick={apply}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
-			<button type="button" onclick={example}>{labels.example}</button>
-			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
+			<button type="button" onclick={() => set(EXAMPLE_REGEX, EXAMPLE_TEXT)}>{labels.example}</button>
 		</div>
 		{#if inputError}<FieldError id={`${uid}-error`}>{ERROR[lang]}</FieldError>{/if}
 	{/snippet}
@@ -231,7 +197,7 @@
 			</div>
 		</div>
 	{/snippet}
-</Player>
+</StepPlayer>
 
 <style>
 	.strip {

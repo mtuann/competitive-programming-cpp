@@ -1,7 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import FieldError from '../kit/FieldError.svelte';
-	import Player from '../kit/Player.svelte';
+	import StepPlayer from '../kit/stepper/StepPlayer.svelte';
 	import TreeView from '../kit/TreeView.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
 	import Legend from '../kit/Legend.svelte';
@@ -11,7 +10,6 @@
 	import template from '../../../../../templates/strings/suffix-tree.cpp?raw';
 	import { EXAMPLE_PATTERN, EXAMPLE_TEXT, extractCode, messages, pointString, run, validPattern, validText, type StState } from './ukkonen';
 	import { drawTree, pointMarks, type DrawOptions } from './figures';
-	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
 	const uid = $props.id();
@@ -57,7 +55,6 @@
 	};
 	const text = $derived(ui[lang]);
 	const code = extractCode(template);
-	const HASH_KEY = '#st=';
 
 	let word = $state(EXAMPLE_TEXT);
 	let pattern = $state(EXAMPLE_PATTERN);
@@ -68,9 +65,6 @@
 		vi: 'Văn bản và mẫu đều phải có 1 đến 12 chữ thường a–z, ví dụ banana và ana.',
 	};
 	let inputError = $state(false);
-	let startIndex = $state(0);
-	let currentIndex = 0;
-	let copied = $state(false);
 
 	const steps = $derived(collect(run(word, pattern, code)));
 
@@ -100,24 +94,11 @@
 		const [w, p] = EXAMPLES[Math.floor(Math.random() * EXAMPLES.length)];
 		set(w, p);
 	}
-	async function share() {
-		const url = shareUrl(`${HASH_KEY}${word}~${pattern}~${currentIndex}`);
-		history.replaceState(null, '', url);
-		try {
-			await navigator.clipboard.writeText(url);
-			copied = true;
-			setTimeout(() => (copied = false), 1500);
-		} catch {
-			/* clipboard may be unavailable; the URL bar still has the link */
-		}
+	/** Input of a shared link: `<text>~<pattern>`. */
+	function restore(_: string, parts: string[] | null) {
+		const [w = '', p = ''] = parts ?? [];
+		if (validText(w) && validPattern(p)) set(w, p);
 	}
-	onMount(() => {
-		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [w, p, k] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
-		if (!validText(w ?? '') || !validPattern(p ?? '')) return;
-		set(w, p);
-		startIndex = Math.max(0, Number(k) || 0);
-	});
 
 	function options(s: StState): DrawOptions {
 		if (s.phase === 'query') {
@@ -150,7 +131,7 @@
 	}
 </script>
 
-<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<StepPlayer {steps} {code} {messages} {lang} hashKey="st" hashInput={[word, pattern]} onhashinput={restore}>
 	{#snippet controls()}
 		<label class="cpv-field">
 			<span>{text.text}</span>
@@ -164,7 +145,6 @@
 			<button type="button" onclick={apply}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={() => set(EXAMPLE_TEXT, EXAMPLE_PATTERN)}>{labels.example}</button>
-			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
 		{#if inputError}<FieldError id={`${uid}-error`}>{ERROR[lang]}</FieldError>{/if}
 	{/snippet}
@@ -198,7 +178,7 @@
 			</div>
 		</div>
 	{/snippet}
-</Player>
+</StepPlayer>
 
 <style>
 	.strip {

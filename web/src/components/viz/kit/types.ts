@@ -22,7 +22,7 @@ export interface Step<S> {
 export type Messages = Record<Lang, Record<string, string>>;
 
 export function format(template: string, vars: Record<string, string | number> = {}): string {
-	return template.replace(/\{(\w+)\}/g, (_, name: string) => (name in vars ? String(vars[name]) : `{${name}}`));
+	return template.replace(/\{(\w+(?:\[\w+\])?)\}/g, (_, name: string) => (name in vars ? String(vars[name]) : `{${name}}`));
 }
 
 /** English count noun for a message argument: `plural(1, 'block')` = "1 block". Vietnamese has no plural form. */

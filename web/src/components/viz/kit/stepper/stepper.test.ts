@@ -3,7 +3,7 @@ import { rangeLevels } from '../marks';
 import { layoutTreeSized } from '../layout';
 import { dedent, extractBlock, lineFinder, lineOf, lineTable } from './code';
 import { fieldParts, parseIntList, partsToFields, type Field } from './demo';
-import { decodeHash, decodeText, encodeHash } from './hash';
+import { decodeHash, encodeHash } from './hash';
 import { randInt, seeded } from './rng';
 import { pickStep } from './figure';
 import { LEFTOVER } from './demo-contract';
@@ -55,8 +55,8 @@ describe('kit/stepper share hash', () => {
 	it('bad steps and bad encodings are tolerated', () => {
 		expect(decodeHash('#k=x~abc', 'k')?.step).toBe(0);
 		expect(decodeHash('#k=%E0~1', 'k')).toMatchObject({ input: '', parts: null, step: 1 });
-		expect(decodeText('adj.77~3')).toBe('adj.77~3');
-		expect(decodeText('adj.50%~1')).toBe('');
+		expect(decodeHash('#k=adj.77~3', 'k')).toMatchObject({ input: 'adj.77', step: 3 });
+		expect(decodeHash('#k=adj.50%~1', 'k')).toMatchObject({ input: '', parts: null });
 	});
 });
 

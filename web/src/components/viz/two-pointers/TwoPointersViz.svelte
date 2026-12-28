@@ -1,15 +1,13 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import FieldError from '../kit/FieldError.svelte';
-	import Player from '../kit/Player.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
 	import Legend from '../kit/Legend.svelte';
+	import StepPlayer from '../kit/stepper/StepPlayer.svelte';
 	import { playerLabels } from '../kit/labels';
 	import type { Mark } from '../kit/marks';
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/foundations/two-pointers-variable-window.cpp?raw';
 	import { EXAMPLE_LIMIT, EXAMPLE_VALUES, extractLoop, messages, slidingWindow, type TwoPointersState } from './two-pointers';
-	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
 	const uid = $props.id();
@@ -43,17 +41,11 @@
 				},
 	);
 	const code = extractLoop(template);
-	const HASH_KEY = '#two-pointers=';
 
 	let values = $state([...EXAMPLE_VALUES]);
 	let valuesText = $state(EXAMPLE_VALUES.join(', '));
 	let inputError = $state(false);
 	let limitInput = $state(EXAMPLE_LIMIT);
-	let startIndex = $state(0);
-	// Player honors initialIndex only for its first steps, so remount it once the hash has been read.
-	let playerKey = $state(0);
-	let currentIndex = 0;
-	let copied = $state(false);
 
 	const limit = $derived(Number.isFinite(limitInput) ? Math.max(0, Math.min(999, Math.trunc(limitInput))) : 0);
 	const steps = $derived(collect(slidingWindow(values, limit, code)));
@@ -86,34 +78,17 @@
 		inputError = false;
 	}
 
-	function encode(index: number) {
-		return `${HASH_KEY}${limit}~${values.join('.')}~${index}`;
-	}
-	async function share() {
-		const url = shareUrl(encode(currentIndex));
-		history.replaceState(null, '', url);
-		try {
-			await navigator.clipboard.writeText(url);
-			copied = true;
-			setTimeout(() => (copied = false), 1500);
-		} catch {
-			/* clipboard may be unavailable; the URL bar still has the link */
-		}
-	}
-
-	onMount(() => {
-		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [limitPart, valuePart, stepPart] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
-		const parsed = parse(valuePart ?? '');
+	/** Input of a share link: K, then the values with '.' between them; each is used only when it is valid. */
+	function restore(_: string, parts: string[] | null) {
+		const parsed = parse(parts?.[1] ?? '');
 		if (parsed) {
 			values = parsed;
 			valuesText = parsed.join(', ');
+			inputError = false;
 		}
-		const k = Number(limitPart);
+		const k = Number(parts?.[0] || NaN);
 		if (Number.isInteger(k) && k >= 0 && k <= 999) limitInput = k;
-		startIndex = Math.max(0, Math.trunc(Number(stepPart)) || 0);
-		playerKey += 1;
-	});
+	}
 
 	function marks(s: TwoPointersState): Record<number, Mark | undefined> {
 		const out: Record<number, Mark | undefined> = {};
@@ -147,8 +122,7 @@
 	}
 </script>
 
-{#key playerKey}
-<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<StepPlayer {steps} {code} {messages} {lang} hashKey="two-pointers" hashInput={[String(limit), values.join('.')]} onhashinput={restore}>
 	{#snippet controls()}
 		<label class="cpv-field narrow">
 			<span>{text.limit}</span>
@@ -168,7 +142,6 @@
 			<button type="button" onclick={applyValues}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={example}>{labels.example}</button>
-			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
 		{#if inputError}<FieldError id={`${uid}-error`}>{text.invalid}</FieldError>{/if}
 	{/snippet}
@@ -200,8 +173,7 @@
 			/>
 		</div>
 	{/snippet}
-</Player>
-{/key}
+</StepPlayer>
 
 <style>
 	.stats {

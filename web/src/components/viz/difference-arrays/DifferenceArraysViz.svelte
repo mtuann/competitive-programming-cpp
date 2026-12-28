@@ -1,14 +1,12 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import FieldError from '../kit/FieldError.svelte';
-	import Player from '../kit/Player.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
 	import Legend from '../kit/Legend.svelte';
+	import StepPlayer from '../kit/stepper/StepPlayer.svelte';
 	import { playerLabels } from '../kit/labels';
 	import type { Mark } from '../kit/marks';
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/foundations/difference-array.cpp?raw';
-	import { shareUrl } from '../kit/stepper/hash';
 	import {
 		brokenCells,
 		bruteForce,
@@ -78,7 +76,6 @@
 				},
 	);
 	const code = extractStruct(template);
-	const HASH_KEY = '#difference-arrays=';
 
 	const exampleInput = (): DiffInput => {
 		const r = parseInput(String(EXAMPLE_N), '', EXAMPLE_UPDATES);
@@ -92,10 +89,6 @@
 	let updatesText = $state(EXAMPLE_UPDATES);
 	let error = $state<InputError | null>(null);
 	let errorN = $state(EXAMPLE_N);
-	let startIndex = $state(0);
-	let playerKey = $state(0);
-	let currentIndex = 0;
-	let copied = $state(false);
 
 	const steps = $derived(collect(differenceArray(input, code)));
 
@@ -133,37 +126,12 @@
 		setFields(exampleInput());
 	}
 
-	function encode(index: number) {
-		const start = input.fromArray ? input.start.join('.') : '';
-		return `${HASH_KEY}${input.n}~${start}~${encodeURIComponent(formatUpdates(input.updates))}~${index}`;
+	/** Input of a share link: n, the start array ('.' between numbers, '' = zeros), the updates. */
+	function restore(_: string, parts: string[] | null) {
+		if (!parts) return;
+		const r = parseInput(parts[0], (parts[1] ?? '').replace(/\./g, ' '), parts[2] ?? '');
+		if (r.ok) setFields(r.input);
 	}
-	async function share() {
-		const url = shareUrl(encode(currentIndex));
-		history.replaceState(null, '', url);
-		try {
-			await navigator.clipboard.writeText(url);
-			copied = true;
-			setTimeout(() => (copied = false), 1500);
-		} catch {
-			/* clipboard may be unavailable; the URL bar still has the link */
-		}
-	}
-
-	onMount(() => {
-		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [nPart, startPart, updPart, stepPart] = location.hash.slice(HASH_KEY.length).split('~');
-		let upd = '';
-		try {
-			upd = decodeURIComponent(updPart ?? '');
-		} catch {
-			return;
-		}
-		const r = parseInput(nPart ?? '', (startPart ?? '').replace(/\./g, ' '), upd);
-		if (!r.ok) return;
-		setFields(r.input);
-		startIndex = Math.max(0, Math.trunc(Number(stepPart)) || 0);
-		playerKey += 1;
-	});
 
 	const isUpdatePhase = (s: DiffState) => s.phase === 'init' || s.phase === 'start' || s.phase === 'mark-l' || s.phase === 'mark-r';
 
@@ -256,8 +224,7 @@
 	const fmtUpdate = (u: { l: number; r: number; x: number }) => `${u.x >= 0 ? '+' : ''}${u.x} [${u.l},${u.r}]`;
 </script>
 
-{#key playerKey}
-<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<StepPlayer {steps} {code} {messages} {lang} hashKey="difference-arrays" hashInput={[String(input.n), input.fromArray ? input.start.join('.') : '', formatUpdates(input.updates)]} onhashinput={restore}>
 	{#snippet controls()}
 		<label class="cpv-field narrow">
 			<span>{text.n} (1–{MAX_N})</span>
@@ -287,7 +254,6 @@
 			<button type="button" onclick={apply}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={example}>{labels.example}</button>
-			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
 		{#if error}<FieldError id={`${uid}-error`}>{errorText(lang, error, errorN)}</FieldError>{/if}
 	{/snippet}
@@ -329,8 +295,7 @@
 			<Legend {lang} items={legend(s)} />
 		</div>
 	{/snippet}
-</Player>
-{/key}
+</StepPlayer>
 
 <style>
 	.stats {

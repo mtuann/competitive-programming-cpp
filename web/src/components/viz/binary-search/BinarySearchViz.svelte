@@ -1,7 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import FieldError from '../kit/FieldError.svelte';
-	import Player from '../kit/Player.svelte';
+	import StepPlayer from '../kit/stepper/StepPlayer.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
 	import Legend from '../kit/Legend.svelte';
 	import { playerLabels } from '../kit/labels';
@@ -18,7 +17,6 @@
 		type Variant,
 	} from './binary-search';
 	import { stripBracket as bracket, stripMarks, stripPointers as pointers, stripSubs, stripValues } from './figures';
-	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
 	const uid = $props.id();
@@ -61,18 +59,12 @@
 		first: extractFunction(firstTemplate, 'long long first_true('),
 		last: extractFunction(lastTemplate, 'long long last_false('),
 	};
-	const HASH_KEY = '#binary-search=';
 
 	let values = $state([...EXAMPLE_VALUES]);
 	let valuesText = $state(EXAMPLE_VALUES.join(', '));
 	let inputError = $state(false);
 	let variant = $state<Variant>('first');
 	let x = $state(EXAMPLE_TARGET);
-	let startIndex = $state(0);
-	// Player honors initialIndex only for its first steps, so remount it once the hash has been read.
-	let playerKey = $state(0);
-	let currentIndex = 0;
-	let copied = $state(false);
 
 	/** An empty number field gives null, and 2.5 can be typed there: then the last valid x stays in use. */
 	const xError = $derived(!Number.isInteger(x) || Math.abs(x) > 999);
@@ -119,40 +111,26 @@
 		inputError = false;
 	}
 
-	function encode(index: number) {
-		return `${HASH_KEY}${variant === 'first' ? 'f' : 'l'}.${target}~${values.join('.')}~${index}`;
-	}
-	async function share() {
-		const url = shareUrl(encode(currentIndex));
-		history.replaceState(null, '', url);
-		try {
-			await navigator.clipboard.writeText(url);
-			copied = true;
-			setTimeout(() => (copied = false), 1500);
-		} catch {
-			/* clipboard may be unavailable; the URL bar still has the link */
-		}
-	}
-
-	onMount(() => {
-		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [head, valuePart, stepPart] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
-		const parsed = parse((valuePart ?? '').replaceAll('.', ' '));
+	const hashInput = $derived([`${variant === 'first' ? 'f' : 'l'}.${target}`, values.join('.')]);
+	/** Input of a shared link: `<f|l>.<x>~<values joined by .>`. */
+	function restore(_: string, parts: string[] | null) {
+		const [head = '', valuePart = ''] = parts ?? [];
+		const parsed = parse(valuePart.replaceAll('.', ' '));
 		if (parsed) {
 			values = parsed;
 			valuesText = parsed.join(', ');
+			inputError = false;
 		}
-		const [kind, t] = (head ?? '').split('.');
+		const [kind, t] = head.split('.');
 		if (kind === 'f' || kind === 'l') variant = kind === 'f' ? 'first' : 'last';
-		if (Number.isInteger(Number(t))) x = Number(t);
-		startIndex = Math.max(0, Math.trunc(Number(stepPart)) || 0);
-		playerKey += 1;
-	});
-
+		if (Number.isInteger(Number(t))) {
+			x = Number(t);
+			if (!xError) target = x; // now, not in the effect above: the player clamps the shared step to these steps
+		}
+	}
 </script>
 
-{#key playerKey}
-<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<StepPlayer {steps} {code} {messages} {lang} hashKey="binary-search" {hashInput} onhashinput={restore}>
 	{#snippet controls()}
 		<label class="cpv-field">
 			<span>{text.variant}</span>
@@ -179,7 +157,6 @@
 			<button type="button" onclick={applyValues}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={example}>{labels.example}</button>
-			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
 		{#if xError}<FieldError id={`${uid}-x-error`}>{text.badX}</FieldError>{/if}
 		{#if inputError}<FieldError id={`${uid}-error`}>{text.unsorted}</FieldError>{/if}
@@ -209,8 +186,7 @@
 			<p class="key"><code>good(i) = a[i] ≥ {s.x}</code> · ✓ {text.good} · ✗ {text.bad} · −∞ / +∞: {text.virtual}</p>
 		</div>
 	{/snippet}
-</Player>
-{/key}
+</StepPlayer>
 
 <style>
 	.key {

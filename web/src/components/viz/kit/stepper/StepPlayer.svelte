@@ -48,7 +48,8 @@
 		if ((parsed.input || parsed.parts?.some(Boolean)) && onhashinput) onhashinput(parsed.input, parsed.parts);
 		// steps may have changed through onhashinput; clamp against the newest list on the next tick
 		queueMicrotask(() => {
-			restoredStart = clampIndex(parsed.step, steps.length);
+			// a link whose input cannot be decoded shows the default example from its start
+			restoredStart = parsed.parts ? clampIndex(parsed.step, steps.length) : 0;
 			playerKey += 1;
 		});
 	}

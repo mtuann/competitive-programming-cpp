@@ -1,16 +1,13 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import FieldError from '../kit/FieldError.svelte';
-	import Player from '../kit/Player.svelte';
 	import Matrix from '../kit/Matrix.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
 	import Legend from '../kit/Legend.svelte';
-	import type { Mark } from '../kit/marks';
+	import StepPlayer from '../kit/stepper/StepPlayer.svelte';
 	import { playerLabels } from '../kit/labels';
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/math/gaussian-elimination-mod-prime.cpp?raw';
 	import { EXAMPLE_MOD, EXAMPLE_ROWS, MODS, extractCode, gaussCellMarks, gaussRowMarks, formatMatrix, gauss, messages, parseMatrix, randomMatrix, varNames, type GaussState } from './gaussian';
-	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
 	const uid = $props.id();
@@ -38,7 +35,6 @@
 				},
 	);
 	const code = extractCode(template);
-	const HASH_KEY = '#gauss=';
 
 	let rows = $state(EXAMPLE_ROWS.map((r) => [...r]));
 	let mod = $state(EXAMPLE_MOD);
@@ -48,9 +44,6 @@
 		vi: 'Mỗi hàng phải có cùng số lượng số nguyên (2 đến 6 số, từ −999 đến 999), các hàng cách nhau bởi “;”, tối đa 5 hàng. Ví dụ: 2 1 5; 1 3 6.',
 	};
 	let inputError = $state(false);
-	let startIndex = $state(0);
-	let currentIndex = 0;
-	let copied = $state(false);
 
 	const steps = $derived(collect(gauss(rows, mod, code)));
 	const m = $derived(rows[0].length - 1);
@@ -76,31 +69,16 @@
 		rowsText = formatMatrix(rows);
 		inputError = false;
 	}
-	function encode(index: number) {
-		return `${HASH_KEY}${mod}~${rows.map((r) => r.join('.')).join('_')}~${index}`;
-	}
-	async function share() {
-		const url = shareUrl(encode(currentIndex));
-		history.replaceState(null, '', url);
-		try {
-			await navigator.clipboard.writeText(url);
-			copied = true;
-			setTimeout(() => (copied = false), 1500);
-		} catch {
-			/* clipboard may be unavailable; the URL bar still has the link */
-		}
-	}
-	onMount(() => {
-		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [modPart, rowPart, stepPart] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
-		const p = Number(modPart);
-		const parsed = parseMatrix((rowPart ?? '').replaceAll('_', ';').replaceAll('.', ' '));
+	/** Input of a share link: modulus, then the rows ('.' between numbers, '_' between rows). */
+	function restore(_: string, parts: string[] | null) {
+		const p = Number(parts?.[0]);
+		const parsed = parseMatrix((parts?.[1] ?? '').replaceAll('_', ';').replaceAll('.', ' '));
 		if (!MODS.includes(p) || !parsed) return;
 		mod = p;
 		rows = parsed;
 		rowsText = formatMatrix(parsed);
-		startIndex = Math.max(0, Math.floor(Number(stepPart) || 0));
-	});
+		inputError = false;
+	}
 
 	const cellMarks = (s: GaussState) => gaussCellMarks(s);
 	const rowMarks = (s: GaussState) => gaussRowMarks(s);
@@ -114,7 +92,7 @@
 	}
 </script>
 
-<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<StepPlayer {steps} {code} {messages} {lang} hashKey="gauss" hashInput={[String(mod), rows.map((r) => r.join('.')).join('_')]} onhashinput={restore}>
 	{#snippet controls()}
 		<label class="cpv-field narrow">
 			<span>{text.mod}</span>
@@ -130,7 +108,6 @@
 			<button type="button" onclick={apply}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={example}>{labels.example}</button>
-			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
 		{#if inputError}<FieldError id={`${uid}-error`}>{ERROR[lang]}</FieldError>{/if}
 	{/snippet}
@@ -189,7 +166,7 @@
 			/>
 		</div>
 	{/snippet}
-</Player>
+</StepPlayer>
 
 <style>
 	.matrix {

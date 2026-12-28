@@ -2,9 +2,8 @@
 	import { scrollRegion } from '../kit/scroll-region';
 	import { svgFit } from '../kit/fit';
 	import '../kit/kit.css';
-	import { onMount } from 'svelte';
 	import FieldError from '../kit/FieldError.svelte';
-	import Player from '../kit/Player.svelte';
+	import StepPlayer from '../kit/stepper/StepPlayer.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
 	import Legend from '../kit/Legend.svelte';
 	import { playerLabels } from '../kit/labels';
@@ -12,7 +11,6 @@
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/math/ntt.cpp?raw';
 	import { EXAMPLE_A, EXAMPLE_B, MOD, ROOT, bitReverse, extractCode, log2, messages, modPow, parseList, poly, run, validPair, type Butterfly, type FftState, type Stage } from './fft';
-	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
 	const uid = $props.id();
@@ -76,7 +74,6 @@
 	};
 	const text = $derived(ui[lang]);
 	const code = extractCode(template);
-	const HASH_KEY = '#fft=';
 	const STAGES: Stage[] = ['pad', 'ntt-a', 'ntt-b', 'mul', 'intt', 'done'];
 
 	let a = $state([...EXAMPLE_A]);
@@ -84,9 +81,6 @@
 	let aText = $state(EXAMPLE_A.join(', '));
 	let bText = $state(EXAMPLE_B.join(', '));
 	let inputError = $state(false);
-	let startIndex = $state(0);
-	let currentIndex = 0;
-	let copied = $state(false);
 
 	const steps = $derived(collect(run(a, b, code)));
 
@@ -101,6 +95,13 @@
 		a = pa;
 		b = pb;
 	}
+	function setPair(pa: number[], pb: number[]) {
+		a = pa;
+		b = pb;
+		aText = pa.join(', ');
+		bText = pb.join(', ');
+		inputError = false;
+	}
 	function randomize() {
 		let pa: number[];
 		let pb: number[];
@@ -110,42 +111,17 @@
 			pa[pa.length - 1] ||= 1;
 			pb[pb.length - 1] ||= 1;
 		} while (!validPair(pa, pb));
-		a = pa;
-		b = pb;
-		aText = pa.join(', ');
-		bText = pb.join(', ');
-		inputError = false;
+		setPair(pa, pb);
 	}
 	function example() {
-		a = [...EXAMPLE_A];
-		b = [...EXAMPLE_B];
-		aText = a.join(', ');
-		bText = b.join(', ');
-		inputError = false;
+		setPair([...EXAMPLE_A], [...EXAMPLE_B]);
 	}
-	async function share() {
-		const url = shareUrl(`${HASH_KEY}${a.join('.')}~${b.join('.')}~${currentIndex}`);
-		history.replaceState(null, '', url);
-		try {
-			await navigator.clipboard.writeText(url);
-			copied = true;
-			setTimeout(() => (copied = false), 1500);
-		} catch {
-			/* clipboard may be unavailable; the URL bar still has the link */
-		}
-	}
-	onMount(() => {
-		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [x, y, k] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
-		const pa = parseList((x ?? '').replaceAll('.', ','));
-		const pb = parseList((y ?? '').replaceAll('.', ','));
+	/** Input of a shared link: `<a joined by .>~<b joined by .>`. */
+	function restore(_: string, parts: string[] | null) {
+		const [pa, pb] = [0, 1].map((k) => parseList((parts?.[k] ?? '').replaceAll('.', ',')));
 		if (!pa || !pb || !validPair(pa, pb)) return;
-		a = pa;
-		b = pb;
-		aText = pa.join(', ');
-		bText = pb.join(', ');
-		startIndex = Math.max(0, Number(k) || 0);
-	});
+		setPair(pa, pb);
+	}
 
 	// ---------------------------------------------------------------- butterfly diagram geometry
 	// Phones get a compact geometry so the diagram is not scaled down to unreadable size.
@@ -260,7 +236,7 @@
 	const stageIdx = (s: FftState) => STAGES.indexOf(s.stage);
 </script>
 
-<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<StepPlayer {steps} {code} {messages} {lang} hashKey="fft" hashInput={[a.join('.'), b.join('.')]} onhashinput={restore}>
 	{#snippet controls()}
 		<label class="cpv-field">
 			<span>{text.a}</span>
@@ -274,7 +250,6 @@
 			<button type="button" onclick={apply}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={example}>{labels.example}</button>
-			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
 		{#if inputError}<FieldError id={`${uid}-error`}>{labels.invalidInput} ({text.hint}; |a| + |b| − 1 ≤ 8)</FieldError>{/if}
 	{/snippet}
@@ -399,7 +374,7 @@
 			{/if}
 		</div>
 	{/snippet}
-</Player>
+</StepPlayer>
 
 <style>
 	.pipeline {

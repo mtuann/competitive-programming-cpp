@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import template from '../../../../../templates/strings/eertree.cpp?raw';
-import { collect } from '../kit/types';
+import { collect, format } from '../kit/types';
 import { EXAMPLE_STRING, extractCode, lineOf, messages, parseInput, run, type EerState } from './eertree';
 
 const CODE = extractCode(template);
@@ -117,6 +117,10 @@ describe('sizes', () => {
 });
 
 describe('messages', () => {
+	it('fills every placeholder of every caption', () => {
+		for (const step of collect(run(EXAMPLE_STRING, CODE)))
+			for (const lang of ['en', 'vi'] as const) expect(format(messages[lang][step.msg], { ...step.vars, ...step.args })).not.toMatch(/[{}]/);
+	});
 	it('has both languages for every key the run emits', () => {
 		const keys = new Set(collect(run('aababbaa', CODE)).map((s) => s.msg));
 		for (const k of keys) {

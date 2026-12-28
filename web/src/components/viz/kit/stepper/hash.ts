@@ -46,8 +46,5 @@ export function decodeHash(hash: string, key: string): DecodedHash | null {
 	};
 }
 
-/** The text of a link's body, decoded; '' when it is not valid URI encoding (a stray `%`), so a caller never throws. */
-export const decodeText = (body: string): string => dec(body) ?? '';
-
 /** The address of this page with a share hash; keeps the query (`?present=1`). */
 export const shareUrl = (hash: string): string => `${location.origin}${location.pathname}${location.search}${hash}`;

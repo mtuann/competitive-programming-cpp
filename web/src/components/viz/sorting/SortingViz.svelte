@@ -2,15 +2,13 @@
 	import { scrollRegion } from '../kit/scroll-region';
 	import { svgFit } from '../kit/fit';
 	import '../kit/kit.css';
-	import { onMount } from 'svelte';
 	import FieldError from '../kit/FieldError.svelte';
-	import Player from '../kit/Player.svelte';
+	import StepPlayer from '../kit/stepper/StepPlayer.svelte';
 	import Legend from '../kit/Legend.svelte';
 	import { playerLabels } from '../kit/labels';
 	import type { Mark } from '../kit/marks';
 	import { collect, type Lang } from '../kit/types';
 	import source from '../../../../../solutions/foundations/sorting/moviefestival.cpp?raw';
-	import { decodeText, shareUrl } from '../kit/stepper/hash';
 	import {
 		codeFor,
 		EXAMPLE,
@@ -96,7 +94,6 @@
 				},
 	);
 	const base = extractSolution(source);
-	const HASH_KEY = '#sorting=';
 	const KEYS: SortKey[] = ['end', 'start', 'length'];
 	const PRESET_NAMES = Object.keys(PRESETS) as PresetName[];
 
@@ -108,10 +105,6 @@
 	let key = $state<SortKey>('end');
 	let tie = $state<TieRule>('>=');
 	let inputError = $state<'' | 'odd' | 'count' | 'range' | 'order'>('');
-	let startIndex = $state(0);
-	let playerKey = $state(0);
-	let currentIndex = 0;
-	let copied = $state(false);
 
 	const code = $derived(codeFor(base, key, tie));
 	const steps = $derived(collect(movieFestival(pairs, key, tie, code)));
@@ -154,34 +147,18 @@
 		choosePreset('example');
 	}
 
-	function encode(index: number) {
-		return `${HASH_KEY}${key}~${tie === '>=' ? 'ge' : 'gt'}~${pairs.map(([a, b]) => `${a}-${b}`).join('.')}~${index}`;
-	}
-	async function share() {
-		const url = shareUrl(encode(currentIndex));
-		history.replaceState(null, '', url);
-		try {
-			await navigator.clipboard.writeText(url);
-			copied = true;
-			setTimeout(() => (copied = false), 1500);
-		} catch {
-			/* clipboard may be unavailable; the URL bar still has the link */
-		}
-	}
-
-	onMount(() => {
-		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [keyPart, tiePart, pairPart, stepPart] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
+	const hashInput = $derived([key, tie === '>=' ? 'ge' : 'gt', pairs.map(([a, b]) => `${a}-${b}`).join('.')]);
+	/** Input of a shared link: `<key>~<ge|gt>~<a-b joined by .>`. */
+	function restore(_: string, parts: string[] | null) {
+		const [keyPart = '', tiePart = '', pairPart = ''] = parts ?? [];
 		if ((KEYS as string[]).includes(keyPart)) key = keyPart as SortKey;
 		if (tiePart === 'ge' || tiePart === 'gt') tie = tiePart === 'ge' ? '>=' : '>';
-		const parsed = parseMovies((pairPart ?? '').replace(/[-.]/g, ' '));
+		const parsed = parseMovies(pairPart.replace(/[-.]/g, ' '));
 		if (!('error' in parsed)) {
 			setPairs(parsed.pairs);
 			preset = PRESET_NAMES.find((name) => fmt(PRESETS[name]) === fmt(parsed.pairs)) ?? 'custom';
 		}
-		startIndex = Math.max(0, Math.trunc(Number(stepPart)) || 0);
-		playerKey += 1;
-	});
+	}
 
 	// ---- drawing ----
 	const LABEL_W = 70;
@@ -226,8 +203,7 @@
 	const showLast = (s: SortingState) => s.phase !== 'input' && s.phase !== 'sort';
 </script>
 
-{#key playerKey}
-<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<StepPlayer {steps} {code} {messages} {lang} hashKey="sorting" {hashInput} onhashinput={restore}>
 	{#snippet controls()}
 		<label class="cpv-field">
 			<span>{text.key}</span>
@@ -263,7 +239,6 @@
 			<button type="button" onclick={applyPairs}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={example}>{labels.example}</button>
-			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
 		{#if inputError}<FieldError id={`${uid}-error`}>{text.errors[inputError]}</FieldError>{/if}
 	{/snippet}
@@ -320,8 +295,7 @@
 			/>
 		</div>
 	{/snippet}
-</Player>
-{/key}
+</StepPlayer>
 
 <style>
 	.box {

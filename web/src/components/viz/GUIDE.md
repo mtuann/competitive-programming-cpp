@@ -76,7 +76,7 @@ One player shell for every engine (and for new bespoke visualizers):
 | `DemoPlayer.svelte` | StepPlayer + a field-based input editor for an `EngineDemo` (one text box per field, Run / Random / Example, validation errors); `extraControls` snippet, `readonly` |
 | `Figure.svelte` | the static frame (border, drawing, optional legend, caption); no `client:` |
 | `DemoFigure.svelte` | Figure for one step of an `EngineDemo` |
-| `hash.ts` | share links `#<key>=<input>~<step>`; parts joined by `~` (`#<id>=<f1>~<f2>~<step>`); `decodeText` (never throws) and `shareUrl` for a player that is not a StepPlayer yet |
+| `hash.ts` | share links `#<key>=<input>~<step>`; parts joined by `~` (`#<id>=<f1>~<f2>~<step>`); decoding never throws; `shareUrl` builds the full address |
 | `code.ts` | `extractBlock(template, start)` (to the matching brace) or `(template, start, end, inclusive?)`, `lineOf`, `lineFinder`, `lineTable`, `dedent`, `missingMessages` |
 | `rng.ts` | `seeded(seed)` (the one PRNG), `randInt` |
 | `figure.ts` | `pickStep(steps, at)` (`at`: index, negative from the end, or `'last'`; type `StepAt`), `stepCaption`, `legendFor`, `normaliseLegend` |

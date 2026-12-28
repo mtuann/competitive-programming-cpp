@@ -1,14 +1,12 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import FieldError from '../kit/FieldError.svelte';
-	import Player from '../kit/Player.svelte';
+	import StepPlayer from '../kit/stepper/StepPlayer.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
 	import Legend from '../kit/Legend.svelte';
 	import { playerLabels } from '../kit/labels';
 	import type { Mark } from '../kit/marks';
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/foundations/prefix-sum-1d.cpp?raw';
-	import { shareUrl } from '../kit/stepper/hash';
 	import {
 		errorText,
 		EXAMPLE_A,
@@ -60,7 +58,6 @@
 				},
 	);
 	const code = extractStruct(template);
-	const HASH_KEY = '#prefix-sums=';
 
 	const exampleInput = (): PrefixInput => {
 		const r = parseInput(EXAMPLE_A.join(' '), EXAMPLE_QUERIES);
@@ -73,10 +70,6 @@
 	let queriesText = $state(EXAMPLE_QUERIES);
 	let error = $state<InputError | null>(null);
 	let errorN = $state(EXAMPLE_A.length);
-	let startIndex = $state(0);
-	let playerKey = $state(0);
-	let currentIndex = 0;
-	let copied = $state(false);
 
 	const steps = $derived(collect(prefixSum(input, code)));
 
@@ -107,36 +100,13 @@
 		setFields({ a, queries });
 	}
 
-	function encode(index: number) {
-		return `${HASH_KEY}${input.a.join('.')}~${encodeURIComponent(formatQueries(input.queries))}~${index}`;
+	const hashInput = $derived([input.a.join('.'), formatQueries(input.queries)]);
+	/** Input of a shared link: `<a joined by .>~<queries>`. */
+	function restore(_: string, parts: string[] | null) {
+		if (!parts) return;
+		const r = parseInput(parts[0].replace(/\./g, ' '), parts[1] ?? '');
+		if (r.ok) setFields(r.input);
 	}
-	async function share() {
-		const url = shareUrl(encode(currentIndex));
-		history.replaceState(null, '', url);
-		try {
-			await navigator.clipboard.writeText(url);
-			copied = true;
-			setTimeout(() => (copied = false), 1500);
-		} catch {
-			/* clipboard may be unavailable; the URL bar still has the link */
-		}
-	}
-
-	onMount(() => {
-		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [aPart, qPart, stepPart] = location.hash.slice(HASH_KEY.length).split('~');
-		let q = '';
-		try {
-			q = decodeURIComponent(qPart ?? '');
-		} catch {
-			return;
-		}
-		const r = parseInput((aPart ?? '').replace(/\./g, ' '), q);
-		if (!r.ok) return;
-		setFields(r.input);
-		startIndex = Math.max(0, Math.trunc(Number(stepPart)) || 0);
-		playerKey += 1;
-	});
 
 	const inQuery = (s: PrefixState) => s.phase === 'read-r' || s.phase === 'answer';
 
@@ -229,41 +199,38 @@
 	}
 </script>
 
-{#key playerKey}
-	<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
-		{#snippet controls()}
-			<label class="cpv-field grow">
-				<span>{text.array}</span>
-				<input type="text" bind:value={arrayText} aria-invalid={error?.code === 'n' || error?.code === 'value'} aria-describedby={(error?.code === 'n' || error?.code === 'value') ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
-			</label>
-			<label class="cpv-field grow">
-				<span>{text.queries}</span>
-				<input
-					type="text"
-					bind:value={queriesText}
-					aria-invalid={error !== null && ['syntax', 'range', 'count'].includes(error.code)}
-					aria-describedby={(error !== null && ['syntax', 'range', 'count'].includes(error.code)) ? `${uid}-error` : undefined}
-					onkeydown={(e) => e.key === 'Enter' && apply()}
-				/>
-			</label>
-			<div class="cpv-buttons">
-				<button type="button" onclick={apply}>{labels.apply}</button>
-				<button type="button" onclick={randomize}>{labels.random}</button>
-				<button type="button" onclick={() => setFields(exampleInput())}>{labels.example}</button>
-				<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
-			</div>
-			{#if error}<FieldError id={`${uid}-error`}>{errorText(lang, error, errorN)}</FieldError>{/if}
-		{/snippet}
+<StepPlayer {steps} {code} {messages} {lang} hashKey="prefix-sums" {hashInput} onhashinput={restore}>
+	{#snippet controls()}
+		<label class="cpv-field grow">
+			<span>{text.array}</span>
+			<input type="text" bind:value={arrayText} aria-invalid={error?.code === 'n' || error?.code === 'value'} aria-describedby={(error?.code === 'n' || error?.code === 'value') ? `${uid}-error` : undefined} onkeydown={(e) => e.key === 'Enter' && apply()} />
+		</label>
+		<label class="cpv-field grow">
+			<span>{text.queries}</span>
+			<input
+				type="text"
+				bind:value={queriesText}
+				aria-invalid={error !== null && ['syntax', 'range', 'count'].includes(error.code)}
+				aria-describedby={(error !== null && ['syntax', 'range', 'count'].includes(error.code)) ? `${uid}-error` : undefined}
+				onkeydown={(e) => e.key === 'Enter' && apply()}
+			/>
+		</label>
+		<div class="cpv-buttons">
+			<button type="button" onclick={apply}>{labels.apply}</button>
+			<button type="button" onclick={randomize}>{labels.random}</button>
+			<button type="button" onclick={() => setFields(exampleInput())}>{labels.example}</button>
+		</div>
+		{#if error}<FieldError id={`${uid}-error`}>{errorText(lang, error, errorN)}</FieldError>{/if}
+	{/snippet}
 
-		{#snippet visual(s: PrefixState)}
-			<div class="cpv-stack">
-				{#if s.queries.length}
-					<ArrayStrip title={text.queue} values={s.queries.map((q, k) => (s.answers[k] === null ? `${q.l} ${q.r}` : `${q.l} ${q.r} → ${s.answers[k]}`))} marks={queueMarks(s)} indexBase={1} />
-				{/if}
-				<ArrayStrip title="a" values={s.a} indexBase={1} offset={1} cellWidth={cellW(s)} marks={aMarks(s)} bracket={aBracket(s)} bracketLabel={aBracketLabel(s)} />
-				<ArrayStrip title={text.pref} values={s.pref.map((v) => v ?? '?')} cellWidth={cellW(s)} marks={prefMarks(s)} pointers={prefPointers(s)} />
-				<Legend {lang} items={legend(s)} />
-			</div>
-		{/snippet}
-	</Player>
-{/key}
+	{#snippet visual(s: PrefixState)}
+		<div class="cpv-stack">
+			{#if s.queries.length}
+				<ArrayStrip title={text.queue} values={s.queries.map((q, k) => (s.answers[k] === null ? `${q.l} ${q.r}` : `${q.l} ${q.r} → ${s.answers[k]}`))} marks={queueMarks(s)} indexBase={1} />
+			{/if}
+			<ArrayStrip title="a" values={s.a} indexBase={1} offset={1} cellWidth={cellW(s)} marks={aMarks(s)} bracket={aBracket(s)} bracketLabel={aBracketLabel(s)} />
+			<ArrayStrip title={text.pref} values={s.pref.map((v) => v ?? '?')} cellWidth={cellW(s)} marks={prefMarks(s)} pointers={prefPointers(s)} />
+			<Legend {lang} items={legend(s)} />
+		</div>
+	{/snippet}
+</StepPlayer>

@@ -1,16 +1,14 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import FieldError from '../kit/FieldError.svelte';
-	import Player from '../kit/Player.svelte';
 	import TreeView from '../kit/TreeView.svelte';
 	import ArrayStrip from '../kit/ArrayStrip.svelte';
 	import Legend from '../kit/Legend.svelte';
+	import StepPlayer from '../kit/stepper/StepPlayer.svelte';
 	import { playerLabels } from '../kit/labels';
 		import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/strings/aho-corasick.cpp?raw';
 	import { EXAMPLE_PATTERNS, EXAMPLE_TEXT, codeFor, messages, parseInput, run, trieSize, type AhoState } from './aho';
 	import { bracketOf, links, textMarks, treeNodes } from './aho-draw';
-	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
 	const uid = $props.id();
@@ -56,7 +54,6 @@
 	};
 	const text = $derived(ui[lang]);
 	const code = codeFor(template);
-	const HASH_KEY = '#aho=';
 
 	let patterns = $state([...EXAMPLE_PATTERNS]);
 	let haystack = $state(EXAMPLE_TEXT);
@@ -67,9 +64,6 @@
 		vi: 'Chỉ dùng chữ a–z: 1 đến 6 mẫu, mỗi mẫu 1 đến 6 chữ (trie có tối đa 18 nút), và văn bản 1 đến 12 chữ. Ví dụ: he, she, his và ushers.',
 	};
 	let inputError = $state(false);
-	let startIndex = $state(0);
-	let currentIndex = 0;
-	let copied = $state(false);
 
 	const steps = $derived(collect(run(patterns, haystack, code)));
 
@@ -111,38 +105,22 @@
 		inputError = false;
 	}
 
-	function encode(index: number) {
-		return `${HASH_KEY}${patterns.join('.')}~${haystack}~${index}`;
-	}
-	async function share() {
-		const url = shareUrl(encode(currentIndex));
-		history.replaceState(null, '', url);
-		try {
-			await navigator.clipboard.writeText(url);
-			copied = true;
-			setTimeout(() => (copied = false), 1500);
-		} catch {
-			/* clipboard may be unavailable; the URL bar still has the link */
-		}
-	}
-
-	onMount(() => {
-		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [p, t, k] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
-		const parsed = parseInput((p ?? '').split('.').join(','), t ?? '');
+	/** Input of a share link: the patterns with '.' between them, then the text. */
+	function restore(_: string, parts: string[] | null) {
+		const parsed = parseInput((parts?.[0] ?? '').replaceAll('.', ','), parts?.[1] ?? '');
 		if (!parsed) return;
 		patterns = parsed.patterns;
 		haystack = parsed.text;
 		patternsText = parsed.patterns.join(', ');
 		textInput = parsed.text;
-		startIndex = Math.max(0, Number(k) || 0);
-	});
+		inputError = false;
+	}
 
 	const phaseIndex = (s: AhoState) => (s.phase === 'insert' ? 0 : s.phase === 'build' ? 1 : 2);
 	const draw = $derived({ root: text.root });
 </script>
 
-<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<StepPlayer {steps} {code} {messages} {lang} hashKey="aho" hashInput={[patterns.join('.'), haystack]} onhashinput={restore}>
 	{#snippet controls()}
 		<label class="cpv-field grow">
 			<span>{text.patterns}</span>
@@ -156,7 +134,6 @@
 			<button type="button" onclick={apply}>{labels.apply}</button>
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={example}>{labels.example}</button>
-			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
 		{#if inputError}<FieldError id={`${uid}-error`}>{ERROR[lang]}</FieldError>{/if}
 	{/snippet}
@@ -226,7 +203,7 @@
 			</div>
 		</div>
 	{/snippet}
-</Player>
+</StepPlayer>
 
 <style>
 	.phases {

@@ -1,16 +1,14 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import FieldError from '../kit/FieldError.svelte';
-	import Player from '../kit/Player.svelte';
 	import GraphView from '../kit/GraphView.svelte';
 	import Legend from '../kit/Legend.svelte';
+	import StepPlayer from '../kit/stepper/StepPlayer.svelte';
 	import { layeredLayout } from '../kit/layout';
 	import type { Mark } from '../kit/marks';
 	import { playerLabels } from '../kit/labels';
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/graphs/dinic.cpp?raw';
 	import { EXAMPLE, TEMPLATE_EXAMPLE, dinic, extractCode, formatNetwork, messages, parseNetwork, randomNetwork, type FlowState, type Network } from './max-flow';
-	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
 	const uid = $props.id();
@@ -44,7 +42,6 @@
 				},
 	);
 	const code = extractCode(template);
-	const HASH_KEY = '#maxflow=';
 
 	let net = $state<Network>(parseNetwork(EXAMPLE)!);
 	let netText = $state(EXAMPLE);
@@ -53,9 +50,6 @@
 		vi: 'Viết mỗi cạnh dạng từ-đến:sức chứa, ví dụ s-a:3. Sức chứa từ 1 đến 99; s có cạnh đi ra, t có cạnh đi vào; không lặp cạnh; tối đa 8 đỉnh và 14 cạnh.',
 	};
 	let inputError = $state(false);
-	let startIndex = $state(0);
-	let currentIndex = 0;
-	let copied = $state(false);
 
 	const steps = $derived(collect(dinic(net, code)));
 
@@ -75,29 +69,10 @@
 	const example = () => load(EXAMPLE);
 	const templateExample = () => load(TEMPLATE_EXAMPLE);
 
-	function encode(index: number) {
-		return `${HASH_KEY}${encodeURIComponent(formatNetwork(net).replaceAll(', ', '.'))}~${index}`;
+	/** Input of a share link: the edge list with '.' for ', '. A bad link keeps the current network and shows no error. */
+	function restore(link: string) {
+		if (!load(link.replaceAll('.', ', '))) inputError = false;
 	}
-	async function share() {
-		const url = shareUrl(encode(currentIndex));
-		history.replaceState(null, '', url);
-		try {
-			await navigator.clipboard.writeText(url);
-			copied = true;
-			setTimeout(() => (copied = false), 1500);
-		} catch {
-			/* clipboard may be unavailable; the URL bar still has the link */
-		}
-	}
-	onMount(() => {
-		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [netPart, stepPart] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
-		if (!load((netPart ?? '').replaceAll('.', ', '))) {
-			inputError = false;
-			return;
-		}
-		startIndex = Math.max(0, Math.floor(Number(stepPart) || 0));
-	});
 
 	// Layout: columns by BFS distance from s in the original network, t always in the last column.
 	let stageWidth = $state(560);
@@ -178,7 +153,7 @@
 	}
 </script>
 
-<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)}>
+<StepPlayer {steps} {code} {messages} {lang} hashKey="maxflow" hashInput={formatNetwork(net).replaceAll(', ', '.')} onhashinput={restore}>
 	{#snippet controls()}
 		<label class="cpv-field grow">
 			<span>{labels.input} ({text.hint})</span>
@@ -189,7 +164,6 @@
 			<button type="button" onclick={randomize}>{labels.random}</button>
 			<button type="button" onclick={example}>{text.example}</button>
 			<button type="button" onclick={templateExample}>{text.templateExample}</button>
-			<button type="button" onclick={share} title={labels.share} aria-label={labels.share}>{copied ? labels.copied : '🔗'}</button>
 		</div>
 		{#if inputError}<FieldError id={`${uid}-error`}>{ERROR[lang]}</FieldError>{/if}
 	{/snippet}
@@ -250,7 +224,7 @@
 			/>
 		</div>
 	{/snippet}
-</Player>
+</StepPlayer>
 
 <style>
 	.summary {

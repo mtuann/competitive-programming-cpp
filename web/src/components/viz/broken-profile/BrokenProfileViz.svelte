@@ -1,16 +1,14 @@
 <script lang="ts">
 	/** Broken profile visualizer: runs count_domino_tilings of templates/dp/broken-profile-domino-tiling.cpp cell by cell. */
-	import { onMount } from 'svelte';
 	import FieldError from '../kit/FieldError.svelte';
-	import Player from '../kit/Player.svelte';
 	import Legend from '../kit/Legend.svelte';
+	import StepPlayer from '../kit/stepper/StepPlayer.svelte';
 	import { playerLabels } from '../kit/labels';
 	import { collect, type Lang } from '../kit/types';
 	import template from '../../../../../templates/dp/broken-profile-domino-tiling.cpp?raw';
 	import { brokenProfile, EXAMPLE_COLS, EXAMPLE_ROWS, extractCode, MAX_LARGE, MAX_SMALL, messages, type ProfileState } from './broken-profile';
 	import { legend } from './figures';
 	import ProfileView from './ProfileView.svelte';
-	import { decodeText, shareUrl } from '../kit/stepper/hash';
 
 	let { lang = 'en' }: { lang?: Lang } = $props();
 	const uid = $props.id();
@@ -22,7 +20,6 @@
 	};
 	const text = $derived(T[lang]);
 	const code = extractCode(template);
-	const HASH_KEY = '#broken-profile=';
 
 	const okSize = (r: number, c: number) =>
 		Number.isInteger(r) && Number.isInteger(c) && r >= 1 && c >= 1 && Math.min(r, c) <= MAX_SMALL && Math.max(r, c) <= MAX_LARGE;
@@ -32,8 +29,6 @@
 	let rowsIn = $state(EXAMPLE_ROWS);
 	let colsIn = $state(EXAMPLE_COLS);
 	let inputError = $state(false);
-	let startIndex = $state(0);
-	let currentIndex = 0;
 
 	const steps = $derived(collect(brokenProfile(rows, cols, code)));
 
@@ -61,29 +56,16 @@
 		cols = colsIn = EXAMPLE_COLS;
 		inputError = false;
 	}
-	async function share(): Promise<boolean> {
-		const url = shareUrl(`${HASH_KEY}${rows}x${cols}~${currentIndex}`);
-		history.replaceState(null, '', url);
-		try {
-			await navigator.clipboard.writeText(url);
-			return true;
-		} catch {
-			return false;
-		}
+	function restore(link: string) {
+		const [r, c] = link.split('x').map(Number);
+		if (!okSize(r, c)) return;
+		rows = rowsIn = r;
+		cols = colsIn = c;
+		inputError = false;
 	}
-	onMount(() => {
-		if (!location.hash.startsWith(HASH_KEY)) return;
-		const [size, stepPart] = decodeText(location.hash.slice(HASH_KEY.length)).split('~');
-		const [r, c] = (size ?? '').split('x').map(Number);
-		if (okSize(r, c)) {
-			rows = rowsIn = r;
-			cols = colsIn = c;
-		}
-		startIndex = Number(stepPart) || 0;
-	});
 </script>
 
-<Player shareKey={HASH_KEY.slice(1, -1)} {steps} {code} messages={messages[lang]} {labels} initialIndex={startIndex} onindex={(k) => (currentIndex = k)} onshare={share}>
+<StepPlayer {steps} {code} {messages} {lang} hashKey="broken-profile" hashInput={`${rows}x${cols}`} onhashinput={restore}>
 	{#snippet controls()}
 		<label class="cpv-field narrow">
 			<span>{text.rows}</span>
@@ -115,7 +97,7 @@
 			<Legend {lang} items={legend(lang)} />
 		</div>
 	{/snippet}
-</Player>
+</StepPlayer>
 
 <style>
 	.answer {
