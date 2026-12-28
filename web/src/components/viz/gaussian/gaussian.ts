@@ -106,7 +106,7 @@ export function* gauss(input: number[][], mod: number, code: string): Generator<
 		noPivot: lineOf(code, 'if (sel == n) continue;'),
 		swap: lineOf(code, 'swap(a[sel], a[row])'),
 		normalize: lineOf(code, 'long long inv = pow_mod'),
-		eliminate: lineOf(code, 'a[i][j] = (a[i][j] - factor * a[row][j] % mod + mod) % mod'),
+		eliminate: lineOf(code, 'a[i][j] = (a[i][j] + factor * a[row][j]) % mod'),
 		inconsistent: lineOf(code, 'return {0, row, {}, where}'),
 		result: lineOf(code, 'return {row < m ? 2 : 1, row, x, where}'),
 	};

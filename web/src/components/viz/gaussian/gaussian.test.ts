@@ -21,7 +21,7 @@ function seeded(seed: number) {
 describe('gaussian elimination visualizer model', () => {
 	it('code panel lines come from the real template', () => {
 		expect(code.startsWith('GaussResult gauss_mod_prime')).toBe(true);
-		for (const needle of ['vector<int> where(m, -1)', 'while (sel < n && a[sel][col] == 0)', 'if (sel == n) continue;', 'swap(a[sel], a[row])', 'long long inv = pow_mod', 'a[i][j] = (a[i][j] - factor * a[row][j] % mod + mod) % mod', 'return {0, row, {}, where}', 'return {row < m ? 2 : 1, row, x, where}']) {
+		for (const needle of ['vector<int> where(m, -1)', 'while (sel < n && a[sel][col] == 0)', 'if (sel == n) continue;', 'swap(a[sel], a[row])', 'long long inv = pow_mod', 'a[i][j] = (a[i][j] + factor * a[row][j]) % mod', 'return {0, row, {}, where}', 'return {row < m ? 2 : 1, row, x, where}']) {
 			expect(lineOf(code, needle), needle).toBeGreaterThan(0);
 		}
 	});
