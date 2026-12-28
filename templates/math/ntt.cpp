@@ -5,7 +5,7 @@
 //   entries in [0, MOD); |a| + |b| - 1 <= 2^23 (MOD - 1 = 119 * 2^23); 3 is a primitive root mod MOD.
 // Exposes: ntt(a, invert) on a power-of-two length, convolution(a, b) -> vector<int> modulo MOD.
 // Complexity: O(N log N) time with N = the smallest power of two >= |a| + |b| - 1;
-//   O(N) memory (two int arrays of N entries).
+//   O(N) memory (two int arrays of N entries, one of N / 2 for the roots of a stage).
 // Main trap: copying it to a modulus without a large power of two in MOD - 1 (10^9 + 7 has only 2^1),
 //   or forgetting the inverse root / the final multiplication by n^(-1).
 // Links:
@@ -41,20 +41,20 @@ static void ntt(vector<int>& a, bool invert) {
         if (i < j) swap(a[i], a[j]);
     }
 
+    vector<int> w(n / 2 + 1, 1);  // w[j] = wlen^j in the current stage, so each power is computed only once
     for (int len = 2; len <= n; len <<= 1) {
         int wlen = mod_pow(PRIMITIVE_ROOT, (MOD - 1) / len);
         if (invert) wlen = mod_pow(wlen, MOD - 2);
+        for (int j = 1; j < len / 2; ++j) w[j] = static_cast<int>(1LL * w[j - 1] * wlen % MOD);
 
         for (int i = 0; i < n; i += len) {
-            long long w = 1;
             for (int j = 0; j < len / 2; ++j) {
                 int u = a[i + j];
-                int v = static_cast<int>(a[i + j + len / 2] * w % MOD);
+                int v = static_cast<int>(1LL * a[i + j + len / 2] * w[j] % MOD);
                 a[i + j] = u + v;
                 if (a[i + j] >= MOD) a[i + j] -= MOD;
                 a[i + j + len / 2] = u - v;
                 if (a[i + j + len / 2] < 0) a[i + j + len / 2] += MOD;
-                w = w * wlen % MOD;
             }
         }
     }

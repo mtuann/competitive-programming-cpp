@@ -2,8 +2,9 @@
 // Signal: the right end r scans forward; the left end l only moves forward to repair the window.
 // Assumes: 0-based a[0..n-1], inclusive window a[l..r]; every a[i] >= 0 and limit >= 0 (then extending never
 //          lowers the sum, shrinking never raises it, and the empty window a[r+1..r] is valid, so l never passes r + 1).
-// Exposes: one variable-window loop with l, r, current_sum, and best.
-// Complexity: O(n) time (l and r each move at most n times), O(n) memory for the input.
+// Exposes: longest_subarray_at_most(a, limit) -> length of the longest window with sum <= limit; the loop keeps l, r,
+//          current_sum and best.
+// Complexity: O(n) time (l and r each move at most n times), O(1) extra memory.
 // Main trap: using the same loop when negative values break monotonicity (it can return a wrong answer).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/foundations/patterns/two-pointers/
@@ -18,13 +19,8 @@
 
 using namespace std;
 
-int main() {
-    int n;
-    long long limit;
-    if (!(cin >> n >> limit)) return 0;
-    vector<long long> a(n);
-    for (auto& x : a) cin >> x;
-
+int longest_subarray_at_most(const vector<long long>& a, long long limit) {
+    int n = static_cast<int>(a.size());
     int best = 0;
     long long current_sum = 0;  // sum of the window a[l..r]
     int l = 0;
@@ -37,7 +33,15 @@ int main() {
         }
         best = max(best, r - l + 1);
     }
+    return best;
+}
 
-    cout << best << '\n';
+int main() {
+    int n;
+    long long limit;
+    if (!(cin >> n >> limit)) return 0;
+    vector<long long> a(n);
+    for (auto& x : a) cin >> x;
+    cout << longest_subarray_at_most(a, limit) << '\n';
     return 0;
 }

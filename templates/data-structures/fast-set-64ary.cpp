@@ -9,6 +9,7 @@
 // Layout: level 0 has one bit per key; bit j of level h + 1 is set iff word j of level h is
 // non-zero. It is a van Emde Boas tree cut into fixed 64-way levels: each node is one word, and
 // "find the next set bit inside a node" is one count-trailing-zeros instruction.
+// Main trap: next_ge(i) and prev_le(i) include i itself; for the strict neighbor ask next_ge(i + 1) or prev_le(i - 1).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/x-fast-y-fast-tries/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/x-fast-y-fast-tries/predecessorproblem/

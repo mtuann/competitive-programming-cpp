@@ -15,6 +15,8 @@
 //   8. r decreasing 6 5 4 3 2 (many inversions expected)
 //   9. r increasing 2 3 4 5 6
 //  10. n = 6, all r_i = 5 (every pair has the same probability 10/25)
+//  11. r = 2 5 64: exactly 89/640 = 0.1390625, a tie whose terms are not exact in binary: prints 0.139062
+//  12. r = 4 25 64: exactly 0.2709375, the same kind of tie, rounded up to 0.270938 (7 is odd)
 #include <cstdlib>
 #include <iostream>
 #include <random>
@@ -42,6 +44,8 @@ bool edge(int c) {
         case 8: print({6, 5, 4, 3, 2}); return true;
         case 9: print({2, 3, 4, 5, 6}); return true;
         case 10: print({5, 5, 5, 5, 5, 5}); return true;
+        case 11: print({2, 5, 64}); return true;
+        case 12: print({4, 25, 64}); return true;
     }
     return false;
 }

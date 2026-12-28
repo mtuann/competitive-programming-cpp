@@ -12,7 +12,7 @@
 	const MAX_NODES = 40;
 	const T = {
 		en: { coins: 'Coin values (1–4 integers in 1..9)', x: 'Total x (0..9)', memo: 'Memo', off: 'off: naive recursion', on: 'on: memoized', err: 'Enter 1–4 coin values from 1 to 9 and a total x from 0 to 9.', big: `The naive tree would have more than ${MAX_NODES} calls: choose a smaller x or larger coins.` },
-		vi: { coins: 'Mệnh giá (1–4 số nguyên trong 1..9)', x: 'Tổng x (0..9)', memo: 'Memo', off: 'tắt: đệ quy thuần', on: 'bật: có ghi nhớ', err: 'Nhập 1–4 mệnh giá từ 1 đến 9 và tổng x từ 0 đến 9.', big: `Cây đệ quy thường sẽ có hơn ${MAX_NODES} lời gọi: hãy chọn x nhỏ hơn hoặc mệnh giá lớn hơn.` },
+		vi: { coins: 'Mệnh giá (1–4 số nguyên trong 1..9)', x: 'Tổng x (0..9)', memo: 'Memo', off: 'tắt: đệ quy thuần', on: 'bật: có ghi nhớ', err: 'Nhập 1–4 mệnh giá từ 1 đến 9 và tổng x từ 0 đến 9.', big: `Cây đệ quy thuần sẽ có hơn ${MAX_NODES} lời gọi: hãy chọn x nhỏ hơn hoặc mệnh giá lớn hơn.` },
 	};
 	const text = $derived(T[lang]);
 	let rawC = $state(EXAMPLE.coins.join(' '));

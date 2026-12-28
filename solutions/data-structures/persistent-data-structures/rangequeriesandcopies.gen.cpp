@@ -29,7 +29,7 @@ long long rnd(long long lo, long long hi) { return lo + (long long)(rng() % (uns
 
 struct Q {
     int t, k;
-    long long a, b;  // t = 1: position, value; t = 2: l, r; t = 3: unused
+    long long a = 0, b = 0;  // t = 1: position, value; t = 2: l, r; t = 3: unused
 };
 void print(const vector<long long>& v, const vector<Q>& qs) {
     cout << v.size() << ' ' << qs.size() << '\n';

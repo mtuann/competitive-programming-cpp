@@ -164,7 +164,7 @@ export const messages: Messages = {
 		gcd: 'g = gcd(a, m) = {g} > 1. b chia hết cho g, nên buộc phải có một thừa số a: chia b và m cho g, add = {add}, k = k · (a/g) = {k} (mod {m}).',
 		hit: 'b = k: {add} thừa số bắt buộc đã cho a^{add} ≡ b. Đáp án x = {add}.',
 		modone: 'Modulo đã thành 1: sau {add} thừa số bắt buộc mọi số dư đều khớp. Đáp án x = {add}.',
-		nosol: 'g = {g} không chia hết b = {b}, nhưng mọi a^x với x ≥ 1 đều là bội của g theo modulo m: vô nghiệm.',
+		nosol: 'g = {g} không phải là ước của b = {b}, nhưng mọi a^x với x ≥ 1 đều là bội của g theo modulo m: vô nghiệm.',
 		target: 'gcd(a, {m}) = 1. Phương trình còn lại: a^y ≡ b · k⁻¹ = {t} (mod {m}), và x = {add} + y. Kích thước bảng n = {n}.',
 		baby: 'Bước nhỏ q = {q}: a^{q} ≡ {v} (mod {m}). Lưu {v} → {q}.',
 		dup: 'Bước nhỏ q = {q}: lại gặp a^{q} ≡ {v}. Giữ q = {first} đầu tiên để đáp án nhỏ nhất.',

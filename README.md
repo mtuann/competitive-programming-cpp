@@ -112,7 +112,7 @@ python3 scripts/generate_problem_catalog.py --check
 
 ## C++ Checks
 
-Every `.cpp` under `templates/` and `solutions/` is compiled with `-Wall -Wextra` and AddressSanitizer / UBSan in CI. Templates carry stress tests (`templates/<area>/<name>.test.cpp`) that compare them with a brute force on random inputs. Solutions can carry sample tests next to them:
+Every `.cpp` under `templates/` and `solutions/` is compiled with `-Wall -Wextra` (the runner prints every warning; `--werror` makes it fail) and AddressSanitizer / UBSan in CI, the second approaches under `variants/` included. Templates carry stress tests (`templates/<area>/<name>.test.cpp`) that compare them with a brute force on random inputs. Solutions can carry sample tests next to them:
 
 ```text
 solutions/strings/kmp/stringmatching.cpp
@@ -129,12 +129,12 @@ solutions/foundations/two-pointers/books.gen.cpp     # ./gen <seed> [small|edge|
 solutions/foundations/two-pointers/sumoftwovalues.check.cpp  # ./check <in> <sol-out> <brute-out>
 ```
 
-`./gen <seed> small` prints a random small input, `./gen <k> edge` the k-th hand-picked edge case (exit code 3 after the last), `./gen <seed> max` an input at the real limits. The runner compares the solution with the brute force on every edge case and 100 small seeds; `--max N` also builds the solution with `-O2` and times it on N max inputs.
+`./gen <seed> small` prints a random small input, `./gen <k> edge` the k-th hand-picked edge case (exit code 3 after the last), `./gen <seed> max` an input at the real limits. The runner compares the solution with the brute force on every edge case and 100 small seeds; `--max N` also builds the solution with `-O2` and times it on N max inputs (the weekly CI run does this with one input).
 
 Run the same check locally (use `CXX=g++-16` or similar on macOS to cover the GCC-only PBDS files):
 
 ```bash
-python3 scripts/run_cpp_tests.py                 # everything (what CI runs)
+python3 scripts/run_cpp_tests.py                 # everything (the weekly CI run; a push tests the changed files)
 python3 scripts/run_cpp_tests.py solutions/graphs  # one subtree
 python3 scripts/run_cpp_tests.py solutions/foundations --max 3 --time-limit 2
 ```

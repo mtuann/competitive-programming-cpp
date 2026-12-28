@@ -31,11 +31,11 @@ int main() {
     int n;
     cin >> n;
     int l = 1, r = n + 1;        // chair n + 1 is chair 1
-    char cl = ask(1), cr = cl;   // [1, n + 1]: same chair, odd length -> holds a pair
+    char cl = ask(1);            // [1, n + 1]: same chair, odd length -> holds a pair
     while (r - l > 1) {
         int m = l + (r - l) / 2;  // 2 <= m <= n: always a real chair
         char cm = ask(m);
-        if (has_pair(l, cl, m, cm)) r = m, cr = cm;
+        if (has_pair(l, cl, m, cm)) r = m;
         else l = m, cl = cm;      // [l, m] alternates, so [m, r] holds the pair
     }
     cout << "! " << l << endl;    // chairs l and l + 1 (chair 1 when l = n) have the same color

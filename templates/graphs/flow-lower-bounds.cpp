@@ -7,7 +7,8 @@
 // Exposes: LowerBoundFlow with add_edge(u, v, lo, hi) -> edge id 0, 1, ...; feasible() -> bool;
 //   max_flow(s, t) and min_flow(s, t) -> optional<long long> (nullopt = no flow meets every bound); flow(id).
 // Complexity: one or two Dinic runs on n + 2 vertices, <= m + n + 2 edges: O(V^2 E) worst case, far less in practice;
-//   memory 2 arcs of 16 bytes per edge.
+//   memory 2 arcs of 16 bytes per edge;
+//   recursion depth <= the level of t, up to V - 1: a path of 2*10^5 vertices overflows an 8 MB stack.
 // Main trap: balance signs (bal[u] -= lo, bal[v] += lo); comparing the flow with the sum of all lo instead of the sum of
 //   the positive balances; printing the flow of the reduced edge without adding lo back; for s-t flows, forgetting the
 //   closing edge t -> s or keeping it during the second max flow.

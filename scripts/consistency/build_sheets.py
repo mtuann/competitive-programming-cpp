@@ -3,7 +3,7 @@
 A sheet lists, for the topic page, its ladder page, its notes and its hot sheet (EN + VI):
 - every problem the pages link, with its saved statement folder (or NO STATEMENT: fetch it first);
 - problem names already identified by hand (findings/links-resolved.csv) that the pages still need to link;
-- the open findings of every check in level4-reports/merged/findings/*.jsonl (C1-C10 are decided: their remaining
+- the open findings of every check in <reports>/findings/*.jsonl (C1-C10 are decided: their remaining
   review hits are work too; line numbers of older findings may have moved a little);
 - statement formula findings of those statements;
 - ProblemList problems without a note and without a summary in data/problem-summaries.json;
@@ -19,13 +19,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import FINDINGS, REPORTS  # noqa: E402
 from problem_refs import problem_links, statement_map  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "web/src/content/docs"
-MERGED = ROOT.parent / "level4-reports/merged"
-FIND = MERGED / "findings"
-OUT = MERGED / "sheets"
+FIND = FINDINGS
+OUT = REPORTS / "sheets"
 
 
 def topic_pages(slug, hot):

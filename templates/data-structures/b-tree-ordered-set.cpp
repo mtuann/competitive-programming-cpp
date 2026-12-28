@@ -9,7 +9,8 @@
 // Complexity: O(T_MIN * log_{T_MIN} n) time per operation (O(log n) comparisons with binary
 // search inside a node), O(n) memory; height <= log_{T_MIN}((n + 1) / 2).
 // Main trap: descending into a child that is full (insert) or minimal (erase) instead of
-// fixing it first; forgetting to update subtree sizes after a split, borrow or merge.
+// fixing it first; forgetting to update subtree sizes after a split, borrow or merge;
+// k is 1-based here (0-based in the treap, PBDS and splay sets).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/b-trees/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/b-trees/orderedset/

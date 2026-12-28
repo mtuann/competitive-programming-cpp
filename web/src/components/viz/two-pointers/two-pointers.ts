@@ -32,13 +32,13 @@ export function lineOf(code: string, needle: string): number {
 }
 
 /**
- * Cuts the loop out of the template's main(): from `int best = 0;` to the `cout << best` line,
- * dedented, so the code panel only shows the algorithm, not the hard-coded sample input.
+ * Cuts the loop out of the template's function: from `int best = 0;` to the `return best;` line,
+ * dedented, so the code panel only shows the algorithm.
  */
 export function extractLoop(template: string): string {
 	const lines = template.split('\n');
 	const start = lines.findIndex((l) => l.includes('int best = 0'));
-	const end = lines.findIndex((l) => l.includes('cout << best'));
+	const end = lines.findIndex((l) => l.includes('return best;'));
 	if (start < 0 || end < start) return template;
 	const body = lines.slice(start, end + 1);
 	const indent = Math.min(...body.filter((l) => l.trim()).map((l) => l.length - l.trimStart().length));
@@ -65,7 +65,7 @@ export function* slidingWindow(a: number[], limit: number, code: string): Genera
 		add: lineOf(code, 'current_sum += a[r]'),
 		shrink: lineOf(code, 'current_sum -= a[l]'),
 		best: lineOf(code, 'best = max('),
-		out: lineOf(code, 'cout << best'),
+		out: lineOf(code, 'return best;'),
 	};
 	let l = 0;
 	let sum = 0;

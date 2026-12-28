@@ -2,7 +2,7 @@
 // Claims checked: (1) match_l / match_r are inverse and every matched pair is an edge; (2) the size equals the brute-force
 // maximum (DP over the left vertices with a bitmask of used right vertices); (3) vertex_cover() touches every edge and
 // has exactly max_matching() vertices (König), so it is minimum; (4) the page's worked example gives 3 with one re-route;
-// (5) a staircase with nl = nr = 2000 (long augmenting paths) and a 500 x 500 random graph run fast.
+// (5) max_matching() again, with and without new edges, returns the full size; (6) a staircase with nl = nr = 2000 (long augmenting paths) and a 500 x 500 random graph run fast.
 #define main template_demo_main
 #include "kuhn-matching.cpp"
 #undef main
@@ -65,6 +65,22 @@ int main() {
         vector<pair<int, int>> e;
         for (int i = 0; i < m; ++i) e.push_back({rnd(1, nl), rnd(1, nr)});
         check(nl, nr, e, true);
+    }
+    for (int it = 0; it < 2000; ++it) {  // edges arrive in three batches, one call after each batch and one more
+        int nl = rnd(1, 7), nr = rnd(1, 7);
+        Kuhn km(nl, nr);
+        vector<pair<int, int>> e;
+        for (int batch = 0; batch < 3; ++batch) {
+            for (int i = rnd(0, 5); i > 0; --i) {
+                e.push_back({rnd(1, nl), rnd(1, nr)});
+                km.add_edge(e.back().first, e.back().second);
+            }
+            int expected = brute(nl, nr, e);
+            assert(km.max_matching() == expected);
+            assert(km.max_matching() == expected);
+            auto [cl, cr] = km.vertex_cover();
+            assert(static_cast<int>(cl.size() + cr.size()) == expected);
+        }
     }
     {  // staircase: left i likes right i - 1 first, then right i: search i walks down the whole prefix first
         int n = 2000;

@@ -42,7 +42,7 @@
 <StepPlayer {steps} {code} {messages} {lang} {hashKey} {hashInput} {onhashinput} {initialIndex} {controls} {readonly}>
 	{#snippet visual(s: DpTableState)}
 		<div class="cpv-stack">
-			<DpTableView state={s} {cellWidth} />
+			<DpTableView state={s} {cellWidth} {lang} />
 			<Legend {lang} items={legendItems} />
 			{#if note}<p class="cpv-engine-note">{note}</p>{/if}
 		</div>

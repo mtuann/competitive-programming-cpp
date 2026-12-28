@@ -27,10 +27,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import areas as area_list  # noqa: E402
+from common import FINDINGS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "web/src/content/docs"
-DEFAULT_OUT = ROOT.parent / "level4-reports/merged/findings/notebook.jsonl"
+DEFAULT_OUT = FINDINGS / "notebook.jsonl"
 
 HOT_H2 = {
     "en": ["Choose By Signal", "Do Not Use When", "Core Invariants", "Code Core", "Main Traps", "Go Deeper"],
@@ -319,6 +320,7 @@ def main() -> int:
         for f in findings:
             print(json.dumps(f, ensure_ascii=False))
     else:
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
         Path(a.out).write_text("".join(json.dumps(f, ensure_ascii=False) + "\n" for f in findings))
     c = Counter(f["check"] for f in findings)
     for k, v in sorted(c.items()):

@@ -3,6 +3,7 @@
 // Assumes: left vertices 1..nl, right vertices 1..nr (two separate numberings); add_edge(u, v) joins left u to right v,
 //          read directly from a 1-based input; 0 = unmatched, and index 0 of dist doubles as "NIL" (a free right vertex).
 // Exposes: HopcroftKarp hk(nl, nr); hk.add_edge(u, v); hk.max_matching() -> size; match_l[u], match_r[v] (0 = none).
+//          max_matching() may be called again after more add_edge calls: it goes on from the pairs and returns the full size.
 // Complexity: O(m * sqrt(nl + nr)) time: O(sqrt(V)) phases, each one BFS and one DFS pass in O(nl + nr + m);
 //             O(nl + nr + m) memory; recursion depth <= nl + 1.
 // Main trap: the BFS must stop at the layer of the first free right vertex (dist[0]), and a failed vertex must be
@@ -68,6 +69,7 @@ struct HopcroftKarp {
 
     int max_matching() {
         int size = 0;
+        for (int u = 1; u <= nl; ++u) size += match_l[u] != 0;  // pairs of an earlier call
         while (bfs())
             for (int u = 1; u <= nl; ++u)
                 if (match_l[u] == 0 && dfs(u)) ++size;

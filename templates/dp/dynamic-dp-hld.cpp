@@ -150,4 +150,5 @@ int main() {
         d.set(x, y);
         cout << d.answer() << '\n';
     }
+    return 0;
 }

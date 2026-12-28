@@ -6,6 +6,7 @@
  *     // Assumes: ...            (a field may continue on the next comment lines)
  *     // Complexity: O(n + m).
  *
+ * A line with another label ("State: ...", "Note: ...") starts a field of its own, which the library does not show.
  * `Use when` may stand without a colon ("// Use when the array is static ..."). A file without `Signal:` is described by it.
  * Files without a `Template:` line still get a summary: the first sentences of their first comment block.
  * Used by TemplateCatalog.astro, so the Template Library lists every template without a hand-kept list.
@@ -23,6 +24,8 @@ export interface TemplateHeader {
 
 const KEYS = ['Template', 'Signal', 'Use when', 'Assumes', 'Exposes', 'Complexity', 'Main trap', 'Demo input', 'Demo output', 'Links'];
 const FIELD = new RegExp(`^(?:(${KEYS.join('|')}):|(Use when)\\b)\\s*(.*)$`);
+/** Any other label at the start of a comment line ("State:", "Recurrence (0/1):") also ends the field above it. */
+const OTHER = /^([A-Z][\w' ]{2,30}(?:\([^)]*\))?):\s*(.*)$/;
 const SITE = /https:\/\/mtuann\.github\.io\/competitive-programming-cpp\/([^\s)]*)/;
 
 /** The first run of `//` comment lines, without the `//` and with blank-looking lines kept as ''. */
@@ -64,9 +67,13 @@ export function parseTemplateHeader(code: string): TemplateHeader {
 		const site = SITE.exec(line);
 		if (/^\s*Topic:/.test(line) && site) topics.push(site[1].replace(/\/+$/, '').split('#')[0]);
 		const m = FIELD.exec(line);
+		const other = m || !current ? null : OTHER.exec(line);
 		if (m && !/^\s/.test(line)) {
 			current = m[1] ?? m[2];
 			fields.set(current, m[3]);
+		} else if (other) {
+			current = other[1];
+			fields.set(current, other[2]);
 		} else if (current) {
 			if (current !== 'Links') fields.set(current, `${fields.get(current)} ${line.trim()}`);
 		} else intro.push(line);

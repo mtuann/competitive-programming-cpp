@@ -186,7 +186,7 @@ static int mod_sqrt(int c) {
 }
 
 // One G with G^2 = A mod x^n, or an empty vector if there is none.
-static vector<int> fps_sqrt(const vector<int>& a, int n) {
+vector<int> fps_sqrt(const vector<int>& a, int n) {
     int t = 0;
     while (t < (int)a.size() && t < n && a[t] == 0) ++t;
     if (t == n || t == (int)a.size()) return vector<int>(n, 0);   // A = 0 mod x^n

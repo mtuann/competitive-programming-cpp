@@ -42,7 +42,7 @@ export const bfMessages = {
 		unreached: 'Cạnh {u} → {v}: dist[{u}] vẫn là ∞ nên chưa đề nghị được gì.',
 		relax: 'Cạnh {u} → {v} (w = {w}): {du} + {w} = {cand} < {old}, nên dist[{v}] = {cand}, parent[{v}] = {u}.',
 		keep: 'Cạnh {u} → {v} (w = {w}): {du} + {w} = {cand} không tốt hơn dist[{v}] = {old}.',
-		stop: 'Vòng {r} không thay đổi gì, nên các vòng sau cũng không: mọi khoảng cách đã cuối cùng. Dừng sớm.',
+		stop: 'Vòng {r} không thay đổi gì, nên các vòng sau cũng không: mọi khoảng cách đã đúng. Dừng sớm.',
 		full: 'Đã chạy đủ n − 1 = {last} vòng.',
 		mark: 'Lượt thêm: cạnh {u} → {v} vẫn làm giảm dist[{v}], nên trước {v} có một chu trình âm tới được từ {s}: dist[{v}] = −∞.',
 		clean: 'Lượt thêm: không cạnh nào còn làm giảm, nên không có chu trình âm nào tới được từ {s}.',

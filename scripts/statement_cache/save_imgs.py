@@ -7,7 +7,7 @@ import pathlib
 import re
 import sys
 
-REPO = pathlib.Path("/Users/mitu/Desktop/work/projects/competitive-programming-cpp")
+REPO = pathlib.Path(__file__).resolve().parents[2]
 judge = re.sub(r"[^a-z0-9-]", "", sys.argv[1])
 for key, val in json.loads(sys.stdin.read()).items():
     pid, name = key.split("/", 1)

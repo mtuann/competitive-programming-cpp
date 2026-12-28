@@ -13,7 +13,8 @@
 // Complexity: O(log n) per insert, erase, rank, range-count, or k-th query;
 // one node of 40 bytes per int key on GCC 13-15 (48 on GCC 16), like std::set.
 // Main trap: forgetting PBDS is not standard C++, passing a 1-based k to
-// find_by_order, or using raw ordered_set<T> when duplicates should stay.
+// find_by_order, or using raw ordered_set<T> when duplicates should stay;
+// k is 0-based here (1-based in avl-ordered-multiset.cpp and b-tree-ordered-set.cpp).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/pbds-order-statistics/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/pbds-order-statistics/orderset/

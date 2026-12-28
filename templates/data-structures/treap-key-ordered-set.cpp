@@ -2,12 +2,14 @@
 // Signal: self-hosted ordered set with split/merge by key, online rank / k-th,
 // or one PBDS-free route where explicit key order is the real invariant.
 // Assumes: keys are unique under the comparator; duplicates should be wrapped
-// into unique keys such as (value, id) pairs before insertion.
+// into unique keys such as (value, id) pairs before insertion. Ranks are 0-based, as in PBDS:
+// kth_key(0, out) is the smallest key, order_of_key(x) = number of keys < x.
 // Exposes: TreapOrderedSet<Key> with contains(), insert_unique(), erase_key(),
 // order_of_key(), kth_key(), size(), and empty().
 // Complexity: expected O(log n) per insert, erase, rank, or k-th query.
 // Main trap: forgetting this is key-based treap semantics, not implicit
-// position semantics, or forgetting to make duplicate keys unique first.
+// position semantics, or forgetting to make duplicate keys unique first;
+// k is 0-based here (1-based in avl-ordered-multiset.cpp and b-tree-ordered-set.cpp).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/treap-implicit/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/balanced-bsts/salaryqueries/

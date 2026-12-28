@@ -137,11 +137,11 @@ export const messages: Messages = {
 		'k.split': 'kara_rec(n = {n}) cho {A} · {B}: tách mỗi số thành nửa thấp và nửa cao, mỗi nửa {h} chữ số (limb): {A} = {a1}·10^{h} + {a0}, {B} = {b1}·10^{h} + {b0}. Lời gọi đầu tiên: z0 = {a0} · {b0}.',
 		'k.leaf': 'n = 1 chạm ngưỡng: một phép nhân, {A} · {B} = {v}. Lời gọi trả về.',
 		'k.z2': 'z0 = {z0} đã nằm trong res[0..{n}). Lời gọi tiếp theo: z2 = {a1} · {b1} (hai nửa cao) vào res[{n}..{n2}).',
-		'k.sums': 'z0 = {z0}, z2 = {z2}. Cộng hai nửa mà không nhớ: as = a0 + a1 = {as}, bs = b0 + b1 = {bs}. Tích của chúng là lời gọi đệ quy thứ ba, cũng là cuối cùng.',
+		'k.sums': 'z0 = {z0}, z2 = {z2}. Cộng hai nửa mà không nhớ: as = a0 + a1 = {as}, bs = b0 + b1 = {bs}. Tích của chúng là lời gọi đệ quy thứ ba, cũng là lời gọi cuối.',
 		'k.sumsBig': 'z0 = {z0}, z2 = {z2}. Cộng hai nửa mà không nhớ: as = {as}, bs = {bs}. Ở đây một hệ số có thể lớn hơn 9 ({big}); trong đệ quy không có bước nhớ.',
 		'k.z1': 'mid = {as} · {bs} = {mid}. Trừ đi hai tích ngoài: z1 = mid − z0 − z2 = {mid} − {z0} − {z2} = {z1} = {cross}, hai tích chéo gộp lại.',
 		'k.combine': 'res = z0 + z1·10^{h} + z2·10^{n}: các hệ số {coef} (giá trị {v}). Ba tích nửa kích thước thay vì bốn.',
-		'k.carry': 'Gốc trả về các hệ số {coef}, có hệ số lớn hơn 9. kara_rec không bao giờ nhớ; một lượt nhớ ở nơi gọi cho {prod} = {A} · {B}. Số lời gọi: {calls}, số phép nhân một chữ số: {leaves} (nhân tay: {school}).',
+		'k.carry': 'Gốc trả về các hệ số {coef}, có hệ số lớn hơn 9. kara_rec không bao giờ nhớ; một lượt nhớ ở nơi gọi cho {prod} = {A} · {B}. Số lời gọi: {calls}, số phép nhân một chữ số: {leaves} (nhân thông thường: {school}).',
 	},
 };
 

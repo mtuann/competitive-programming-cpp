@@ -1,5 +1,5 @@
 // Stress test: z_function vs the definition (longest common prefix of s and s[i, n)) on random small
-// strings, and the 2n comparison bound.
+// strings, the 2n comparison bound, and a long string of equal letters that a quadratic version cannot finish.
 #define main template_demo_main
 #include "z-function.cpp"
 #undef main
@@ -57,6 +57,11 @@ int main() {
             for (int i = 0; i < n; ++i) s += char('a' + rng() % sigma);
         assert(z_function(s) == brute_z(s));
         assert(count_comparisons(s) <= 2LL * (long long)s.size());
+    }
+    {  // the template itself is linear: z[i] = n - i on "aaa...", milliseconds; O(n^2) would be about 5 * 10^11 steps
+        int n = 1000000;
+        vector<int> z = z_function(string(n, 'a'));
+        for (int i = 1; i < n; ++i) assert(z[i] == n - i);
     }
     cout << "z-function: ok\n";
     return 0;

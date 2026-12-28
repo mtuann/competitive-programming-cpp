@@ -88,8 +88,8 @@ export const messages: Messages = {
 	vi: {
 		factor: 'p − 1 = {phi}; các ước nguyên tố phân biệt là {qs}. Một ứng viên g là căn nguyên thủy khi và chỉ khi g^((p−1)/q) ≠ 1 với mọi ước đó.',
 		two: 'p = 2: số dư khác 0 duy nhất là 1, nên đáp án là 1.',
-		pow: 'g = {g}, q = {q}: {g}^({phi}/{q}) = {g}^{e} ≡ {v} (mod {p}). Khác 1, nên cấp của {g} không chia hết {e}.',
-		reject: 'g = {g}, q = {q}: {g}^{e} ≡ 1 (mod {p}). Cấp của {g} chia hết {e} < {phi}: loại {g}.',
+		pow: 'g = {g}, q = {q}: {g}^({phi}/{q}) = {g}^{e} ≡ {v} (mod {p}). Khác 1, nên cấp của {g} không phải là ước của {e}.',
+		reject: 'g = {g}, q = {q}: {g}^{e} ≡ 1 (mod {p}). Cấp của {g} là ước của {e} < {phi}: loại {g}.',
 		found: 'Mọi phép thử đều qua: {g} có cấp {phi} = p − 1, nên {g} là căn nguyên thủy nhỏ nhất theo modulo {p}.',
 	},
 };

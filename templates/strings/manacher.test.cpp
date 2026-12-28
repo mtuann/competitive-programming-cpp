@@ -1,5 +1,6 @@
 // Stress test: manacher_odd / manacher_even / longest_palindrome_bounds vs the definitions on random
-// small strings over 1-3 letters, plus the 2n comparison bound of each pass.
+// small strings over 1-3 letters, plus the 2n comparison bound of each pass and a long
+// string of equal letters that a quadratic version cannot finish.
 #define main template_demo_main
 #include "manacher.cpp"
 #undef main
@@ -64,6 +65,12 @@ int main() {
         assert(len == best);
         if (n) assert(is_pal(s, start, start + len - 1));
         assert(odd_comparisons(s) <= 2LL * n);
+    }
+    {  // the template itself is linear: exact radii on "aaa...", milliseconds; O(n^2) would be about 2.5 * 10^11 steps
+        int n = 1000000;
+        string s(n, 'a');
+        vector<int> d1 = manacher_odd(s), d2 = manacher_even(s);
+        for (int i = 0; i < n; ++i) assert(d1[i] == min(i, n - 1 - i) + 1 && d2[i] == min(i, n - i));
     }
     cout << "manacher: ok\n";
     return 0;

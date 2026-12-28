@@ -58,13 +58,13 @@ export const secondBestMessages = {
 	vi: {
 		tree: 'Kruskal dựng một cây khung nhỏ nhất T (xanh lá) có trọng số {total}. Mỗi cạnh còn lại tạo đúng một chu trình với một đường đi trên cây.',
 		loop: 'Cạnh {u}-{v} là khuyên: không cây khung nào chứa nó. Bỏ qua.',
-		path: 'Cạnh ngoài cây {u}-{v} (w = {w}) tạo chu trình với đường đi trên cây {path}: trọng số lớn nhất a = {a}, lớn nhất mà nhỏ hơn hẳn a là b = {b}.',
+		path: 'Cạnh ngoài cây {u}-{v} (w = {w}) tạo chu trình với đường đi trên cây {path}: trọng số lớn nhất a = {a}, lớn nhất mà nhỏ hơn ngặt a là b = {b}.',
 		less: 'a = {a} < w = {w}: bỏ cạnh trọng số {a} trên đường đi. Cây ứng viên: {total} + {w} − {a} = {cand}.',
 		tie: 'a = {a} = w: bỏ cạnh nặng nhất chỉ cho một cây khung nhỏ nhất khác, cùng trọng số {total}, không nặng hơn. Dùng b = {b}: {total} + {w} − {b} = {cand}.',
-		noStrict: 'a = {a} = w và mọi cạnh trên đường đi đều nặng {a}: cạnh này không cho cây nào nặng hơn hẳn. Bỏ qua.',
-		answer: 'Trọng số cây khung nhỏ thứ hai (chặt) = {best}. Nếu luôn dùng cạnh lớn nhất, kết quả sẽ là {naive}.',
-		answerSame: 'Trọng số cây khung nhỏ thứ hai (chặt) = {best} (ở đây không có cạnh bằng nhau, nên dùng cạnh lớn nhất cũng ra cùng kết quả).',
-		answerNone: 'Không có cây khung nào nặng hơn hẳn cây khung nhỏ nhất (mọi phép đổi đều giữ trọng số {total}).',
+		noStrict: 'a = {a} = w và mọi cạnh trên đường đi đều nặng {a}: cạnh này không cho cây nào nặng hơn ngặt. Bỏ qua.',
+		answer: 'Trọng số cây khung nhỏ thứ hai (ngặt) = {best}. Nếu luôn dùng cạnh lớn nhất, kết quả sẽ là {naive}.',
+		answerSame: 'Trọng số cây khung nhỏ thứ hai (ngặt) = {best} (ở đây không có cạnh bằng nhau, nên dùng cạnh lớn nhất cũng ra cùng kết quả).',
+		answerNone: 'Không có cây khung nào nặng hơn ngặt cây khung nhỏ nhất (mọi phép đổi đều giữ trọng số {total}).',
 		disconnected: 'Đồ thị không liên thông: không có cây khung nào.',
 	},
 };

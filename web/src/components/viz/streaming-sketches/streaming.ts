@@ -147,7 +147,7 @@ export const mgMessages: Messages = {
 	},
 	vi: {
 		init: 'Đọc luồng một lần với K = {K} bộ đếm. Mọi giá trị xuất hiện hơn n/(K + 1) lần chắc chắn còn giữ một bộ đếm ở cuối.',
-		initBm: 'K = 1 chính là bỏ phiếu đa số Boyer-Moore: một ứng viên và một bộ đếm. Giá trị xuất hiện hơn n/2 lần sẽ sống sót.',
+		initBm: 'K = 1 chính là bỏ phiếu đa số Boyer-Moore: một ứng viên và một bộ đếm. Giá trị xuất hiện hơn n/2 lần sẽ còn lại.',
 		inc: '{x} đã có bộ đếm: cộng 1 (giờ là {c}).',
 		new: '{x} chưa có bộ đếm và còn chỗ trống ({size} trên {K} đang dùng): mở bộ đếm bằng 1.',
 		full: '{x} chưa có bộ đếm và cả K bộ đã dùng: danh sách giờ có K + 1 = {K1} giá trị. Số đếm lớn thứ K + 1 là {cut}.',

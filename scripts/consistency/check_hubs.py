@@ -24,6 +24,7 @@ Usage:
     python3 scripts/consistency/check_hubs.py              # -> findings/hubs.jsonl, counts per rule
     python3 scripts/consistency/check_hubs.py --stdout
     python3 scripts/consistency/check_hubs.py --out FILE
+Exit status 1 when there is a finding (CI runs it with --stdout).
 """
 from __future__ import annotations
 
@@ -35,9 +36,9 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import DOCS, ROOT, strip_code, strip_front_matter, strip_imports_exports  # noqa: E402
+from common import DOCS, FINDINGS, ROOT, strip_code, strip_front_matter, strip_imports_exports  # noqa: E402
 
-DEFAULT_OUT = ROOT.parent / "level4-reports/merged/findings/hubs.jsonl"
+DEFAULT_OUT = FINDINGS / "hubs.jsonl"
 LINK = re.compile(r"(?<!!)\[(?:[^\[\]\n]|\[[^\[\]\n]*\])+\]\(([^)\s]+)\)")
 LOOP_HEAD = re.compile(r"(?i)^#{2,4}\s+(the practice loop|practice and testing workflow|learn,? practice,? (and )?look up|"
                        r"learn -> practice -> retrieve|vòng luyện tập|quy trình luyện tập và kiểm thử|học,? luyện,? tra cứu)\s*$")
@@ -190,7 +191,7 @@ def main() -> int:
     for k, v in sorted(c.items()):
         print(f"  {k}: {v}", file=sys.stderr)
     print(f"{len(findings)} findings in {len({x['file'] for x in findings})} files", file=sys.stderr)
-    return 0
+    return 1 if findings else 0
 
 
 if __name__ == "__main__":

@@ -38,13 +38,14 @@ static void ntt(vector<long long>& a, bool invert) {  // same transform as ntt.c
         j ^= bit;
         if (i < j) swap(a[i], a[j]);
     }
+    vector<long long> w(n / 2 + 1, 1);  // w[j] = wlen^j in the current stage
     for (int len = 2; len <= n; len <<= 1) {
         long long wlen = mod_pow(3, (MOD - 1) / len);
         if (invert) wlen = mod_pow(wlen, MOD - 2);
+        for (int j = 1; j < len / 2; ++j) w[j] = w[j - 1] * wlen % MOD;
         for (int i = 0; i < n; i += len) {
-            long long w = 1;
-            for (int j = 0; j < len / 2; ++j, w = w * wlen % MOD) {
-                long long u = a[i + j], v = a[i + j + len / 2] * w % MOD;
+            for (int j = 0; j < len / 2; ++j) {
+                long long u = a[i + j], v = a[i + j + len / 2] * w[j] % MOD;
                 a[i + j] = u + v < MOD ? u + v : u + v - MOD;
                 a[i + j + len / 2] = u - v >= 0 ? u - v : u - v + MOD;
             }

@@ -206,7 +206,7 @@ export const messages: Messages = {
 		start: 'n = {n}, x₀ = {x0}, c = {c}: đi theo x → x² + {c} (mod n). Brent giữ rùa x đứng yên và cho thỏ y chạy r = 1, 2, 4, … bước.',
 		jump: 'Vòng r = {r}: rùa đứng ở x = x{xi} = {x}; thỏ nhảy r bước tới x{yi0} mà không so sánh.',
 		step: 'Thỏ ở x{yi} = {y}: |x − y| = {diff}; q = q · {diff} mod n = {q}. Chưa tính gcd: gcd được gộp theo lô.',
-		stepHit: 'Thỏ ở x{yi} = {y}: |x − y| = {diff} và y ≡ x (mod {p}) một cách ngầm, nên p chia hết hiệu; q = {q} giờ mang thừa số {p}.',
+		stepHit: 'Thỏ ở x{yi} = {y}: |x − y| = {diff} và y ≡ x (mod {p}) một cách ngầm, nên p là ước của hiệu; q = {q} giờ mang thừa số {p}.',
 		gcd1: 'Hết lô: gcd(q, n) = gcd({q}, {n}) = 1. Chưa có ước: nhân đôi r.',
 		found: 'Hết lô: gcd(q, n) = gcd({q}, {n}) = {g}, một ước thực sự. {n} = {g} · {other}.',
 		over: 'gcd(q, n) = n: lô đã vượt quá (q thành bội của n). Chạy lại lô đó từng bước từ đầu lô.',

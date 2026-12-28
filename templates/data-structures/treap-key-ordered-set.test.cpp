@@ -27,6 +27,7 @@ int main() {
                 if (ok) assert(out == *next(s.begin(), k));
             }
             assert(t.size() == (int)s.size());
+            assert(t.empty() == s.empty());
         }
     }
     TreapOrderedSet<int> big;

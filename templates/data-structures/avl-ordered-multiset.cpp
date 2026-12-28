@@ -7,7 +7,7 @@
 //          predecessor(x, out) (largest key < x), successor(x, out) (smallest key > x), size(), height().
 // Complexity: O(log n) worst case per operation: height <= 1.44 log2(n + 2); 28 bytes per node.
 // Main trap: forgetting pull() (height and size) on the lower node first after a rotation, or using a single rotation
-//            in the LR / RL case.
+//            in the LR / RL case; k is 1-based here (0-based in the treap, PBDS and splay sets).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/balanced-bsts/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/balanced-bsts/ordinarybalancedtree/

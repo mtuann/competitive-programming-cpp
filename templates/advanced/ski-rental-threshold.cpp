@@ -1,9 +1,7 @@
-// Template: Ski-rental threshold policy for the first deterministic online
-// competitive-analysis benchmark.
-// Signal: one repeated rent-vs-buy decision with no future knowledge, where
-// the point is to compare one fixed online threshold rule against offline OPT.
-// Assumes: the route is normalized to unit rent cost and integer buy cost B,
-// so the rule is "rent B - 1 times, buy on day B if it ever arrives."
+// Template: ski-rental threshold rule (rent B - 1 days, buy on day B) and its worst competitive ratio.
+// Signal: a repeated rent-or-buy decision when the number of days is not known in advance; the cost of a fixed threshold
+//         is compared with the optimum that knows the future.
+// Assumes: rent costs 1 per day and buying costs an integer B >= 1.
 // Exposes: SkiRentalOutcome, evaluate_ski_rental(B, d), and
 // worst_ratio(B).
 // Complexity: O(1) per evaluated horizon.

@@ -37,7 +37,7 @@ const T = {
 			`a${o.i} = ${o.value}: L = ${o.L}, R = ${o.R}; l thuộc [${o.L + 1}, ${o.i}], r thuộc [${o.i}, ${o.R - 1}]; ${o.value} × ${o.left} × ${o.right} = ${o.term}; tổng đến đây ${o.running}`,
 		twice: 'bị đếm hai lần (hai minimum, hai chủ)',
 		once: 'được đếm một lần',
-		badTitle: 'chặt ở cả hai phía: số chủ của mỗi đoạn con',
+		badTitle: 'ngặt ở cả hai phía: số chủ của mỗi đoạn con',
 	},
 } as const;
 

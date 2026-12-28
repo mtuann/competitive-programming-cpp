@@ -4,7 +4,7 @@
     python3 scripts/cpp_changed_targets.py BASE [HEAD]
 
 Reads `git diff --name-status BASE HEAD` (HEAD defaults to the work tree's HEAD) and prints one path per line: the
-tested sources (as run_cpp_tests.py collects them: not helpers, not under variants/) whose result can depend on a
+tested sources (as run_cpp_tests.py collects them: not helpers; variants/ are included) whose result can depend on a
 changed file. Prints the single word FULL when everything must run, and nothing when no C++ test is affected.
 
 A changed file affects
@@ -64,8 +64,7 @@ def includers() -> dict[str, set[str]]:
 
 def tested(path: str) -> bool:
     p = ROOT / path
-    return (p.is_file() and path.endswith(".cpp") and not path.endswith(HELPER_SUFFIXES)
-            and "variants" not in path.split("/") and path.split("/")[0] in TREES)
+    return p.is_file() and path.endswith(".cpp") and not path.endswith(HELPER_SUFFIXES) and path.split("/")[0] in TREES
 
 
 def main() -> int:

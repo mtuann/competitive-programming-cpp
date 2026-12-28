@@ -9,7 +9,9 @@
 	import ArrowMarkers from '../../kit/ArrowMarkers.svelte';
 	import { arrowUrl } from '../../kit/arrows';
 	import type { Mark } from '../../kit/marks';
+	import type { Lang } from '../../kit/types';
 	import { arrowsOf, cellMarks, type Cell, type DpTableState } from './dp-table';
+	import { dpTableText } from './labels';
 
 	interface Props {
 		state: DpTableState;
@@ -18,9 +20,11 @@
 		cellHeight?: number;
 		/** Accessible name for the picture. */
 		label?: string;
+		/** Language of the name used when there is no label and no title. */
+		lang?: Lang;
 	}
 
-	let { state: s, cellWidth, cellHeight = 34, label }: Props = $props();
+	let { state: s, cellWidth, cellHeight = 34, label, lang = 'en' }: Props = $props();
 
 	/** Hydration-safe id for this table's arrow-head markers. */
 	const uid = $props.id();
@@ -84,7 +88,7 @@
 	viewBox={`0 0 ${width} ${height}`}
 	style={svgFit(width)}
 	role="img"
-	aria-label={label ?? s.title ?? 'DP table'}
+	aria-label={label ?? s.title ?? dpTableText[lang].table}
 >
 	<ArrowMarkers {uid} prefix="cpv-dpt-head" marks={HEAD_MARKS} size={9} refX={9} />
 	{#if s.title}<text class="cpv-title" x="1" y="12">{s.title}</text>{/if}

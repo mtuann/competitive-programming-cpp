@@ -146,7 +146,7 @@ static vector<int> fps_exp(const vector<int>& a, int n) {
 }
 
 // A^k mod x^n for any 0 <= k <= 10^18 (A^0 = 1, also for A = 0).
-static vector<int> fps_pow(const vector<int>& a, long long k, int n) {
+vector<int> fps_pow(const vector<int>& a, long long k, int n) {
     vector<int> r(n, 0);
     if (k == 0) { r[0] = 1; return r; }
     int t = 0;                                                     // A = c x^t (1 + ...)

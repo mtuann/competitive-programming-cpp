@@ -18,7 +18,7 @@ For each pair web/src/content/docs/X.md(x) and web/src/content/docs/vi/X.md(x):
              tags dropped; integers 0..3 ignored (number words: "two" / "hai")
 
 Findings go to <out>/en_vi.jsonl (file = VI path, line = line in the VI file), one JSON object per
-line, in the shared format of level4-reports/merged/COMMON.md.
+line, in the shared format of the checks (file, line, check, message).
 
 Usage:
     python3 scripts/consistency/check_en_vi.py                       # all pairs, default output
@@ -35,9 +35,12 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import FINDINGS  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "web" / "src" / "content" / "docs"
-DEFAULT_OUT = ROOT.parent / "level4-reports" / "merged" / "findings" / "en_vi.jsonl"
+DEFAULT_OUT = FINDINGS / "en_vi.jsonl"
 CHECK = "en_vi"
 RULES = ["headings", "math", "code", "inline-code", "links", "problemlist", "tiers", "codefile", "props", "numbers"]
 

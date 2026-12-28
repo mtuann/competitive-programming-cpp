@@ -18,7 +18,7 @@
 		vi: {
 			a: `Các số (1 đến ${MAX_COUNT} số, mỗi số 0..${MAX_VALUE})`,
 			err: `Nhập từ 1 đến ${MAX_COUNT} số nguyên từ 0 đến ${MAX_VALUE}.`,
-			note: 'Các hàng basis[b] là các vector đã lưu; vector basis[b] có bit cao nhất ở vị trí b (màu hổ phách). Dải bên dưới là dữ liệu vào: xanh lá = độc lập (đã lưu), xám = phụ thuộc (bị khử về 0). Sau khi chèn xong, max_xor duyệt các chốt từ cao xuống.',
+			note: 'Các hàng basis[b] là các vectơ đã lưu; vectơ basis[b] có bit cao nhất ở vị trí b (màu hổ phách). Dải bên dưới là dữ liệu vào: xanh lá = độc lập (đã lưu), xám = phụ thuộc (bị khử về 0). Sau khi chèn xong, max_xor duyệt các chốt từ cao xuống.',
 		},
 	};
 	const text = $derived(T[lang]);

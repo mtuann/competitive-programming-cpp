@@ -3,6 +3,7 @@
 
 Not a command: imported by survey.py and lint_consistency.py.
 
+- REPORTS, FINDINGS: where the checks write by default (environment variable CP_REPORTS, else build/reports);
 - iter_pages(): every MDX page under web/src/content/docs with its language (en / vi) and page type;
 - page_type(): topic, area, note, ladder, hotsheet, cheatsheet, notebook, docs, contest, practice, home;
 - Page: the raw text plus three blanked views that keep offsets and line numbers:
@@ -13,12 +14,16 @@ Not a command: imported by survey.py and lint_consistency.py.
 """
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+# Where the checks write their findings: build/ is git-ignored; CP_REPORTS puts them in another folder.
+REPORTS = Path(os.environ.get("CP_REPORTS") or ROOT / "build" / "reports")
+FINDINGS = REPORTS / "findings"
 DOCS = ROOT / "web" / "src" / "content" / "docs"
 
 

@@ -127,6 +127,8 @@ int main() {
         LPResult r = solve_lp(A, {0, 0, 1}, {10, -57, -9, -24});
         assert(r.status == LPStatus::OPTIMAL && fabsl(r.value - 1) < 1e-9L);
     }
+    // Breaking ratio ties by the first row instead of the smallest basic variable cycles here (7 degenerate pivots).
+    assert(solve_lp({{-4, 0, -2, 4, -2}, {1, -1, 1, 2, -2}}, {0, 0}, {1, -4, 3, -1, -3}).status == LPStatus::UNBOUNDED);
     // Klee-Minty cubes: max sum 2^(n-j) x_j, 2 sum_{j<i} 2^(i-j) x_j + x_i <= 5^i; optimum 5^n.
     for (int n = 1; n <= 8; ++n) {
         vector<vector<ld>> A(n, vector<ld>(n, 0));

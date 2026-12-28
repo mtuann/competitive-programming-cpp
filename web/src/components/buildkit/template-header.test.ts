@@ -24,6 +24,22 @@ describe('template headers', () => {
 		expect(parseTemplateHeader('// Template: x\n// Use when a grid is static.\n').signal).toBe('a grid is static.');
 		expect(parseTemplateHeader('// Template: x\n// Use when: a grid is static.\n').signal).toBe('a grid is static.');
 	});
+	it('ends a field at any label, so "State:" and "Note:" do not run into the signal or the cost', () => {
+		const h = parseTemplateHeader(
+			'// Template: x\n// Signal: one capacity,\n// many items.\n// State: dp[i][j] = best value\n// so far.\n// Complexity: O(n).\n// Recurrence (0/1): dp = max.\n// Note: is_good is monotone.\n',
+		);
+		expect([h.signal, h.complexity]).toEqual(['one capacity, many items.', 'O(n).']);
+	});
+	it('no signal or cost in the repo contains another header label', () => {
+		const bad = Object.entries(files)
+			.filter(([path]) => !path.endsWith('.test.cpp'))
+			.filter(([, code]) => {
+				const h = parseTemplateHeader(code);
+				return /(?:^|[.)] )(?:State|Idea|Note|Main trap|Exposes|Assumes):/.test(`${h.signal} ${h.complexity}`);
+			})
+			.map(([path]) => path);
+		expect(bad).toEqual([]);
+	});
 	it('splits a name into the part to scan by and the rest', () => {
 		expect(splitName('fast I/O')).toEqual(['fast I/O', '']);
 		expect(splitName('hash map (open addressing), fast')).toEqual(['hash map', ' (open addressing), fast']);

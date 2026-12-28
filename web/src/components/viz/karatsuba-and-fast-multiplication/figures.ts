@@ -32,7 +32,7 @@ export function overview(lang: Lang) {
 	const marks: Record<string, Mark> = { '0,0': 'done', '1,1': 'done', '0,1': 'candidate', '1,0': 'candidate' };
 	const caption = {
 		en: 'Split 1234 = 12·100 + 34 and 5678 = 56·100 + 78. Schoolbook needs all four half products. Karatsuba computes z0 = 34·78 = 2652 and z2 = 12·56 = 672 (green) and gets the sum of the two purple cells, 1904 + 936 = 2840, from one more product: (34 + 12)(78 + 56) − 2652 − 672 = 6164 − 3324 = 2840. Result: 2652 + 2840·100 + 672·10000 = 7006652.',
-		vi: 'Tách 1234 = 12·100 + 34 và 5678 = 56·100 + 78. Nhân tay cần đủ bốn tích nửa. Karatsuba tính z0 = 34·78 = 2652 và z2 = 12·56 = 672 (xanh lá), rồi lấy tổng hai ô tím, 1904 + 936 = 2840, từ chỉ một tích nữa: (34 + 12)(78 + 56) − 2652 − 672 = 6164 − 3324 = 2840. Kết quả: 2652 + 2840·100 + 672·10000 = 7006652.',
+		vi: 'Tách 1234 = 12·100 + 34 và 5678 = 56·100 + 78. Nhân thông thường cần đủ bốn tích nửa. Karatsuba tính z0 = 34·78 = 2652 và z2 = 12·56 = 672 (xanh lá), rồi lấy tổng hai ô tím, 1904 + 936 = 2840, từ chỉ một tích nữa: (34 + 12)(78 + 56) − 2652 − 672 = 6164 − 3324 = 2840. Kết quả: 2652 + 2840·100 + 672·10000 = 7006652.',
 	}[lang];
 	return {
 		rows,

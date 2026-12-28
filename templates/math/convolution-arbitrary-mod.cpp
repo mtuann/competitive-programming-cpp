@@ -36,16 +36,16 @@ static void ntt_mod(vector<int>& a, bool invert) {
         j ^= bit;
         if (i < j) swap(a[i], a[j]);
     }
+    vector<int> w(n / 2 + 1, 1);  // w[j] = wlen^j in the current stage
     for (int len = 2; len <= n; len <<= 1) {
         long long wlen = pw<P>(3, (P - 1) / len);
         if (invert) wlen = pw<P>(wlen, P - 2);
+        for (int j = 1; j < len / 2; ++j) w[j] = (int)(w[j - 1] * wlen % P);
         for (int i = 0; i < n; i += len) {
-            long long w = 1;
             for (int j = 0; j < len / 2; ++j) {
-                int u = a[i + j], v = (int)(a[i + j + len / 2] * w % P);
+                int u = a[i + j], v = (int)(1LL * a[i + j + len / 2] * w[j] % P);
                 a[i + j] = u + v >= P ? u + v - P : u + v;
                 a[i + j + len / 2] = u - v < 0 ? u - v + P : u - v;
-                w = w * wlen % P;
             }
         }
     }

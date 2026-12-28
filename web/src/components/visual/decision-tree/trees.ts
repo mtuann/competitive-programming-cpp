@@ -862,7 +862,7 @@ export const trees: Record<string, DecisionTreeSpec> = {
 								to: { topics: ['data-structures/mos-algorithm', 'data-structures/offline-tricks'] },
 							},
 							{
-								a: t('The k-th smallest value, answered online', 'Giá trị nhỏ thứ k, trả lời trực tuyến'),
+								a: t('The k-th smallest value, answered online', 'Giá trị nhỏ thứ k, trả lời online'),
 								to: { topics: ['data-structures/wavelet-tree', 'data-structures/persistent-data-structures'] },
 							},
 						],

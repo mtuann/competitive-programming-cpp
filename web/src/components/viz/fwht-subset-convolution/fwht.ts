@@ -143,7 +143,7 @@ export const messages: Messages = {
 		startInv: 'fwht_xor(a, true): phép biến đổi ngược vẫn là các phép bướm ấy, chạy trên tích …',
 		bfly: 'bit {bit} (len = {len}): hai mặt nạ {jb} và {kb} chỉ khác nhau ở bit {bit}. x = {x}, y = {y}: ô dưới nhận x + y = {s}, ô trên nhận x − y = {d}.',
 		layer: 'Xong bit {bit}: mỗi giá trị giờ trộn {block} mặt nạ chỉ khác nhau ở các bit 0..{bit}, mang dấu −1 khi phần bit chung có lẻ số bit 1.',
-		product: 'Nhân từng điểm, mỗi mặt nạ một phép nhân: â·b̂ = {p}. Trong cơ sở này tích chập xor chỉ là phép nhân thường.',
+		product: 'Nhân từng điểm, mỗi mặt nạ một phép nhân: â·b̂ = {p}. Trong cơ sở này tích chập xor chỉ là phép nhân thông thường.',
 		scale: '… rồi chia cho n = {n} (template nhân với 1/{n} theo modulo số nguyên tố): c = {c}.',
 		done: 'c = {c}: trùng với vét cạn trên cả {n2} cặp ({ops} phép bướm trong ba lần biến đổi thay cho {n2} phép nhân).',
 	},

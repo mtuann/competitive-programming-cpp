@@ -34,7 +34,7 @@ export const messages = {
 		stale: 'Lấy ({d}, {u}), nhưng dist[{u}] đã là {du} < {d}: đây là bản ghi cũ (một đề nghị cũ, dài hơn). Bạn bỏ qua nó.',
 		relax: 'Cạnh {u} → {v} (w = {w}): {d} + {w} = {cand} < {old}, nên cập nhật dist[{v}] = {cand}, parent[{v}] = {u}, đẩy ({cand}, {v}).',
 		keep: 'Cạnh {u} → {v} (w = {w}): {d} + {w} = {cand} không tốt hơn dist[{v}] = {old}. Không đổi gì.',
-		done: 'Heap rỗng. Các khoảng cách đã chốt là cuối cùng; các cạnh xanh lá tạo thành cây đường đi ngắn nhất.',
+		done: 'Heap rỗng. Các khoảng cách đã chốt đều đúng; các cạnh xanh lá tạo thành cây đường đi ngắn nhất.',
 	},
 };
 

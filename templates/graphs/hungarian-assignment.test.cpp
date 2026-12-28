@@ -2,7 +2,8 @@
 // Claims checked: (1) the cost equals the bitmask-DP minimum; (2) assignment() is injective and its cells sum to the
 // cost; (3) the potentials are feasible (u[i] + v[j] <= a[i][j] everywhere), tight on the chosen cells, zero on free
 // columns, and sum u + sum v equals the cost (the duality certificate); (4) the page's example (CSES sample) gives 33;
-// (5) rectangular, negative, equal and huge (1e9) costs; (6) n = m = 500 runs fast.
+// (5) rectangular, negative, equal and huge (1e9) costs; (6) n = m = 500 runs fast;
+// (7) solve() again on the same object, with the same and with new costs.
 #define main template_demo_main
 #include "hungarian-assignment.cpp"
 #undef main
@@ -72,6 +73,16 @@ int main() {
         long long hi = it % 4 == 0 ? 3 : it % 4 == 1 ? 20 : 1000000000;
         long long lo = it % 3 == 0 ? -hi : 0;
         check(n, m, rand_matrix(n, m, lo, hi), true);
+    }
+    for (int it = 0; it < 500; ++it) {
+        int m = static_cast<int>(rnd(1, 6)), n = static_cast<int>(rnd(1, m));
+        Hungarian h(n, m);
+        for (int round = 0; round < 3; ++round) {
+            h.a = rand_matrix(n, m, -20, 20);
+            long long expected = brute(n, m, h.a);
+            assert(h.solve() == expected);
+            assert(h.solve() == expected);
+        }
     }
     {
         int n = 500;

@@ -5,7 +5,8 @@
 //          left u to right v, read directly from a 1-based input; 0 = unmatched. Parallel edges are harmless.
 // Exposes: Kuhn km(nl, nr); km.add_edge(u, v); km.max_matching() -> size; match_l[u] (right partner of u, 0 = none),
 //          match_r[v] (left partner of v, 0 = none); km.vertex_cover() -> {left cover, right cover} after max_matching(),
-//          a minimum vertex cover with exactly max_matching() vertices.
+//          a minimum vertex cover with exactly max_matching() vertices. max_matching() may be called again after more
+//          add_edge calls: it keeps the pairs, goes on from them and returns the full size.
 // Complexity: O(nl * (nr + m)) time (nl searches, each tries every right vertex and reads every edge at most once);
 //             O(nl + nr + m) memory; recursion depth <= min(nl, nr) + 1.
 // Main trap: the graph must be bipartite with the sides fixed BEFORE matching; a general graph needs blossoms.
@@ -47,6 +48,7 @@ struct Kuhn {
     int max_matching() {
         int size = 0;
         for (int u = 1; u <= nl; ++u) {
+            if (match_l[u]) { ++size; continue; }  // matched by an earlier call
             ++stamp;
             if (try_kuhn(u)) ++size;
         }

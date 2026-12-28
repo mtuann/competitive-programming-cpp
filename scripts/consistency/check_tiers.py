@@ -34,10 +34,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from tier_rule import tier as rule_tier  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import FINDINGS  # noqa: E402
 
 DOCS = ROOT / "web/src/content/docs"
 POOLS = ROOT / "data/external-problem-pools.json"
-DEFAULT_OUT = ROOT.parent / "level4-reports/merged/findings/tiers.jsonl"
+DEFAULT_OUT = FINDINGS / "tiers.jsonl"
 PL = re.compile(r'<ProblemList\s+title="(Easy|Medium|Hard)"\s+problems=\{\[(.*?)\]\}\s*/>', re.S)
 ENTRY = re.compile(r"\{[^{}]*?\burl:\s*'([^']+)'[^{}]*\}")
 RATING = re.compile(r"\brating:\s*(\d+)")

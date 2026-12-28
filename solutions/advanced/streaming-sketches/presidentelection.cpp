@@ -2,7 +2,7 @@
 // Judge: Luogu
 // Source URL: https://www.luogu.com.cn/problem/P3765
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/advanced/streaming-sketches/presidentelection/
-// Limits (checked against the saved statement 2026-12-03): 1 <= n, m <= 5*10^5, sum of k_i <= 10^6, votes and
+// Limits: 1 <= n, m <= 5*10^5, sum of k_i <= 10^6, votes and
 // s_i in 1..n, 1 <= l_i <= r_i <= n; time 1 s to 5 s per test, memory 125 MB.
 // Each round: the winner of [l, r] is the candidate with more than half of its votes, else s; output it, then
 // k voters switch to the winner. Finally print the candidate with more than n/2 of all votes, or -1.

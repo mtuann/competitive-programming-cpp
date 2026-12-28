@@ -176,7 +176,6 @@ SOURCE_KIND_TAXONOMY = {
 
 SOURCE_ALIASES = {
     "csesproblemset": "CSES",
-    "atcodereducationaldpcontest": "AtCoder DP Contest",
     "uvaonlinejudge": "UVa",
 }
 
@@ -192,7 +191,9 @@ WORD_LABEL_OVERRIDES = {
     "#p": "#P",
     "1d": "1D",
     "2d": "2D",
+    "apio": "APIO",
     "apsp": "APSP",
+    "atcoder": "AtCoder",
     "bfs": "BFS",
     "cses": "CSES",
     "cf": "CF",
@@ -203,6 +204,7 @@ WORD_LABEL_OVERRIDES = {
     "fft": "FFT",
     "gcd": "GCD",
     "hld": "HLD",
+    "icpc": "ICPC",
     "imo": "Imos",
     "imos": "Imos",
     "inf": "INF",
@@ -222,7 +224,9 @@ WORD_LABEL_OVERRIDES = {
     "sssp": "SSSP",
     "stl": "STL",
     "tsp": "TSP",
+    "usaco": "USACO",
     "uva": "UVa",
+    "wf": "WF",
     "xor": "XOR",
     "mos": "Mo's",
 }
@@ -1876,6 +1880,47 @@ def validate_catalog_inputs() -> None:
     raise_for_issues(issues)
 
 
+def problem_page_key(url: str) -> str:
+    """Same problem page, same key: canonicalUrl() of web/src/components/finder/progress.ts (always https)."""
+    return re.sub(r"^http:", "https:", canonical_problem_url(url))
+
+
+def check_ladder_summaries(repo_rows: list[dict], issues: list[str]) -> None:
+    """Every problem of a Practice Ladder shows a statement summary: from its solved note, from a `summary` prop, or
+    from data/problem-summaries.json (EN and VI)."""
+    path = DATA_DIR / "problem-summaries.json"
+    stored = load_json(path).get("summaries", {}) if path.exists() else {}
+    known = {problem_page_key(url) for url, text in stored.items() if text.get("en") and text.get("vi")}
+    known |= {problem_page_key(row["judge_url"]) for row in repo_rows if row.get("judge_url")}
+    for page in sorted((CONTENT_DIR / "topics").rglob("*.mdx")):
+        for entry in ladder_entries_of_page(page):
+            url = entry["url"]
+            if is_http_url(url) and not entry.get("summary") and problem_page_key(url) not in known:
+                append_issue(issues, f"{repo_rel(page)}: ladder problem {url} has no solved note and no summary "
+                                     "(write one in data/summaries-incoming/, then scripts/consistency/merge_summaries.py).")
+
+
+def check_pool_names(external_problem_pools: dict[str, list[dict]], issues: list[str]) -> None:
+    """One problem that sits in the pools of several topics has one title, one source and one URL form."""
+    groups: dict[str, list[dict]] = {}
+    for rows in external_problem_pools.values():
+        for row in rows:
+            groups.setdefault(problem_page_key(row.get("url", "")), []).append(row)
+    for key, rows in groups.items():
+        for field in ("title", "source", "url"):
+            values = sorted({clean_value(row.get(field, "")) for row in rows})
+            if len(values) > 1:
+                append_issue(issues, f"external-problem-pools: {key} has more than one {field}: {', '.join(map(repr, values))}.")
+
+
+def check_reader_data() -> None:
+    """The checks of --check that do not stop a regeneration."""
+    issues: list[str] = []
+    check_ladder_summaries(build_problem_rows(), issues)
+    check_pool_names(load_json(EXTERNAL_PROBLEM_POOLS), issues)
+    raise_for_issues(issues)
+
+
 def generated_output_relpaths() -> list[str]:
     return [path.relative_to(ROOT).as_posix() for path in GENERATED_OUTPUT_PATHS]
 
@@ -2293,7 +2338,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="Regenerate outputs and fail if tracked generated files change.",
+        help="Regenerate outputs and fail if tracked generated files change, a ladder problem has no summary, or one "
+        "problem has two names in the pools.",
     )
     return parser.parse_args()
 
@@ -2307,6 +2353,7 @@ def main() -> None:
     generate_catalog_outputs()
     if args.check:
         ensure_generated_outputs_are_in_sync()
+        check_reader_data()
 
 
 if __name__ == "__main__":

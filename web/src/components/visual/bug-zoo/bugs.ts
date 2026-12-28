@@ -97,7 +97,7 @@ export const BUGS: Record<BugId, Bug> = {
 		},
 		tame: {
 			en: 'Decide what a tie does before coding, keep comparators strict (`<`), and test an input where everything is equal.',
-			vi: 'Quyết định trước khi code: hai phần tử bằng nhau thì xử lý thế nào; hàm so sánh phải chặt (`<`); thử một input toàn phần tử bằng nhau.',
+			vi: 'Quyết định trước khi code: hai phần tử bằng nhau thì xử lý thế nào; hàm so sánh phải ngặt (`<`); thử một input toàn phần tử bằng nhau.',
 		},
 		color: '#ef7d45',
 		severity: 2,
@@ -135,7 +135,7 @@ export const BUGS: Record<BugId, Bug> = {
 		name: { en: 'Modulo Mimic', vi: 'Rương Ma Số Âm' },
 		habitat: {
 			en: 'In C++ `(a - b) % m` can be negative: hashes, CRT, modular counting, anything that subtracts before the `%`.',
-			vi: 'Trong C++ `(a - b) % m` có thể âm: hash, định lý số dư Trung Hoa, đếm theo modulo, mọi chỗ trừ trước khi lấy `%`.',
+			vi: 'Trong C++ `(a - b) % m` có thể âm: hash, định lý thặng dư Trung Hoa, đếm theo modulo, mọi chỗ trừ trước khi lấy `%`.',
 		},
 		tame: {
 			en: 'Normalize with `((x % m) + m) % m`, or add `m` before every `%` that follows a subtraction.',

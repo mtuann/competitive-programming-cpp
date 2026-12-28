@@ -57,7 +57,7 @@ export const bkMessages = {
 		move: 'Back at R = {R}: every maximal clique with R and {v} is listed, so {v} moves from P to X.',
 	},
 	vi: {
-		call: 'R = {R}, P = {P}, X = {X}. Chốt {u} có {c} láng giềng trong P, nên chỉ rẽ nhánh trên P trừ N({u}) = {cand}.',
+		call: 'R = {R}, P = {P}, X = {X}. Chốt {u} có {c} đỉnh kề trong P, nên chỉ rẽ nhánh trên P trừ N({u}) = {cand}.',
 		report: 'P và X đều rỗng: R = {R} là một clique cực đại (thứ {i}).',
 		dead: 'P rỗng nhưng X = {X} thì không: R = {R} còn thêm được một đỉnh của X, nên không cực đại. Quay lui.',
 		move: 'Quay về R = {R}: mọi clique cực đại chứa R và {v} đã được liệt kê, nên {v} chuyển từ P sang X.',

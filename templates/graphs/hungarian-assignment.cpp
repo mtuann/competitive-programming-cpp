@@ -5,7 +5,8 @@
 //          directly from a 1-based input; index 0 is the algorithm's "virtual column". Forbidden cells: a large cost.
 // Exposes: Hungarian h(n, m); h.a[i][j] = cost; h.solve() -> minimum total cost; h.assignment()[i] = column of row i;
 //          h.p[j] = row in column j (0 = none); potentials h.u[1..n], h.v[1..m] with u[i] + v[j] <= a[i][j] on every
-//          cell and equality on the chosen cells (a certificate: the total equals sum u + sum v).
+//          cell and equality on the chosen cells (a certificate: the total equals sum u + sum v). solve() may be called
+//          again after a change of costs: it starts from zero.
 // Complexity: O(n^2 * m) time (n row insertions, each at most n + 1 rounds of an O(m) scan); O(n * m) memory.
 // Main trap: n > m loops forever (no free column is ever found); costs and potentials need long long when
 //            n * max|a| exceeds 2^31.
@@ -30,6 +31,8 @@ struct Hungarian {
     Hungarian(int n, int m) : n(n), m(m), a(n + 1, vector<long long>(m + 1, 0)), u(n + 1, 0), v(m + 1, 0), p(m + 1, 0), way(m + 1, 0) {}
 
     long long solve() {
+        u.assign(n + 1, 0), v.assign(m + 1, 0);
+        p.assign(m + 1, 0), way.assign(m + 1, 0);
         for (int i = 1; i <= n; ++i) {
             p[0] = i;  // row i waits in the virtual column 0
             int j0 = 0;

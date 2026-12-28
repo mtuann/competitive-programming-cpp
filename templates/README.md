@@ -1,6 +1,6 @@
 # Templates
 
-Short C++ files to copy in a contest. A template is code you can trust, not a tutorial: each file has a demo `main`, and most have a `.test.cpp` next to them.
+Short C++ files to copy in a contest. A template is code you can trust, not a tutorial: each file has a demo `main` and a `.test.cpp` next to it.
 
 - **Header fields.** Every file starts with a comment block: `Template` (name), `Signal` (when to reach for it), `Assumes` (index base, ranges, input shape), `Exposes` (what you call), `Complexity`, `Main trap`, `Links` (topic page and solved note).
 - **Folders.** `foundations`, `data-structures`, `graphs`, `dp`, `greedy`, `strings`, `math`, `combinatorics`, `geometry`, `advanced`, and `testing` (generator skeleton for stress tests).

@@ -142,7 +142,7 @@ const text = {
 		inner: 'bị phủ một phần: chỉ đi qua',
 		seg: 'đoạn [3, 6]',
 		fromB: 'đường của cây B, ở đúng nút như trong B',
-		moved: 'đường bị đẩy xuống sâu hơn (+1 thế năng mỗi tầng)',
+		moved: 'đường bị đẩy xuống sâu hơn (+1 hàm thế mỗi tầng)',
 	},
 } satisfies Record<Lang, Record<string, string>>;
 

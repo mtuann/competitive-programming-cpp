@@ -404,8 +404,8 @@ export const sqrtMessages: Messages = {
 		wholeSet: 'Dùng nguyên {wb}: nhãn gán = {x}, xóa nhãn cộng, sum = {x} × độ dài. {cells} ô đổi giá trị mà không ô nào bị chạm.',
 		wholeSum: 'Dùng nguyên {wb}: cộng các tổng đã lưu, {ws}. s = {s}.',
 		result: 'Đáp án {s} (vét cạn: {want}). Đã đọc {touched} ô và {nw} tổng khối cho một đoạn {len} ô.',
-		done: 'Xong cả {ops} thao tác. Mọi giá trị thật khớp với mảng thường.',
-		mismatch: 'Xong cả {ops} thao tác, nhưng có giá trị thật khác mảng thường.',
+		done: 'Xong cả {ops} thao tác. Mọi giá trị thật khớp với mảng thông thường.',
+		mismatch: 'Xong cả {ops} thao tác, nhưng có giá trị thật khác mảng thông thường.',
 	},
 };
 

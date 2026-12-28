@@ -90,7 +90,7 @@ export const messages: Messages = {
 	vi: {
 		start: 'Viết n = {n} và k = {k} trong hệ cơ số {p}, chữ số thấp nhất trước. Lucas: C(n, k) ≡ tích các C(n_i, k_i) (mod {p}).',
 		digit: 'Chữ số {i}: n_{i} = {ni}, k_{i} = {ki}. C({ni}, {ki}) ≡ {c} (mod {p}); kết quả = {r}.',
-		zero: 'Chữ số {i}: k_{i} = {ki} > n_{i} = {ni}, nên C({ni}, {ki}) = 0 và cả tích bằng 0: p chia hết C(n, k).',
+		zero: 'Chữ số {i}: k_{i} = {ki} > n_{i} = {ni}, nên C({ni}, {ki}) = 0 và cả tích bằng 0: p là ước của C(n, k).',
 		done: 'Hết chữ số: C({n}, {k}) ≡ {r} (mod {p}).',
 		outside: 'k > n (hoặc k < 0): C(n, k) = 0.',
 	},

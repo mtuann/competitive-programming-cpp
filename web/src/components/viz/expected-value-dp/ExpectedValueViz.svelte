@@ -18,7 +18,7 @@
 		vi: {
 			input: 'M; rồi mỗi vòng quay một nhóm: giá các mặt… (ví dụ 4; 1 1 2; 1 0 3)',
 			err: `Nhập M (1..${LIMITS.mMax}), rồi 1..${LIMITS.wheelsMax} vòng quay cách nhau bởi ";": giá 1..${LIMITS.costMax} và 1..${LIMITS.facesMax} mặt trong 0..M, ít nhất một mặt dương.`,
-			note: 'Cột x = số điểm đã có (chặn ở M). Hàng E_A, E_B, … = chi phí kỳ vọng nếu bạn quay vòng đó bây giờ rồi chơi tối ưu về sau; hàng cuối E = giá trị nhỏ nhất. Mặt 0 giữ bạn ở x: vòng tự thân, được giải cho từng vòng quay bằng rest / (1 − stay).',
+			note: 'Cột x = số điểm đã có (chặn ở M). Hàng E_A, E_B, … = chi phí kỳ vọng nếu bạn quay vòng đó bây giờ rồi chơi tối ưu về sau; hàng cuối E = giá trị nhỏ nhất. Mặt 0 giữ bạn ở x: khuyên, được giải cho từng vòng quay bằng rest / (1 − stay).',
 		},
 	};
 	const text = $derived(T[lang]);

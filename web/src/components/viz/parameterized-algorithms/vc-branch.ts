@@ -69,8 +69,8 @@ export const vcMessages = {
 		none: 'The search tree is exhausted: every vertex cover has more than {korig} vertices.',
 	},
 	vi: {
-		start: 'Ngân sách k = {k}. Hạt nhân trước: số dưới mỗi đỉnh là bậc (số láng giềng khác nhau).',
-		force: 'Đỉnh {v} có bậc {d} > k = {kold}: một phủ cỡ ≤ {kold} không chứa {v} phải chứa cả {d} láng giềng. {v} bị ép vào phủ; k = {k}.',
+		start: 'Ngân sách k = {k}. Hạt nhân trước: số dưới mỗi đỉnh là bậc (số đỉnh kề khác nhau).',
+		force: 'Đỉnh {v} có bậc {d} > k = {kold}: một phủ cỡ ≤ {kold} không chứa {v} phải chứa cả {d} đỉnh kề. {v} bị ép vào phủ; k = {k}.',
 		zero: 'Đỉnh {v} vẫn còn cạnh chưa phủ nhưng ngân sách bằng 0: không có phủ cỡ ≤ {korig}.',
 		many: 'Mọi bậc còn lại ≤ k = {k}, nên k đỉnh phủ tối đa k² = {kk} cạnh, nhưng còn {m} cạnh: không có.',
 		kernelOk: 'Xong hạt nhân: còn {m} cạnh, tối đa k² = {kk}. Giờ là cây tìm kiếm bị chặn với ngân sách {k}.',

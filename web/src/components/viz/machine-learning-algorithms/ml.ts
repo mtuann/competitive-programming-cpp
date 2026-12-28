@@ -353,8 +353,8 @@ export const kMessages: Messages = {
 	vi: {
 		init: 'Các tâm bắt đầu tại {k} điểm đầu tiên. Mỗi điểm vào cụm của tâm gần nhất (chỉ số nhỏ nhất nếu hòa). Chi phí = tổng bình phương khoảng cách = {cost}.',
 		update: 'Vòng {r}, cập nhật: mỗi tâm dời về trung bình của cụm mình. Chi phí không thể tăng: {cost}.',
-		assign: 'Vòng {r}, gán lại: {m} điểm tìm được tâm gần hơn hẳn và đổi cụm. Chi phí {cost}.',
-		'assign.none': 'Vòng {r}, gán lại: không điểm nào có tâm gần hơn hẳn. Lloyd dừng sau {r} vòng với chi phí {cost}.',
+		assign: 'Vòng {r}, gán lại: {m} điểm tìm được tâm gần hơn ngặt và đổi cụm. Chi phí {cost}.',
+		'assign.none': 'Vòng {r}, gán lại: không điểm nào có tâm gần hơn ngặt. Lloyd dừng sau {r} vòng với chi phí {cost}.',
 		done: 'Chi phí cuối {cost}; cách chia tốt nhất của các điểm này có chi phí {opt}. {verdict}',
 		cap: 'Đã đạt giới hạn {r} vòng với chi phí {cost} (cách chia tốt nhất có chi phí {opt}).',
 	},

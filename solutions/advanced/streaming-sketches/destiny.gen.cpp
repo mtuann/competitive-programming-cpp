@@ -14,6 +14,7 @@
 //   5. two values both above len / k: the smaller one is the answer
 //   6. k = 5 with four values each at len / 5 + 1 in the range
 //   7. all values equal
+//   8. two halves without a common heavy value: a merge that keeps the K largest counts without subtracting drops 5
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -41,6 +42,7 @@ int main(int argc, char** argv) {
             case 5: a = {4, 2, 4, 2, 1, 4, 2, 2, 4}; qs = {{1, 7, 3}, {1, 7, 4}, {2, 4, 3}, {2, 9, 3}, {1, 9, 4}, {3, 9, 3}, {1, 8, 3}, {4, 9, 4}}; break;
             case 6: a = {1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 5, 5}; qs = {{1, 12, 5}, {1, 14, 5}, {2, 13, 5}, {1, 14, 4}}; break;
             case 7: a.assign(9, 6); qs = {{1, 9, 2}, {3, 3, 5}, {2, 8, 5}}; break;
+            case 8: a = {4, 3, 4, 1, 4, 2, 5, 1, 5, 1, 5, 2, 5, 3, 3, 2}; qs = {{1, 16, 5}}; break;
             default: return 3;
         }
     } else if (mode == "max") {

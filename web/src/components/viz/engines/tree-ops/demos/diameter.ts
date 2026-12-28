@@ -4,7 +4,7 @@ import { extractBlock, lineTable } from '../../../kit/stepper/code';
 import { TreeCanvas, neighboursOf, type Panel, type TOStep, type TreeInput, type TreeOpsDef } from '../types';
 import { EXAMPLE_TREE } from './example';
 
-const code = extractBlock(template, 'int n = static_cast', 'cout << dist');
+const code = extractBlock(template, 'BfsResult bfs(');
 export const diameterLines = lineTable(code, { init: 'dist[source] = 0;', pop: 'int u = q.front();', push: ['dist[v] = dist[u] + 1;', 'q.push(v);'], end: 'while (!q.empty())' });
 const L = diameterLines;
 

@@ -146,7 +146,7 @@ static vector<int> fps_exp(const vector<int>& a, int n) {
 }
 
 // A^k mod x^n for any 0 <= k <= 10^18 (A^0 = 1, also for A = 0).
-static vector<int> fps_pow(const vector<int>& a, long long k, int n) {
+vector<int> fps_pow(const vector<int>& a, long long k, int n) {
     vector<int> r(n, 0);
     if (k == 0) { r[0] = 1; return r; }
     int t = 0;                                                     // A = c x^t (1 + ...)
@@ -186,7 +186,7 @@ static int mod_sqrt(int c) {
 }
 
 // One G with G^2 = A mod x^n, or an empty vector if there is none.
-static vector<int> fps_sqrt(const vector<int>& a, int n) {
+vector<int> fps_sqrt(const vector<int>& a, int n) {
     int t = 0;
     while (t < (int)a.size() && t < n && a[t] == 0) ++t;
     if (t == n || t == (int)a.size()) return vector<int>(n, 0);   // A = 0 mod x^n

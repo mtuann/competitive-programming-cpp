@@ -21,7 +21,7 @@ function randomValues(seed: number, size: number) {
 describe('two pointers visualizer model', () => {
 	it('code panel is the loop from the real template', () => {
 		expect(code.startsWith('int best = 0;')).toBe(true);
-		for (const needle of ['int best = 0', 'current_sum += a[r]', 'while (current_sum > limit)', 'current_sum -= a[l]', 'best = max(', 'cout << best']) {
+		for (const needle of ['int best = 0', 'current_sum += a[r]', 'while (current_sum > limit)', 'current_sum -= a[l]', 'best = max(', 'return best;']) {
 			expect(lineOf(code, needle), needle).toBeGreaterThan(0);
 		}
 	});

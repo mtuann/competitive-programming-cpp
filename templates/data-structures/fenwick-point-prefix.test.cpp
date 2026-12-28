@@ -1,4 +1,4 @@
-// Stress test: Fenwick vs a plain array on random point updates and range sums.
+// Stress test: Fenwick vs a plain array on random point updates and range sums; every prefix sum after every operation.
 #define main template_demo_main
 #include "fenwick-point-prefix.cpp"
 #undef main
@@ -24,7 +24,12 @@ int main() {
                 long long brute = 0;
                 for (int k = l; k <= r; ++k) brute += a[k];
                 assert(fw.sum_range(l, r) == brute);
-                assert(fw.sum_prefix(r) - fw.sum_prefix(l - 1) == brute);
+            }
+            long long prefix = 0;
+            assert(fw.sum_prefix(0) == 0);
+            for (int i = 1; i <= n; ++i) {
+                prefix += a[i];
+                assert(fw.sum_prefix(i) == prefix);
             }
         }
     }

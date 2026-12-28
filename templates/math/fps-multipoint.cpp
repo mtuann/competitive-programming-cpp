@@ -48,20 +48,20 @@ static void ntt(vector<int>& a, bool invert) {
         if (i < j) swap(a[i], a[j]);
     }
 
+    vector<int> w(n / 2 + 1, 1);  // w[j] = wlen^j in the current stage, so each power is computed only once
     for (int len = 2; len <= n; len <<= 1) {
         int wlen = mod_pow(PRIMITIVE_ROOT, (MOD - 1) / len);
         if (invert) wlen = mod_pow(wlen, MOD - 2);
+        for (int j = 1; j < len / 2; ++j) w[j] = static_cast<int>(1LL * w[j - 1] * wlen % MOD);
 
         for (int i = 0; i < n; i += len) {
-            long long w = 1;
             for (int j = 0; j < len / 2; ++j) {
                 int u = a[i + j];
-                int v = static_cast<int>(a[i + j + len / 2] * w % MOD);
+                int v = static_cast<int>(1LL * a[i + j + len / 2] * w[j] % MOD);
                 a[i + j] = u + v;
                 if (a[i + j] >= MOD) a[i + j] -= MOD;
                 a[i + j + len / 2] = u - v;
                 if (a[i + j + len / 2] < 0) a[i + j + len / 2] += MOD;
-                w = w * wlen % MOD;
             }
         }
     }

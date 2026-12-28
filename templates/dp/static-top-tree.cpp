@@ -179,4 +179,5 @@ int main() {
         t.update(v);
         cout << t.answer().b << '\n';
     }
+    return 0;
 }

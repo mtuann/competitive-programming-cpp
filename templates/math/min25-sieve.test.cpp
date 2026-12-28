@@ -27,7 +27,7 @@ int main() {
     auto powm = [](u64 a, int e, u64 m) { u64 r = 1 % m; a %= m; while (e--) r = r * a % m; return r; };
     vector<Fn> fns = {
         {{1, 1, 0}, [&](long long p, int e, long long, u64 m) { u64 s = 0; for (int i = 0; i <= e; ++i) s = (s + powm(p, i, m)) % m; return s; }},
-        {{-1, 1, 0}, [&](long long p, int e, long long pe, u64 m) { return (u64)((pe / p) * (p - 1)) % m; }},
+        {{-1, 1, 0}, [&](long long p, int, long long pe, u64 m) { return (u64)((pe / p) * (p - 1)) % m; }},
         {{-1, 0, 0}, [&](long long, int e, long long, u64 m) { return e == 1 ? m - 1 : (u64)0; }},
         {{2, 0, 0}, [&](long long, int e, long long, u64 m) { return (u64)(e + 1) % m; }},
         {{12345, 678, 0}, [&](long long p, int e, long long, u64 m) { return (12345ULL * e + 678ULL * ((u64)p % m)) % m; }},

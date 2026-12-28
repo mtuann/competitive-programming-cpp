@@ -303,7 +303,7 @@ export const LADDER: Rung[] = [
 		alt: { en: 'statements often say 5000', vi: 'đề hay cho 5000' },
 		complexity: 'n^2',
 		slower: 'n^3',
-		examples: { en: ['all pairs', 'LCS / edit distance', 'O(n²) DP'], vi: ['xét mọi cặp', 'LCS / khoảng cách sửa', 'DP O(n²)'] },
+		examples: { en: ['all pairs', 'LCS / edit distance', 'O(n²) DP'], vi: ['xét mọi cặp', 'LCS / khoảng cách chỉnh sửa', 'DP O(n²)'] },
 	},
 	{
 		n: 1e6,

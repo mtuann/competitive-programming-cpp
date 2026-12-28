@@ -1,6 +1,6 @@
 // Usage: node katex_check.mjs <statement folder> [...]  -> lists formulas in statement.md that KaTeX cannot render
 import { createRequire } from 'module'; import fs from 'fs'; import path from 'path';
-const require = createRequire('/Users/mitu/Desktop/work/projects/competitive-programming-cpp/web/package.json');
+const require = createRequire(new URL('../../web/package.json', import.meta.url));
 const katex = require('katex'); let bad = 0, n = 0;
 for (const dir of process.argv.slice(2)) {
   let t = fs.readFileSync(path.join(dir, 'statement.md'), 'utf8').replace(/```[\s\S]*?```/g, '');

@@ -111,7 +111,7 @@ export const messages: Messages = {
 	},
 	vi: {
 		'ev.init': 'e[{m}] = 0: có {m} điểm là xong (trạng thái kết thúc). Các trạng thái được điền từ x = {last} xuống 0, nên mọi trạng thái sau đã chốt khi tính x.',
-		'ev.action': 'x = {x}, vòng quay {w} (giá {c}): xác suất vòng tự thân stay = {stay}; rest = {c}{terms} = {rest}. Giải e = rest + stay · e: E_{w}({x}) = rest / (1 − stay) = {v}.',
+		'ev.action': 'x = {x}, vòng quay {w} (giá {c}): xác suất khuyên stay = {stay}; rest = {c}{terms} = {rest}. Giải e = rest + stay · e: E_{w}({x}) = rest / (1 − stay) = {v}.',
 		'ev.best': 'E({x}) = min({all}) = {v}: vòng quay {w} là lựa chọn tốt nhất khi có {x} điểm.',
 		'ev.done': 'E(0) = {v} ≈ {dec}: đáp án. Vòng quay tốt nhất với x = 0..{last}: {policy}.',
 	},

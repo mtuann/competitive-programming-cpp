@@ -58,7 +58,7 @@ static void ntt(vector<int>& a, bool invert) {
     }
 }
 
-static vector<int> convolution(vector<int> a, vector<int> b) {
+vector<int> convolution(vector<int> a, vector<int> b) {
     int result_size = static_cast<int>(a.size() + b.size() - 1);
     int n = 1;
     while (n < result_size) n <<= 1;

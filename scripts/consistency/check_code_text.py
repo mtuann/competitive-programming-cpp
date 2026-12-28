@@ -19,7 +19,7 @@ Rules (EN and VI pages under web/src/content/docs/):
 
 Complexity claims are not checked (agents do them).
 
-Findings: one JSON object per line in <out>/code_text.jsonl (shared format of level4-reports/merged/COMMON.md).
+Findings: one JSON object per line in findings/code_text.jsonl of the reports folder (common.REPORTS).
 
 Usage:
     python3 scripts/consistency/check_code_text.py                 # all pages, default output
@@ -38,9 +38,12 @@ from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import FINDINGS  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "web" / "src" / "content" / "docs"
-DEFAULT_OUT = ROOT.parent / "level4-reports" / "merged" / "findings" / "code_text.jsonl"
+DEFAULT_OUT = FINDINGS / "code_text.jsonl"
 CHECK = "code_text"
 RULES = ["path", "mark", "line-range", "line-mark", "line-content", "ident", "glance-template"]
 DEFAULT_RULES = [r for r in RULES if r != "line-mark"]  # line-mark: authors often explain unmarked lines on purpose

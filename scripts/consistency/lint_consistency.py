@@ -2,7 +2,7 @@
 """Consistency lint: wording, labels, notation, numbers, quotes, headings, terms, VI address, index conventions.
 
 Rules live in scripts/consistency/rules.json (see its $comment). Each finding is one JSON line in
-level4-reports/merged/findings/consistency.jsonl with the shared fields
+findings/consistency.jsonl in the reports folder (common.REPORTS) with the shared fields
 {file, line, check: "consistency/<rule id>", severity: fix|review, message, suggestion}.
 
 Usage:
@@ -36,7 +36,7 @@ import common  # noqa: E402
 
 ROOT = common.ROOT
 RULES = Path(__file__).resolve().parent / "rules.json"
-DEFAULT_OUT = ROOT.parent / "level4-reports" / "merged" / "findings" / "consistency.jsonl"
+DEFAULT_OUT = common.FINDINGS / "consistency.jsonl"
 SMALL = {"a", "an", "the", "and", "or", "nor", "but", "for", "of", "in", "on", "at", "to", "by", "vs", "vs.", "with", "as",
          "from", "into", "per", "via", "if", "than", "over", "onto", "up"}
 

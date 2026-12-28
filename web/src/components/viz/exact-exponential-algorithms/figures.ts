@@ -63,7 +63,7 @@ export function branchTree(lang: Lang) {
 		},
 		legend: [
 			{ mark: 'visited' as Mark, label: lang === 'vi' ? 'cạnh −1: bỏ v (xóa 1 đỉnh)' : 'edge −1: skip v (delete 1 vertex)' },
-			{ mark: 'candidate' as Mark, label: lang === 'vi' ? 'cạnh −4: lấy v (xóa v và ≥ 3 láng giềng)' : 'edge −4: take v (delete v and ≥ 3 neighbors)' },
+			{ mark: 'candidate' as Mark, label: lang === 'vi' ? 'cạnh −4: lấy v (xóa v và ≥ 3 đỉnh kề)' : 'edge −4: take v (delete v and ≥ 3 neighbors)' },
 			{ mark: 'muted' as Mark, label: lang === 'vi' ? 'các nút ở độ sâu 3; cây tiếp tục bên dưới' : 'nodes at depth 3; the tree continues below' },
 		],
 	};

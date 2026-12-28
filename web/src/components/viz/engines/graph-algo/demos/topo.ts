@@ -27,9 +27,9 @@ export const messages = {
 	vi: {
 		indeg: 'Đếm số cạnh đi vào: indeg[v] ghi dưới mỗi đỉnh.',
 		seed: 'Các đỉnh có indeg 0 không còn điều kiện trước nào: đẩy {list} vào hàng đợi.',
-		pop: 'Lấy u = {u} và thêm vào thứ tự (vị trí {k}). Giờ bạn xoá các cạnh đi ra từ nó.',
-		dec: 'Xoá cạnh {u} → {v}: indeg[{v}] giảm còn {dv}; {v} vẫn chờ các cạnh khác.',
-		push: 'Xoá cạnh {u} → {v}: indeg[{v}] về 0, mọi điều kiện trước của {v} đã xếp xong, đẩy {v} vào hàng đợi.',
+		pop: 'Lấy u = {u} và thêm vào thứ tự (vị trí {k}). Giờ bạn xóa các cạnh đi ra từ nó.',
+		dec: 'Xóa cạnh {u} → {v}: indeg[{v}] giảm còn {dv}; {v} vẫn chờ các cạnh khác.',
+		push: 'Xóa cạnh {u} → {v}: indeg[{v}] về 0, mọi điều kiện trước của {v} đã xếp xong, đẩy {v} vào hàng đợi.',
 		done: 'Hàng đợi rỗng và thứ tự có đủ {n} đỉnh: đây là một thứ tự tô-pô hợp lệ.',
 		cycle: 'Hàng đợi rỗng nhưng mới xếp được {k} trên {n} đỉnh: các đỉnh đỏ nằm trên hoặc sau một chu trình, nên không có thứ tự tô-pô.',
 	},
@@ -101,10 +101,10 @@ export const topoDef: GraphAlgoDef = {
 		],
 	},
 	legend: [
-		{ mark: 'active', label: { en: 'just popped / edge being removed', vi: 'vừa lấy ra / cạnh đang xoá' } },
+		{ mark: 'active', label: { en: 'just popped / edge being removed', vi: 'vừa lấy ra / cạnh đang xóa' } },
 		{ mark: 'candidate', label: { en: 'indeg 0, in the queue', vi: 'indeg 0, trong hàng đợi' } },
 		{ mark: 'done', label: { en: 'placed in the order', vi: 'đã xếp vào thứ tự' } },
-		{ mark: 'muted', label: { en: 'removed edge', vi: 'cạnh đã xoá' } },
+		{ mark: 'muted', label: { en: 'removed edge', vi: 'cạnh đã xóa' } },
 	],
 	run: topoSteps,
 };

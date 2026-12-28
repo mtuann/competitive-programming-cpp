@@ -53,6 +53,12 @@ int main() {
                 }
         }
     }
+    // 0x + 0y = c: only c = 0 has a solution, and then g = 0.
+    {
+        long long x, y, g;
+        assert(find_any_diophantine(0, 0, 0, x, y, g) && g == 0);
+        assert(!find_any_diophantine(0, 0, 5, x, y, g) && !find_any_diophantine(0, 0, -3, x, y, g));
+    }
     // Large coefficients near 1e9 (the limits in the header comment).
     {
         long long x, y, g;

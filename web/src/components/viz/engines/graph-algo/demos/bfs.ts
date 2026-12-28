@@ -3,7 +3,7 @@ import template from '../../../../../../../templates/graphs/bfs.cpp?raw';
 import { extractBlock, lineTable } from '../../../kit/stepper/code';
 import { Canvas, adjacency, type GAStep, type GraphAlgoDef, type GraphInput, type Panel } from '../types';
 
-const code = extractBlock(template, 'int n = static_cast', 'cout << dist');
+const code = extractBlock(template, 'BfsResult bfs(');
 export const bfsLines = lineTable(code, {
 	init: 'dist[source] = 0;',
 	pop: 'int u = q.front();',

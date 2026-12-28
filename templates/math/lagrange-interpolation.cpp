@@ -78,4 +78,5 @@ int main() {
     vector<long long> y = {0, 1, 5, 14};
     cout << lagrange_consecutive(y, 6) << '\n';                        // 91
     cout << lagrange_general({0, 1, 2, 3}, {0, 1, 5, 14}, 6) << '\n';  // 91
+    return 0;
 }

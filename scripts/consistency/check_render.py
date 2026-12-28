@@ -22,7 +22,7 @@ line is the first source line that holds the offending snippet (0 if not found).
 Authoring docs (docs/authoring/**) are skipped for math-in-code (they show syntax on purpose).
 
 Usage: python3 scripts/consistency/check_render.py [--out FILE] [--no-dist] [--no-mdx] [--stats]
-Default output: ../level4-reports/merged/findings/render.jsonl (relative to the repo root).
+Default output: findings/render.jsonl in the reports folder (common.REPORTS).
 """
 import argparse
 import html
@@ -37,10 +37,12 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
 import katex_scan  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import FINDINGS  # noqa: E402
 
 DIST = REPO / "web" / "dist"
 DOCS = REPO / "web" / "src" / "content" / "docs"
-DEFAULT_OUT = REPO.parent / "level4-reports" / "merged" / "findings" / "render.jsonl"
+DEFAULT_OUT = FINDINGS / "render.jsonl"
 
 SKIP_TAGS = {"script", "style", "code", "pre", "svg", "math", "textarea", "template", "noscript", "kbd", "samp"}
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}

@@ -8,7 +8,7 @@ import { extractBlock, lineTable } from '../kit/stepper/code';
 import { Canvas, adjacency, type GAStep, type GraphAlgoDef, type GraphInput, type Panel } from '../engines/graph-algo/types';
 import { bfsDef } from '../engines/graph-algo/demos/bfs';
 
-export const dfsCode = extractBlock(template, 'int n = static_cast', 'for (int x : order)');
+export const dfsCode = extractBlock(template, 'vector<int> dfs_order(');
 export const dfsLines = lineTable(dfsCode, {
 	init: 'st.push(source);',
 	pop: 'int u = st.top();',

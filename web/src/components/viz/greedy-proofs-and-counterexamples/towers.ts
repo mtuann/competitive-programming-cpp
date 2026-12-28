@@ -206,8 +206,8 @@ export const towersMessages: Messages = {
 	},
 	vi: {
 		start: 'Chưa có tháp nào. Với các khối sau, chỉ đỉnh của tháp là quan trọng, nên chương trình chỉ giữ multiset các đỉnh.',
-		find: 'Khối {k}: đỉnh nhỏ nhất lớn hơn hẳn {k} là {t}, ở tháp {tw}. upper_bound tìm ra nó.',
-		none: 'Khối {k}: không đỉnh nào lớn hơn hẳn {k}, nên không tháp nào nhận được nó.',
+		find: 'Khối {k}: đỉnh nhỏ nhất lớn hơn ngặt {k} là {t}, ở tháp {tw}. upper_bound tìm ra nó.',
+		none: 'Khối {k}: không đỉnh nào lớn hơn ngặt {k}, nên không tháp nào nhận được nó.',
 		onto: 'Đặt {k} lên tháp {tw}: đỉnh {t} thành {k}. Các đỉnh lớn hơn vẫn để dành cho khối lớn hơn.',
 		fresh: 'Mở tháp {tw} với khối {k}.',
 		done: 'Đã đặt hết: {p} tháp. Chuỗi {chain} không giảm, nên không hai khối nào của nó chung một tháp được: mọi cách xếp cần ít nhất {p} tháp.',

@@ -8,6 +8,7 @@
 // values divided by r_a * r_b. Positions are 1..n as in the statement.
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <vector>
 
@@ -26,6 +27,12 @@ int main() {
             long long count = m * r[a] - m * (m + 1) / 2;
             expected += (long double)count / (long double)(r[a] * r[b]);
         }
-    printf("%.6Lf\n", expected);   // printf rounds the stored value half to even, as the statement asks
+    // Round to 6 decimals, half to even. A tie such as 0.1390625 is stored a little above or below, so test for it.
+    long double t = expected * 1e6L;             // the answer in millionths
+    long long k = (long long)t;
+    long double rest = t - k;
+    if (fabsl(rest - 0.5L) < 1e-6L) k += k & 1;  // a tie, up to rounding error: go to the even neighbor
+    else if (rest > 0.5L) ++k;
+    printf("%lld.%06lld\n", k / 1000000, k % 1000000);
     return 0;
 }

@@ -17,10 +17,10 @@ problem pages: judge word outside the link 692, inside 249, no judge word 596): 
 the code and/or name is the link text:  CSES [Polynomial Queries](url), CF [1608B Build the Permutation](url),
 AtCoder [ABC258 G](url), Luogu [P3391](url), USACO 2019 December Gold [Name](url).
 
-Findings (COMMON.md format) -> level4-reports/merged/findings/links.jsonl
+Findings -> findings/links.jsonl in the reports folder (common.REPORTS)
   fix     exact unique match; suggestion = the full new line (all fixes of that line applied)
   review  unmatched (no URL in the site's data) or ambiguous (candidates in the message)
-Unmatched summary -> level4-reports/merged/findings/links-unmatched.csv (one row per problem, pages count).
+Unmatched summary -> findings/links-unmatched.csv (one row per problem, pages count).
 
 Usage:
   python3 -I scripts/consistency/link_mentions.py                 # dry run over all pages, write findings
@@ -42,10 +42,11 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import problem_url_map as pmap  # noqa: E402
+import common  # noqa: E402
 
 ROOT = pmap.ROOT
 DOCS = pmap.DOCS
-FINDINGS = os.path.abspath(os.path.join(ROOT, "..", "level4-reports", "merged", "findings"))
+FINDINGS = str(common.FINDINGS)
 CHECK = "links"
 
 # ---------------------------------------------------------------- masking

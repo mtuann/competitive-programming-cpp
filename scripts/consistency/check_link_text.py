@@ -37,9 +37,9 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import DOCS, ROOT, blank, jsx_tag_spans, strip_code, strip_front_matter, strip_imports_exports  # noqa: E402
+from common import DOCS, FINDINGS, ROOT, blank, jsx_tag_spans, strip_code, strip_front_matter, strip_imports_exports  # noqa: E402
 
-DEFAULT_OUT = ROOT.parent / "level4-reports/merged/findings/link-text.jsonl"
+DEFAULT_OUT = FINDINGS / "link-text.jsonl"
 ALIASES = Path(__file__).resolve().parent / "link_text_aliases.json"
 BASE = "/competitive-programming-cpp/"
 LINK = re.compile(r"(?<![!\\])\[((?:[^\[\]\n]|\[[^\[\]\n]*\])+)\]\(([^)\s]+)\)")

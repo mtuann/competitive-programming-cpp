@@ -42,6 +42,6 @@
 
 {#if shown}
 	<Figure {lang} legend={items} caption={text}>
-		<DpTableView state={shown} {cellWidth} label={text} />
+		<DpTableView state={shown} {cellWidth} {lang} label={text} />
 	</Figure>
 {/if}

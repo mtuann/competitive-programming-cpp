@@ -1,12 +1,14 @@
 // Template: Splay Tree Ordered Multiset
 // Signal: one self-adjusting ordered set where you explicitly want to learn
 // rotate/splay machinery, or you want a direct bridge into link-cut tree.
-// Assumes: keys are comparable with <; duplicates are stored through cnt.
+// Assumes: keys are comparable with <; duplicates are stored through cnt;
+// ranks are 0-based: kth_zero_based(0, out) is the smallest key, count_less(x) = number of keys < x.
 // Exposes: SplayOrderedMultiset with contains(), insert(), erase_one(),
 // count_less(), kth_zero_based(), predecessor(), successor(), size(), empty().
 // Complexity: amortized O(log n) per operation.
 // Main trap: forgetting to update parent pointers and subtree sizes after
-// rotations, or treating amortized time as worst-case per operation.
+// rotations, or treating amortized time as worst-case per operation;
+// k is 0-based here (1-based in avl-ordered-multiset.cpp and b-tree-ordered-set.cpp).
 // Links:
 //   Topic: https://mtuann.github.io/competitive-programming-cpp/topics/data-structures/splay-tree/
 //   Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/data-structures/balanced-bsts/ordinarybalancedtree/
@@ -252,7 +254,6 @@ private:
     void splay(int x) {
         while (!is_aux_root(x)) {
             int p = t[x].parent;
-            int g = t[p].parent;
             if (!is_aux_root(p)) {
                 if (is_right_child(x) == is_right_child(p)) {
                     rotate(p);

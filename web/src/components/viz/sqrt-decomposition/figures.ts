@@ -10,7 +10,7 @@ import { EXAMPLE_A, EXAMPLE_OPS, SqrtModel, bruteRun, frameOf, sqrtRun, type Op 
 
 const T = {
 	en: { brute: 'plain array (brute force)', wrong: 'differs from the plain array', blocks: 'Blocks of B = 3 over n = 10 cells' },
-	vi: { brute: 'mảng thường (vét cạn)', wrong: 'khác với mảng thường', blocks: 'Các khối B = 3 trên n = 10 ô' },
+	vi: { brute: 'mảng thông thường (vét cạn)', wrong: 'khác với mảng thông thường', blocks: 'Các khối B = 3 trên n = 10 ô' },
 } satisfies Record<Lang, Record<string, string>>;
 
 /** Step indices of the example run used as static figures, and the answers of its two sum operations. */

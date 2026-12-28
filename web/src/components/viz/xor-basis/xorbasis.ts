@@ -296,7 +296,7 @@ export function legend(lang: Lang): { mark: Mark; label: string }[] {
 			]
 		: [
 				{ mark: 'visited', label: 'bit bật (1)' },
-				{ mark: 'active', label: 'bit chốt / vector đang dùng' },
+				{ mark: 'active', label: 'bit chốt / vectơ đang dùng' },
 				{ mark: 'candidate', label: 'vừa lưu' },
 				{ mark: 'range', label: 'bit đang duyệt' },
 				{ mark: 'done', label: 'lấy vào ans / số độc lập' },

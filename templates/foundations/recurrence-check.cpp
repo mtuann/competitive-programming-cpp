@@ -26,7 +26,7 @@ struct Recurrence {
     long double a;                       // number of recursive calls
     long long num, den;                  // each call gets floor(n * num / den) elements
     function<long double(long double)> f;  // work of one call besides its children
-    map<long long, long double> memo;
+    map<long long, long double> memo = {};
 
     long double T(long long n) {
         if (n <= 1) return 1;

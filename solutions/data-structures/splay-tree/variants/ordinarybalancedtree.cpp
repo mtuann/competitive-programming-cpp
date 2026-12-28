@@ -239,7 +239,6 @@ private:
     void splay(int x) {
         while (!is_aux_root(x)) {
             int p = t[x].parent;
-            int g = t[p].parent;
             if (!is_aux_root(p)) {
                 if (is_right_child(x) == is_right_child(p)) {
                     rotate(p);

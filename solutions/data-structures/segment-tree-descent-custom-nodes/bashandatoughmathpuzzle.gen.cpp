@@ -23,7 +23,7 @@ using namespace std;
 mt19937_64 rng;
 long long rnd(long long lo, long long hi) { return lo + (long long)(rng() % (unsigned long long)(hi - lo + 1)); }
 
-struct Q { int t; long long a, b, c; };
+struct Q { int t; long long a, b, c = 0; };
 
 void print(const vector<long long> &a, const vector<Q> &qs) {
     string s = to_string(a.size()) + "\n";

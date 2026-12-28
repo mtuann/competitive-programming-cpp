@@ -314,6 +314,32 @@ class GenerateProblemCatalogTests(unittest.TestCase):
         write_json(gpc.TOPIC_RESOURCES, resources)
         self.assertIn("CSES task 2112 is not in data/cses-tasks.json", self.validation_message())
 
+    def test_check_reports_a_ladder_problem_without_summary(self) -> None:
+        self.configure_repo()
+        entry = "{ judge: 'POJ', name: 'Demo', url: 'http://poj.org/problem?id=%d'%s },"
+        write_text(
+            self.root / "web/src/content/docs/topics/foundations/demo.mdx",
+            "## Practice Ladder\n\n<ProblemList title=\"Easy\" problems={[\n"
+            + "\n".join([entry % (1, ""), entry % (2, ", summary: 'Short.'"), entry % (3, ""), entry % (4, "")])
+            + "\n]} />\n",
+        )
+        write_json(self.root / "data/problem-summaries.json", {"summaries": {"https://poj.org/problem?id=1": {"en": "a", "vi": "b"}}})
+        issues: list[str] = []
+        gpc.check_ladder_summaries([{"judge_url": "http://poj.org/problem?id=3"}], issues)
+        self.assertEqual(len(issues), 1)
+        self.assertIn("problem?id=4", issues[0])
+
+    def test_check_reports_two_names_for_one_problem(self) -> None:
+        def row(title: str, url: str) -> dict:
+            return {"title": title, "source": "CSES", "url": url}
+
+        url = "https://cses.fi/problemset/task/1745"
+        issues: list[str] = []
+        gpc.check_pool_names({"a": [row("Money Sums", url)], "b": [row("Money Sums", url)]}, issues)
+        self.assertEqual(issues, [])
+        gpc.check_pool_names({"a": [row("Money Sums", url)], "b": [row("Money sums", url + "/")]}, issues)
+        self.assertEqual(len(issues), 2)  # title and url
+
 
 if __name__ == "__main__":
     unittest.main()

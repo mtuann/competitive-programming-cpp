@@ -126,7 +126,7 @@ export const segMessages: Messages = {
 		'no.col': 'All four orientations are 0: both segments lie on one line, but no endpoint lies on the other segment, so there is a gap between them: they do not meet.',
 	},
 	vi: {
-		init: 'Hai đoạn ab = {a}–{b} và cd = {c}–{d}. Chúng cắt nhau đúng khi mỗi đoạn có hai đầu mút của đoạn kia ở hai phía khác nhau.',
+		init: 'Hai đoạn ab = {a}–{b} và cd = {c}–{d}. Chúng cắt nhau khi và chỉ khi mỗi đoạn có hai đầu mút của đoạn kia ở hai phía khác nhau.',
 		orient: '{key} = dấu của cross({p}{q}, {p}{r}) = {cr}: {r} nằm {side} đường {p}→{q}. Diện tích có dấu của tam giác tô màu cùng dấu đó.',
 		'on.yes': '{key} bằng 0 nên {r} nằm trên đường thẳng {p}{q}, và nằm giữa {p} và {q}: hai đoạn chạm nhau tại {r}.',
 		'on.no': '{r} nằm trên đường thẳng {p}{q} nhưng ngoài đoạn, nên riêng điều này không làm chúng gặp nhau.',

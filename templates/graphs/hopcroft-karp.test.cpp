@@ -80,6 +80,19 @@ int main() {
             hk.add_edge(i, i);
         }
         assert(hk.max_matching() == n);
+        assert(hk.max_matching() == n);  // a second call returns the full size, not the 0 new pairs
+    }
+    for (int it = 0; it < 1000; ++it) {  // edges in two batches, one max_matching() after each
+        int nl = rnd(1, 7), nr = rnd(1, 7);
+        HopcroftKarp hk(nl, nr);
+        vector<pair<int, int>> e;
+        for (int batch = 0; batch < 2; ++batch) {
+            for (int i = rnd(0, 7); i > 0; --i) {
+                e.push_back({rnd(1, nl), rnd(1, nr)});
+                hk.add_edge(e.back().first, e.back().second);
+            }
+            assert(hk.max_matching() == brute(nl, nr, e));
+        }
     }
     {
         int n = 100000, m = 200000;

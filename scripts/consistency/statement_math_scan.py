@@ -99,7 +99,7 @@ def main():
     ap.add_argument("--hits", nargs="?", const="all", metavar="RULE", help="list every hit (optionally one rule)")
     ap.add_argument("--plain", action="store_true", help="only hits without a $...$ formula in them")
     ap.add_argument("--jsonl", metavar="FILE", help="also write every hit as a finding (shared findings format; the "
-                    "sheets read level4-reports/merged/findings/statements.jsonl)")
+                    "sheets read findings/statements.jsonl of the reports folder)")
     a = ap.parse_args()
     out = []
     root = pathlib.Path(a.root)

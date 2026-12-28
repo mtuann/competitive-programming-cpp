@@ -296,7 +296,7 @@ export const messages: Messages = {
 	},
 	vi: {
 		start: '{n} nửa mặt phẳng hướng vào trong, mỗi cạnh đa giác một cái, cộng bốn cạnh của hộp [−{box}, {box}]². Hộp làm kết quả luôn bị chặn, nên kết quả rỗng thật sự nghĩa là "không có điểm nào thỏa mãn".',
-		sorted: 'Sắp xếp theo góc của vector chỉ phương: {m} nửa mặt phẳng, trong mỗi nhóm cùng hướng thì cái chặt nhất đứng trước.',
+		sorted: 'Sắp xếp theo góc của vectơ chỉ phương: {m} nửa mặt phẳng, trong mỗi nhóm cùng hướng thì cái chặt nhất đứng trước.',
 		dedup: '{a} cùng hướng với {b} ({ang}) và không chặt hơn: bỏ nó đi. Trong mỗi hướng chỉ nửa mặt phẳng chặt nhất mới có tác dụng.',
 		popback: 'Đỉnh ({x}, {y}) ở cuối nằm ngoài {h}: nửa mặt phẳng {gone} tạo ra nó không còn chạm vào miền nữa. Loại nó.',
 		popfront: 'Đỉnh ({x}, {y}) ở đầu nằm ngoài {h}: loại {gone} khỏi đầu deque.',

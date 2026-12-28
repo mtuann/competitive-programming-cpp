@@ -40,10 +40,12 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts" / "statement_cache"))
 from build_index import PATS  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import FINDINGS  # noqa: E402
 
 DOCS = REPO / "web" / "src" / "content" / "docs"
 STMT = REPO / "statements"
-DEFAULT_OUT = REPO.parent / "level4-reports" / "merged" / "findings" / "samples.jsonl"
+DEFAULT_OUT = FINDINGS / "samples.jsonl"
 
 # ------------------------------------------------------------------ statements
 

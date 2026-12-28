@@ -24,10 +24,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "consistency"))
+from common import FINDINGS  # noqa: E402
 from problem_url_map import normalize_name, problem_id  # noqa: E402
 
 DOCS = ROOT / "web/src/content/docs"
-DEFAULT_OUT = ROOT.parent / "level4-reports/merged/findings/cross.jsonl"
+DEFAULT_OUT = FINDINGS / "cross.jsonl"
 _S = r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\""
 ENTRY = re.compile(r"\{((?:[^{}'\"]|" + _S + r")*)\}")
 FIELD = re.compile(r"(\w+):\s*(" + _S + r")")

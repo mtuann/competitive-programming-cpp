@@ -44,7 +44,7 @@ export const primMessages = {
 		keep: 'Cạnh {u}-{v} (w = {w}) không rẻ hơn key[{v}] = {old}.',
 		done: 'Heap rỗng: các cạnh xanh lá tạo thành một cây khung nhỏ nhất có trọng số {total}.',
 		disconnected: 'Heap rỗng nhưng chỉ {k} trên {n} đỉnh vào cây: đồ thị không liên thông.',
-		sptPop: 'Dijkstra lấy ({k}, {u}): dist[{u}] = {k} là cuối cùng; cạnh đi vào {u} nặng {w}.',
+		sptPop: 'Dijkstra lấy ({k}, {u}): dist[{u}] = {k} không đổi nữa; cạnh đi vào {u} nặng {w}.',
 		sptRelax: 'Cạnh {u}-{v}: {du} + {w} = {cand} < {old}, nên dist[{v}] = {cand}, parent[{v}] = {u}.',
 		sptKeep: 'Cạnh {u}-{v}: {du} + {w} = {cand} không tốt hơn dist[{v}] = {old}.',
 		sptDone: 'Cây đường đi ngắn nhất từ {s}: tổng trọng số các cạnh là {total}, nhưng cây khung nhỏ nhất chỉ nặng {mst}.',

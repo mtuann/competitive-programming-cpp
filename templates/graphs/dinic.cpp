@@ -4,7 +4,8 @@
 //   vertex numbers as read (vertex 0 unused, or free for a super source). Directed edges with integral
 //   capacities >= 0 (an undirected edge = two directed edges); s != t; long long capacities and flow.
 // Exposes: Dinic with add_edge(u, v, cap), max_flow(s, t), min_cut_side(s) (call after max_flow).
-// Complexity: O(V^2 E) worst case, O(E sqrt(V)) on unit networks (matching); memory 2 arcs of 16 bytes per edge.
+// Complexity: O(V^2 E) worst case, O(E sqrt(V)) on unit networks (matching); memory 2 arcs of 16 bytes per edge;
+//   recursion depth <= the level of t, up to V - 1: a path of 2*10^5 vertices overflows an 8 MB stack.
 // Main trap: forgetting the reverse arc (cap 0) or updating only the forward arc; reading the cut before the flow
 //   is maximum; max_flow(s, s) never stops.
 // Links:

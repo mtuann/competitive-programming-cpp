@@ -12,9 +12,10 @@ static long long dp_term(const vector<long long>& c, const vector<long long>& in
     for (long long i = k; i <= n; ++i) {
         long long v = 0;
         for (int j = 0; j < k; ++j) v = (v + (long long)((__int128)c[j] * f[i - 1 - j] % MOD)) % MOD;
+        if (v < 0) v += MOD;
         f.push_back(v);
     }
-    return f[n] % MOD;
+    return (f[n] % MOD + MOD) % MOD;
 }
 
 static bool same(const Matrix& x, const Matrix& y) { return x.a == y.a; }
@@ -46,6 +47,13 @@ int main() {
     }
     // Throwing Dice: f(8) = 125 with c = 1..1 and f(0..5) = 1, 1, 2, 4, 8, 16.
     assert(nth_term({1, 1, 1, 1, 1, 1}, {1, 1, 2, 4, 8, 16}, 8) == 125);
+    // Negative coefficients and base values: f(n) = f(n-1) - f(n-2) is 0, 1, 1, 0, -1, -1, 0, 1, ... (period 6).
+    {
+        const long long period[6] = {0, 1, 1, 0, MOD - 1, MOD - 1};
+        for (long long n = 0; n < 30; ++n) assert(nth_term({1, -1}, {0, 1}, n) == period[n % 6]);
+        assert(nth_term({1, -1}, {0, 1}, 1000000000000000000LL) == period[1000000000000000000LL % 6]);
+        assert(nth_term({-1}, {1}, 3) == MOD - 1 && nth_term({5}, {-2}, 0) == MOD - 2);
+    }
     mt19937_64 rng(20261202);
     auto rnd = [&](long long lo, long long hi) { return lo + (long long)(rng() % (unsigned long long)(hi - lo + 1)); };
     // mat_pow vs repeated multiplication, random k x k matrices with full-size entries.
@@ -66,8 +74,8 @@ int main() {
     for (int round = 0; round < 2000; ++round) {
         int k = (int)rnd(1, 6);
         vector<long long> c(k), init(k);
-        for (auto& v : c) v = rnd(0, 2) == 0 ? rnd(0, MOD - 1) : rnd(0, 3);
-        for (auto& v : init) v = rnd(0, MOD - 1);
+        for (auto& v : c) v = rnd(0, 2) == 0 ? rnd(-MOD + 1, MOD - 1) : rnd(-3, 3);
+        for (auto& v : init) v = rnd(-MOD + 1, MOD - 1);
         long long n = rnd(0, 300);
         assert(nth_term(c, init, n) == dp_term(c, init, n));
     }

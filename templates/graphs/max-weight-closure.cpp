@@ -6,6 +6,7 @@
 // Exposes: Dinic (add_edge, max_flow, min_cut_side), max_weight_closure(w, needs) -> {best, chosen}.
 // Complexity: one max flow on n + 2 vertices and n + |needs| edges: Dinic O(V^2 E) in the worst case, far less in
 //   practice; O(V + E) memory. Reading the cut is one BFS on the residual graph after max_flow.
+//   The DFS of Dinic has recursion depth <= the level of t, up to V - 1: a path of 2*10^5 vertices overflows an 8 MB stack.
 // Main trap: an INF that is not larger than the sum of the finite capacities (the cut may then break a rule),
 //   or a "needs" edge in the wrong direction (i -> j means: i on the source side forces j on the source side).
 // Links:

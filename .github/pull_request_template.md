@@ -1,0 +1,3 @@
+- What changed and why:
+- Checks run (`python3 scripts/check_all.py`, and `npm run check:mdx` in `web/` for pages):
+- Vietnamese twin: updated / still open / not needed
