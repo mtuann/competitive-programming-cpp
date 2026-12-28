@@ -5,7 +5,7 @@
 // of the augmented matrix is already in [0, mod); rows 0..n-1, columns 0..m-1 (0-based), and
 // column m holds the right-hand side b (the matrix is n x (m + 1), n, m >= 1).
 // Exposes: pow_mod(a, e, mod), struct GaussResult {status, rank, x, where}, gauss_mod_prime(a, mod).
-// Complexity: O(rank * n * m) multiplications (at most n * (m + 1) * min(n, m)); memory: the matrix.
+// Complexity: O(rank * n * m) multiply-mods, memory: the matrix. Fixed mod, tight limit: make it a constexpr (faster %).
 // Main trap: a composite modulus (a nonzero pivot need not be invertible), and forgetting the
 // "0 = nonzero" check before printing x.
 // Links:
@@ -50,8 +50,8 @@ GaussResult gauss_mod_prime(vector<vector<long long>> a, long long mod) {
         for (int j = col; j <= m; ++j) a[row][j] = a[row][j] * inv % mod;
         for (int i = 0; i < n; ++i) {
             if (i == row || a[i][col] == 0) continue;
-            long long factor = a[i][col];
-            for (int j = col; j <= m; ++j) a[i][j] = (a[i][j] - factor * a[row][j] % mod + mod) % mod;
+            long long factor = mod - a[i][col];  // adding factor * row subtracts a[i][col] * row
+            for (int j = col; j <= m; ++j) a[i][j] = (a[i][j] + factor * a[row][j]) % mod;
         }
         where[col] = row;
         ++row;

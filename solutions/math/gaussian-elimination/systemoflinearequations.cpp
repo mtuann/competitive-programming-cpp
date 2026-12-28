@@ -4,6 +4,8 @@
 // Note: https://mtuann.github.io/competitive-programming-cpp/practice/ladders/math/gaussian-elimination/systemoflinearequations/
 // Gauss-Jordan elimination modulo the prime 10^9 + 7 (templates/math/gaussian-elimination-mod-prime.cpp):
 // any solution with free variables = 0, or -1. n, m <= 500: at most about 6.3 * 10^7 multiply-mods.
+// MOD is a compile-time constant here (the template takes it as a parameter): the compiler then replaces
+// each slow 64-bit division by a multiplication, which the 1 s limit needs.
 
 #include <iostream>
 #include <utility>
@@ -11,14 +13,13 @@
 
 using namespace std;
 
-static const long long MOD = 1000000007;
+constexpr long long MOD = 1000000007;
 
-long long pow_mod(long long a, long long e, long long mod) {
-    long long result = 1 % mod;
-    a %= mod;
+long long pow_mod(long long a, long long e) {
+    long long result = 1;
     while (e > 0) {
-        if (e & 1) result = result * a % mod;
-        a = a * a % mod;
+        if (e & 1) result = result * a % MOD;
+        a = a * a % MOD;
         e >>= 1;
     }
     return result;
@@ -31,7 +32,7 @@ struct GaussResult {
     vector<int> where;
 };
 
-GaussResult gauss_mod_prime(vector<vector<long long>> a, long long mod) {
+GaussResult gauss_mod_prime(vector<vector<long long>> a) {
     const int n = (int)a.size();
     const int m = (int)a[0].size() - 1;
     vector<int> where(m, -1);
@@ -41,12 +42,12 @@ GaussResult gauss_mod_prime(vector<vector<long long>> a, long long mod) {
         while (sel < n && a[sel][col] == 0) ++sel;
         if (sel == n) continue;
         swap(a[sel], a[row]);
-        long long inv = pow_mod(a[row][col], mod - 2, mod);
-        for (int j = col; j <= m; ++j) a[row][j] = a[row][j] * inv % mod;
+        long long inv = pow_mod(a[row][col], MOD - 2);
+        for (int j = col; j <= m; ++j) a[row][j] = a[row][j] * inv % MOD;
         for (int i = 0; i < n; ++i) {
             if (i == row || a[i][col] == 0) continue;
-            long long factor = a[i][col];
-            for (int j = col; j <= m; ++j) a[i][j] = (a[i][j] - factor * a[row][j] % mod + mod) % mod;
+            long long factor = MOD - a[i][col];  // adding factor * row subtracts a[i][col] * row: one % per entry
+            for (int j = col; j <= m; ++j) a[i][j] = (a[i][j] + factor * a[row][j]) % MOD;
         }
         where[col] = row;
         ++row;
@@ -67,7 +68,7 @@ int main() {
     vector<vector<long long>> a(n, vector<long long>(m + 1));
     for (auto& r : a)
         for (auto& v : r) cin >> v;  // 0 <= v < MOD already
-    GaussResult res = gauss_mod_prime(a, MOD);
+    GaussResult res = gauss_mod_prime(a);
     if (res.status == 0) {
         cout << -1 << '\n';
         return 0;

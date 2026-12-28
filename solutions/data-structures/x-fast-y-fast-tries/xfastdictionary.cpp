@@ -64,10 +64,16 @@ struct PrefixTable {
         tab[i].key = EMPTY;
         used--;
     }
-    void grow() {
+    void reserve(size_t entries) {  // room for this many entries without growing
+        size_t slots = tab.size();
+        while (slots < 2 * entries) slots *= 2;
+        if (slots > tab.size()) rebuild(slots);
+    }
+    void grow() { rebuild(tab.size() * 2); }
+    void rebuild(size_t slots) {
         vector<Slot> old;
         old.swap(tab);
-        tab.assign(old.size() * 2, {EMPTY, 0, 0});
+        tab.assign(slots, {EMPTY, 0, 0});
         mask = tab.size() - 1;
         used = 0;
         for (const Slot& s : old)
@@ -86,6 +92,15 @@ struct XFastTrie {
     static int bit(uint32_t x, int d) { return (x >> (W - 1 - d)) & 1; }  // the bit below level d
 
     int size() const { return n; }
+
+    // Room for `keys` keys: levels 0..L hold at most 2 * keys prefixes, L = floor(log2 keys), and each
+    // of the W - L levels below holds at most `keys`. Saves all the rebuilding while the table grows.
+    void reserve(size_t keys) {
+        int L = 0;
+        while (L < W && (size_t(2) << L) <= keys) L++;
+        t.reserve(keys * (W - L + 2));
+    }
+
     bool contains(uint32_t x) { return t.find(code(x, W)) != nullptr; }
 
     // Deepest level d < W whose prefix of x is stored. Needs n > 0 and x not stored:
@@ -124,8 +139,9 @@ struct XFastTrie {
     bool insert(uint32_t x) {
         if (contains(x)) return false;
         uint32_t p = NONE, s = NONE;                   // the neighbors of x: one search finds both
+        int d = -1;                                    // the deepest stored prefix of x (-1: empty trie)
         if (n > 0) {
-            int d = deepest(x);
+            d = deepest(x);
             PrefixTable::Slot* u = t.find(code(x, d));
             if (bit(x, d) == 0) s = u->a, p = t.find(code(s, W))->a;
             else p = u->b, s = t.find(code(p, W))->b;
@@ -133,8 +149,10 @@ struct XFastTrie {
         t.add(code(x, W), p, s);                       // link the new leaf between p and s
         if (p != NONE) t.find(code(p, W))->b = x;
         if (s != NONE) t.find(code(s, W))->a = x;
-        for (int d = 0; d < W; d++) {                  // every prefix of x: create it or widen its range
-            PrefixTable::Slot* u = t.add(code(x, d), x, x);
+        for (int e = d + 1; e < W; e++) t.add(code(x, e), x, x);  // the prefixes below level d are new
+        for (; d >= 0; d--) {                          // the others exist: widen [min, max], bottom up
+            PrefixTable::Slot* u = t.find(code(x, d));
+            if (u->a < x && x < u->b) break;           // x is inside, so it is inside every range above
             if (x < u->a) u->a = x;
             if (x > u->b) u->b = x;
         }
@@ -164,6 +182,7 @@ int main() {
     int q;
     if (scanf("%d", &q) != 1) return 0;
     XFastTrie<31> s;
+    s.reserve(q);  // at most q keys
     auto out = [](uint32_t v) { printf("%lld\n", v == XFastTrie<31>::NONE ? -1LL : (long long)v); };
     while (q--) {
         char op;

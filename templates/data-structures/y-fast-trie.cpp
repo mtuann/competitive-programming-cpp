@@ -26,7 +26,7 @@
 
 using namespace std;
 
-// ---- PrefixTable and XFastTrie<W>: the same code as x-fast-trie.cpp ----
+// ---- PrefixTable and XFastTrie<W>: the code of x-fast-trie.cpp, without reserve ----
 struct PrefixTable {
     static constexpr uint64_t EMPTY = ~0ULL;
     struct Slot { uint64_t key; uint32_t a, b; };
@@ -126,8 +126,9 @@ struct XFastTrie {
     bool insert(uint32_t x) {
         if (contains(x)) return false;
         uint32_t p = NONE, s = NONE;
+        int d = -1;
         if (n > 0) {
-            int d = deepest(x);
+            d = deepest(x);
             PrefixTable::Slot* u = t.find(code(x, d));
             if (bit(x, d) == 0) s = u->a, p = t.find(code(s, W))->a;
             else p = u->b, s = t.find(code(p, W))->b;
@@ -135,8 +136,10 @@ struct XFastTrie {
         t.add(code(x, W), p, s);
         if (p != NONE) t.find(code(p, W))->b = x;
         if (s != NONE) t.find(code(s, W))->a = x;
-        for (int d = 0; d < W; d++) {
-            PrefixTable::Slot* u = t.add(code(x, d), x, x);
+        for (int e = d + 1; e < W; e++) t.add(code(x, e), x, x);
+        for (; d >= 0; d--) {
+            PrefixTable::Slot* u = t.find(code(x, d));
+            if (u->a < x && x < u->b) break;
             if (x < u->a) u->a = x;
             if (x > u->b) u->b = x;
         }
