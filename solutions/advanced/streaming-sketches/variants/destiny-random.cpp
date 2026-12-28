@@ -9,7 +9,8 @@
 // k = 5, the worst case). So only sampled values seen at least 3 times are counted exactly (sorted position lists, binary
 // search), and the smallest one with f * k > len is printed. A wrong answer needs a missed value; "-1" or a too
 // large value is the only possible error, with probability at most about 2e-12 per query.
-// O(q k log n) time, O(n) memory. Fixed seed for reproducible tests.
+// O(q k log n) time, O(n) memory. Fixed seed for reproducible tests. A counter per value replaces sorting the sample:
+// with up to 150 draws per query the sort alone is too slow for the limit.
 
 #include <algorithm>
 #include <cstdio>
@@ -42,7 +43,7 @@ int main() {
     vector<vector<int>> pos(n + 1);
     for (int i = 1; i <= n; ++i) a[i] = readInt(), pos[a[i]].push_back(i);
     mt19937 rng(840);
-    vector<int> sample;
+    vector<int> sample, seen(n + 1, 0);  // seen[v] = occurrences of v in the current sample
     vector<char> out;
     out.reserve((size_t)q * 8);
     char tmp[16];
@@ -51,15 +52,18 @@ int main() {
         long long len = r - l + 1;
         int T = 30 * k;
         sample.resize(T);
-        for (int t = 0; t < T; ++t) sample[t] = a[l + (int)(rng() % len)];
-        sort(sample.begin(), sample.end());
+        for (int t = 0; t < T; ++t) {
+            int v = a[l + (int)(((unsigned long long)rng() * (unsigned long long)len) >> 32)];
+            sample[t] = v, ++seen[v];
+        }
         int ans = -1;
-        for (int i = 0, j; i < T; i = j) {  // distinct sampled values in increasing order
-            for (j = i; j < T && sample[j] == sample[i]; ++j) {}
-            if (j - i < 3) continue;
-            const vector<int>& p = pos[sample[i]];
+        for (int v : sample) {
+            int c = seen[v];
+            seen[v] = 0;  // clears the counter: each distinct value is looked at once
+            if (c < 3 || (ans != -1 && v > ans)) continue;
+            const vector<int>& p = pos[v];
             long long f = upper_bound(p.begin(), p.end(), r) - lower_bound(p.begin(), p.end(), l);
-            if (f * k > len) { ans = sample[i]; break; }  // increasing order: the first hit is the smallest
+            if (f * k > len) ans = v;
         }
         int w = snprintf(tmp, sizeof tmp, "%d\n", ans);
         out.insert(out.end(), tmp, tmp + w);
