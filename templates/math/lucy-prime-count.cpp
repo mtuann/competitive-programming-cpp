@@ -1,7 +1,7 @@
 // Template: Lucy_Hedgehog prime counting: pi(v) for every v in Q_n = { floor(n / i) } at once
 // Signal: "count the primes up to n" (or a sum over primes) with n up to about 1e11-1e12, where a sieve to n
 //         is too big; also phase one of the Min_25 sieve.
-// Assumes: 1 <= n <= 1e12; values indexed by the value itself (pi(v) = number of primes p with p <= v).
+// Assumes: 1 <= n <= 1e12 (1e14 also runs: 940 MB); values indexed by the value itself (pi(v) = number of primes <= v).
 //          vals holds Q_n in DESCENDING order (vals[0] = n, last = 1); idx(v) maps v in Q_n to its position:
 //          v <= sq uses small_id[v], v > sq uses large_id[n / v]. Counts are exact (long long).
 // Exposes: struct PrimeCount (PrimeCount(n), pi(v) for v in Q_n, vals, g), isqrt_ll(n), count_primes(n).

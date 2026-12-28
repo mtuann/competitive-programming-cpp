@@ -32,7 +32,7 @@ struct Matrix {
             for (int k = 0; k < n; ++k) {
                 if (a[i][k] == 0) continue;
                 for (int j = 0; j < n; ++j) {
-                    result.a[i][j] = (result.a[i][j] + (long long)((__int128)a[i][k] * other.a[k][j] % MOD)) % MOD;
+                    result.a[i][j] = (result.a[i][j] + a[i][k] * other.a[k][j]) % MOD;
                 }
             }
         }

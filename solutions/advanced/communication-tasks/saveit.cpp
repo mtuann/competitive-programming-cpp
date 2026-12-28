@@ -11,8 +11,8 @@
 // neighbors), so send it as a base-3 digit, five digits per 8 bits (3^5 = 243 <= 256).
 // Bits: 10 (N - 1) + 8 (H - 1) ceil((N - 1) / 5) <= 9990 + 35 * 1600 = 65 990.
 //
-// The file has three parts: encoder.cpp, decoder.cpp (what you submit) and a local grader that runs the
-// encoder in a child process (fork), so the decoder sees only the bits, as on the judge.
+// Three parts: encoder.cpp, decoder.cpp (submit each with grader.h, its own .h, <vector>, using namespace std, without
+// the "provided by the grader" lines) and a local grader: it forks the encoder, so the decoder sees only the bits.
 // Local input: "N P H", then P lines "A B" (cities 0..N-1, hubs 0..H-1). Output: H lines, line h holds the
 // N distances from hub h, as passed to hops(). The official grader's files also list the expected distances;
 // here they are the brute force's output (saveit.tests/1 and 2 are the official grader.in.1 and grader.in.3).

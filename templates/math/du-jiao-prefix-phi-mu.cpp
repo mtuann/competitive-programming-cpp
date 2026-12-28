@@ -8,7 +8,7 @@
 // Exposes: sieve_limit(n), struct SmallSieve (linear sieve of phi, mu up to K), struct DuSieve<G, H>
 //          (get(x) = S(x) mod `mod` for x in Q_n), sum_phi(n, mod), sum_mu(n) (exact, signed).
 // Complexity: O(n^(2/3)) time with the sieve limit K = n^(2/3) (O(n^(3/4)) with no sieve); memory O(K) for the
-//             sieve plus O(n / K) memoized states: about 60 MB at n = 1e10. Measured 0.09 s for sum_phi(1e10).
+//             sieve plus O(n / K) memoized states: about 66 MB at n = 1e10. Measured 0.12 s for sum_phi(1e10).
 // Main trap: forgetting the d = 1 term is the unknown (the sum starts at d = 2), using the block length
 //            r - l + 1 where g is not 1 (the coefficient is G(r) - G(l - 1)), keying the memo by x instead of
 //            n / x in an array of size x, or n * (n + 1) / 2 in 64 bits (overflows for n above 4.29e9).

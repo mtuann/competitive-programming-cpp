@@ -5,7 +5,7 @@
 // Assumes: values are unsigned and below 2^(max_bit + 1) (max_bit = 60 covers 10^18); bit 0 is the
 // least significant; basis[b] is the stored vector whose highest set bit is b, or 0 if there is none.
 // Exposes: XorBasis(max_bit): insert(x) -> true if x was independent (the rank grew),
-//          can_make(x), max_xor(), dimension(), inserted (count of insert calls),
+//          can_make(x), max_xor(), dimension(), inserted (how many numbers went in),
 //          min_nonzero(), kth(k) (k-th smallest value of the span, k = 0 gives 0), merge(other).
 //          Subsets of the inserted numbers with XOR x: 2^(inserted - dimension()) if can_make(x), else 0.
 // Complexity: O(max_bit) per insert / query; kth and min_nonzero O(max_bit^2); memory max_bit + 1 words.
@@ -43,9 +43,9 @@ struct XorBasis {
     }
 
     bool can_make(ull x) const {
-        for (int bit = max_bit; bit >= 0; --bit) {
+        for (int bit = 63; bit >= 0; --bit) {
             if (((x >> bit) & 1ULL) == 0) continue;
-            if (basis[bit] == 0) return false;
+            if (bit > max_bit || basis[bit] == 0) return false;
             x ^= basis[bit];
         }
         return true;
@@ -93,9 +93,12 @@ struct XorBasis {
         return r.empty() ? 0 : r[0];
     }
 
+    // Afterwards the basis covers the inputs of both, and inserted counts all of them.
     void merge(const XorBasis& other) {
+        long long total = inserted + other.inserted;
         for (ull v : other.basis)
             if (v) insert(v);
+        inserted = total;
     }
 };
 

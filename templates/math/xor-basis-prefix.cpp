@@ -57,9 +57,9 @@ struct PrefixXorBasis {
     }
 
     bool can_make(int l, int r, unsigned long long x) const {
-        for (int b = max_bit; b >= 0; --b) {
+        for (int b = 63; b >= 0; --b) {
             if (((x >> b) & 1ULL) == 0) continue;
-            if (pos[r][b] < l) return false;
+            if (b > max_bit || pos[r][b] < l) return false;
             x ^= vec[r][b];
         }
         return true;

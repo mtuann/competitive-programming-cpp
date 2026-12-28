@@ -1,7 +1,7 @@
 // Template: Meissel-Lehmer prime counting: pi(n) = phi(n, a) + a - 1 - P2(n, a) with a = pi(cbrt(n))
-// Signal: "count the primes up to n" with n from about 1e11 up to 1e13, where Lucy_Hedgehog's O(n^(3/4))
+// Signal: "count the primes up to n" with n from about 1e12 up to 1e13, where Lucy_Hedgehog's O(n^(3/4))
 //         becomes slow, and only pi(n) itself is needed.
-// Assumes: 0 <= n <= 1e13 (the sieve to n^(2/3) needs about 0.19 bytes per number: 91 MB at n = 1e13).
+// Assumes: 0 <= n <= 1e13 (sieve to n^(2/3), about 0.19 bytes per number: 91 MB at 1e13; 1e14 also runs: 410 MB).
 //          Primes are 1-based: p[1] = 2, p[2] = 3, ...; phi(x, a) counts the integers 1..x with no prime
 //          factor among p[1..a] (1 is counted). Counts are exact (long long).
 // Exposes: struct MeisselLehmer (MeisselLehmer(n): sieve for this n; pi_small(v) for v <= L; phi(x, a);
@@ -9,8 +9,8 @@
 // Complexity: segmented sieve O(L log log L) with L about n^(2/3), O(L) bits of memory; the phi recursion with
 //             the three cut-offs below is the smaller part in practice (no proven bound is claimed for it here;
 //             the Lagarias-Miller-Odlyzko variant is O(n^(2/3) / log n)).
-//             Measured (Apple M4, clang -O2): 1e11 in 0.04 s, 1e12 in 0.21 s, 1e13 in 1.05 s and 91 MB
-//             (Lucy_Hedgehog: 0.07 s, 0.37 s, 1.96 s).
+//             Measured (Apple M4, clang -O2): 1e11 in 0.04 s, 1e12 in 0.16 s, 1e13 in 0.84 s and 91 MB
+//             (Lucy_Hedgehog: 0.06 s, 0.30 s, 1.55 s).
 // Main trap: P2 must use pi(n / p_i) - (i - 1), not pi(n / p_i) - i; the leaf "p_a^2 >= x" counts 1 and the
 //            primes in (p_a, x], which is 1 (not pi(x) - a + 1) when x < p_a; the sieve must reach
 //            n / p_(a+1), the largest argument of pi in P2.

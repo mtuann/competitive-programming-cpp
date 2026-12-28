@@ -4,9 +4,9 @@
 // Topic: interactive problems, binary search on a parity invariant
 // Page: https://mtuann.github.io/competitive-programming-cpp/topics/advanced/interactive-problems/
 // Idea: walk the circle as the path 1, 2, ..., n, n+1 where chair n+1 is chair 1. If a stretch l..r has no two
-// equal neighbors, its colors alternate, so color(l) == color(r) exactly when r - l is even. Call [l, r] "odd" when
-// that test fails: then it holds an equal pair. [1, n+1] is odd (same chair, n odd edges). Ask the middle chair m:
-// [l, m] or [m, r] is odd, keep that half. When r = l + 1 the two chairs have the same color: answer l.
+// equal neighbors, its colors alternate, so color(l) == color(r) exactly when r - l is even. Call [l, r] "bad" when
+// that test fails: then it holds an equal pair. [1, n+1] is bad (same chair, n edges, n odd). Ask the middle chair m:
+// [l, m] or [m, r] is bad, keep that half. When r = l + 1 the two chairs have the same color: answer l.
 // Queries: 1 + ceil(log2 n) <= 19 of the allowed 20. Flush every line (endl).
 // Local judge: coloredchairs.interactor.cpp (scripts/run_cpp_tests.py joins the two with pipes).
 

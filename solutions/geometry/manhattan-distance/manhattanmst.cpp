@@ -42,10 +42,10 @@ void octant_sweep(const vector<Point>& p, bool strictB, vector<array<ll, 3>>& ed
     auto rk = [&](ll y) { return int(lower_bound(ys.begin(), ys.end(), y) - ys.begin()); };
     vector<int> ord(n);
     iota(ord.begin(), ord.end(), 0);
-    sort(ord.begin(), ord.end(), [&](int a, int b) { return p[a].x - p[a].y > p[b].x - p[b].y; });  // u descending
+    sort(ord.begin(), ord.end(), [&](int a, int b) { return p[a].x - p[a].y > p[b].x - p[b].y; });  // x - y descending
     for (int g = 0; g < n;) {
         int h = g;
-        while (h < n && p[ord[h]].x - p[ord[h]].y == p[ord[g]].x - p[ord[g]].y) ++h;  // group with equal u
+        while (h < n && p[ord[h]].x - p[ord[h]].y == p[ord[g]].x - p[ord[g]].y) ++h;  // group with equal x - y
         auto ask = [&]() {
             for (int t = g; t < h; ++t) {
                 int s = ord[t];
@@ -56,8 +56,8 @@ void octant_sweep(const vector<Point>& p, bool strictB, vector<array<ll, 3>>& ed
             }
         };
         auto put = [&]() { for (int t = g; t < h; ++t) upd(rk(p[ord[t]].y), {p[ord[t]].x + p[ord[t]].y, ord[t]}); };
-        if (strictB) put(), ask();   // B: equal u allowed, so the group is visible to itself (y strictly above)
-        else ask(), put();           // A: u strictly greater, so the group is inserted after its queries
+        if (strictB) put(), ask();   // B: equal x - y allowed, so the group is visible to itself (y strictly above)
+        else ask(), put();           // A: x - y strictly greater, so the group is inserted after its queries
         g = h;
     }
 }

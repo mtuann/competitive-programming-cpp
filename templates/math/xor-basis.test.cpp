@@ -21,6 +21,14 @@ int main() {
         assert(b.max_xor() == 14 && b.dimension() == 3);
         assert(b.can_make(4) && !b.can_make(5));
         assert(b.kth(3) == 6);  // span sorted: 0 2 4 6 8 10 12 14
+        assert(!b.can_make(16) && !b.can_make(1ULL << 63));  // wider than max_bit
+    }
+    {
+        // {1, 1} merged with {2, 2}: 4 inputs, rank 2, so 4 subsets have XOR 0.
+        XorBasis a(3), b(3);
+        a.insert(1), a.insert(1), b.insert(2), b.insert(2);
+        a.merge(b);
+        assert(a.inserted == 4 && a.dimension() == 2);
     }
     for (int it = 0; it < 3000; ++it) {
         int n = 1 + rng() % 12;
@@ -61,6 +69,9 @@ int main() {
         for (int i = 0; i < n; ++i) (i % 2 ? right : left).insert(a[i]);
         left.merge(right);
         assert(left.dimension() == r && left.max_xor() == b.max_xor());
+        // ... and the count 2^(inserted - rank) still holds: inserted covers both halves
+        assert(left.inserted == n);
+        for (auto [x, c] : ways) assert(left.can_make(x) && c == (1LL << (left.inserted - left.dimension())));
     }
     return 0;
 }

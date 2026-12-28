@@ -1,7 +1,7 @@
 // Template: matrix exponentiation for linear recurrences
 // Signal: f(i) = c_1·f(i-1) + ... + c_k·f(i-k) (or one fixed linear transition) and n up to 1e18, modulo MOD.
-// Assumes: 0-based rows and columns; square k x k matrices with entries in [0, MOD), MOD < 2^62
-//   (products go through __int128); the state vector is newest-first: S(i) = (f(i), f(i-1), ..., f(i-k+1)).
+// Assumes: 0-based rows and columns; square k x k matrices with entries in [0, MOD), MOD <= 3·10^9
+//   (larger: cast the products to __int128); the state vector is newest-first: S(i) = (f(i), ..., f(i-k+1)).
 //   nth_term: c[j] multiplies f(i-1-j) (c[0] is the coefficient of f(i-1)); init[i] = f(i) for i = 0..k-1
 //   (a table indexed by the value i); n >= 0.
 // Exposes: Matrix(k, ident), operator*, mat_pow(base, e), multiply_vec(mat, vec), nth_term(c, init, n).
@@ -34,7 +34,7 @@ struct Matrix {
             for (int k = 0; k < n; ++k) {
                 if (a[i][k] == 0) continue;
                 for (int j = 0; j < n; ++j) {
-                    result.a[i][j] = (result.a[i][j] + (long long)((__int128)a[i][k] * other.a[k][j] % MOD)) % MOD;
+                    result.a[i][j] = (result.a[i][j] + a[i][k] * other.a[k][j]) % MOD;
                 }
             }
         }
@@ -57,7 +57,7 @@ vector<long long> multiply_vec(const Matrix& mat, const vector<long long>& vec) 
     vector<long long> result(mat.n, 0);
     for (int i = 0; i < mat.n; ++i) {
         for (int j = 0; j < mat.n; ++j) {
-            result[i] = (result[i] + (long long)((__int128)mat.a[i][j] * vec[j] % MOD)) % MOD;
+            result[i] = (result[i] + mat.a[i][j] * vec[j]) % MOD;
         }
     }
     return result;

@@ -10,7 +10,7 @@
 //          Q_n, sum(fpe) = f(1) + ... + f(n) mod `mod`), isqrt_ll(n).
 // Complexity: phase one (Lucy, one table per power) O(n^(3/4) / log n); phase two (the recursion over the
 //             smallest prime factor) O(n^(1 - eps)) in theory, about n^(3/4) / log n in practice; O(sqrt(n))
-//             memory. Measured 0.8 s for n = 1e11 with f(p^e) = a e + b p (Apple M4, clang -O2; 0.5 s of it phase one).
+//             memory. Measured 0.47 s for n = 1e11 with f(p^e) = a e + b p (Apple M4, clang -O2).
 // Main trap: forgetting the term f(p^(e+1)) (numbers that are a pure prime power), starting the recursion
 //            at the wrong prime (the primes below p_j must not be counted again), f(1) = 1 not added at the
 //            end, or the primes list ending at sqrt(n) (the recursion needs one prime above sqrt(n)).

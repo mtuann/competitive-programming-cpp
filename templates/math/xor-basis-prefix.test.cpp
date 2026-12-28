@@ -28,6 +28,11 @@ static unsigned long long plain_max(const vector<unsigned long long>& a, int l, 
 }
 
 int main() {
+    {
+        PrefixXorBasis pb(1, 3);
+        pb.add(8);
+        assert(pb.can_make(1, 1, 8) && !pb.can_make(1, 1, 16) && !pb.can_make(1, 1, 24));  // wider than max_bit
+    }
     for (int it = 0; it < 600; ++it) {
         int n = 1 + rng() % 40;
         int B = (it % 3 == 0) ? 2 : (it % 3 == 1 ? 7 : 59);
