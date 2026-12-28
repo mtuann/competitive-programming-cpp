@@ -4,7 +4,7 @@
 //  2. tightness: n - 1 zeros and n - 1 ones (2n - 2 numbers) have no good n-subset, by brute force, n <= 9;
 //  3. every n <= 300 (primes, prime powers, products) on random and structured inputs, checked for validity;
 //  4. the composite step needs group sums modulo n, not modulo p: inputs built so that sum / p mod m differs;
-//  5. large n: 999983 (prime), 2^19, 720720 (= 2^4 3^2 5 7 11 13), 3 * 333331, with a time budget;
+//  5. large n: 199999 (prime), 2^18, 180180 (= 2^2 3^2 5 7 11 13), 3 * 66667 (kept small: CI runs this with sanitizers);
 //  6. egz_groups (ICPC Vietnam 2019 Central G): n * g values, g - 1 groups divisible by n, total remainder minimal.
 #define main template_demo_main
 #include "erdos-ginzburg-ziv.cpp"
@@ -13,18 +13,17 @@
 #include <cassert>
 #include <chrono>
 #include <random>
-#include <set>
 
 mt19937_64 rng(20261204);
 long long rnd(long long lo, long long hi) { return lo + (long long)(rng() % (unsigned long long)(hi - lo + 1)); }
 
 void check(const vector<long long> &a, long long n, const vector<int> &pick) {
     assert((long long)pick.size() == n);
-    set<int> seen(pick.begin(), pick.end());
-    assert((long long)seen.size() == n);
+    vector<char> seen(a.size(), 0);  // not a set: the large cases pick millions of positions
     long long s = 0;
     for (int i : pick) {
-        assert(0 <= i && i < (int)a.size());
+        assert(0 <= i && i < (int)a.size() && !seen[i]);
+        seen[i] = 1;
         s = (s + egz_mod(a[i], n)) % n;
     }
     assert(s == 0);
@@ -90,9 +89,9 @@ int main() {
             for (auto &x : a) x = rnd(0, 1) * (n / 2) + n * rnd(0, 9);
             check(a, n, egz(a, n));
         }
-    // 5. large n with a time budget
+    // 5. large n
     auto t0 = chrono::steady_clock::now();
-    for (long long n : {999983LL, 1LL << 19, 720720LL, 3LL * 333331}) {
+    for (long long n : {199999LL, 1LL << 18, 180180LL, 3LL * 66667}) {
         for (int shape : {0}) {
             auto a = random_input(n, shape);
             check(a, n, egz(a, n));
