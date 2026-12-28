@@ -10,6 +10,8 @@
 //   4. the CSES sample n = 2, k = 3: 22/9 = 2.444444
 //   5. n = 2, k = 2: 7/4 = 1.750000, an exact decimal
 //   6. n = 15, k = 2: 2 - 2^-15 = 1.999969 (the tail term (1/2)^15 must not be dropped)
+//   7. n = 4, k = 20: exactly 16.4833375, a tie: half to even prints 16.483338
+//   8. n = 7, k = 10: exactly 9.1919575, a tie whose terms are not exact in binary: prints 9.191958
 #include <cstdlib>
 #include <iostream>
 #include <random>
@@ -24,8 +26,8 @@ int main(int argc, char** argv) {
     string mode = argc > 2 ? argv[2] : "small";
     rng.seed(seed);
     if (mode == "edge") {
-        const int cases[][2] = {{1, 1}, {1, 9}, {9, 1}, {2, 3}, {2, 2}, {15, 2}};
-        if (seed < 1 || seed > 6) return 3;
+        const int cases[][2] = {{1, 1}, {1, 9}, {9, 1}, {2, 3}, {2, 2}, {15, 2}, {4, 20}, {7, 10}};
+        if (seed < 1 || seed > 8) return 3;
         cout << cases[seed - 1][0] << ' ' << cases[seed - 1][1] << '\n';
         return 0;
     }
