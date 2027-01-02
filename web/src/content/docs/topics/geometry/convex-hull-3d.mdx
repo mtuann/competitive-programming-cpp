@@ -1,0 +1,825 @@
+---
+title: "3D Convex Hull"
+description: "The convex hull of points in space: the signed volume as an exact integer test, the O(n²) incremental algorithm (visible faces, horizon, new faces) with a full proof that covers coplanar points, Euler's formula and the 2n − 4 bound, surface area and volume, real input without tearing the surface, and then conflict lists in expected O(n log n), true facets, distance to the surface, center of mass and the smallest enclosing can."
+level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 55
+fullMinutes: 110
+prerequisites:
+  - topics/geometry/vector-orientation
+  - topics/geometry/convex-hull
+related:
+  - topics/geometry/triangulation-voronoi
+  - topics/geometry/minimum-enclosing-circle
+  - topics/geometry/half-plane-intersection
+  - topics/geometry/polygon-area-point-location
+  - topics/graphs/planar-graphs
+  - topics/advanced/randomized-algorithms
+templates:
+  - templates/geometry/convex-hull-3d.cpp
+  - templates/geometry/convex-hull-3d-fast.cpp
+review:
+  status: reviewed
+  date: "2027-01-01"
+  notes: "New page 2027-01-01, pageType technique. Core: vol6 with the bound 48 C^3 (long long to 5e5, __int128 to 1e12), O(n^2) incremental hull with an edge stamp table, proof for strict visibility that covers coplanar points, Euler, area and volume, motivating problem Luogu P4724 in its new form (integers up to 1e9, area and volume, tolerance 1e-9; the old form had real input), its harder version P18531 (n up to 2e5) for the conflict lists; real input (scaling, perturbation) has its own section. Finding: in exact arithmetic the test >= 0 is also correct (injected, all tests pass); the real danger is different rounded answers for coplanar triangles, so the page teaches that. Going Deeper: conflict lists with a complete expected-cost proof (general position), true facets, distance to the surface (Kattis worminapple), center of mass, extreme points, the smallest can (Kattis starsinacan), lifting map, gift wrapping, divide and conquer. Figure plan: overview yes, step figures 7, counterexample yes, visualizer yes (Hull3dViz, geometry engine, parallel projection with a rotation field); all numbers asserted in viz/convex-hull-3d/figures.test.ts. Kits: p4724 (15 edge cases, 7 max shapes), p18531 (the same 15, 8 max shapes), worminapple (4, 2), starsinacan (7, 2). Experiments with rounded signs and measured times of the conflict lists are in the report of 2027-01-01. VNOJ: no 3D hull problem in data/vnoj-index.json. Tiers by feel: UVa, POJ, SPOJ. Open questions: worminapple and starsinacan have not been submitted to their judge."
+---
+
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import Hull3dViz from '~/components/viz/convex-hull-3d/Hull3dViz.svelte';
+import { hullDemo, counterDemo, workedSteps } from '~/components/viz/convex-hull-3d/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+import BugBadge from '~/components/visual/bug-zoo/BugBadge.astro';
+import ExpectReality from '~/components/visual/expect-reality/ExpectReality.astro';
+import MemoryHook from '~/components/visual/memory-hook/MemoryHook.astro';
+import WillItPass from '~/components/visual/speedometer/WillItPass.astro';
+import VerdictStamp from '~/components/visual/verdict/VerdictStamp.astro';
+
+export const W = workedSteps();
+
+*Core route (55 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (110 min):* the whole page.
+
+Stretch a balloon around a cloud of points in space and let it shrink: it stops at the **3D convex hull**, a solid with flat faces. The
+algorithm of this page keeps the surface as a list of triangles and adds the points one by one. A new outside point deletes the
+triangles it can see and is joined to the border of the hole. That is about 30 lines and $O(n^2)$. The difficulty is not the idea but
+the **signs**: one wrong "above or below" answer can tear the surface, so the page decides everything in exact integers.
+
+## At A Glance
+
+- **Use when:** "the surface area / the volume of the convex hull of points in space", "the least material that wraps a solid",
+  "the smallest convex region that contains all points $(x, y, z)$", "the distance from an inside point to the surface", "the center of mass of a convex polyhedron given by its corners".
+- **Do not use when:**
+  - the points lie in the plane: sort and scan in $O(n \log n)$, [Convex Hull](../convex-hull/);
+  - you want the Delaunay triangulation of points in the plane: the lifted hull gives it, but a direct 2D algorithm is shorter and has larger safe ranges, [Triangulation And Voronoi](../triangulation-voronoi/);
+  - the solid is given by half-spaces $ax + by + cz \le d$ and you only optimize a linear function: that is a linear program, [Simplex](../../advanced/simplex/);
+  - you need the smallest ball around the points: its support has at most 4 points and no hull is needed, [Minimum Enclosing Circle](../minimum-enclosing-circle/#spheres-in-three-dimensions).
+- **Key idea:** a point sees a triangle when it is strictly above the plane of the triangle. The triangles a new point sees form one patch; delete the patch, and join its border (the **horizon**) to the point.
+- **Complexity:** $O(n^2)$ time, $O(n^2)$ memory for the edge table, 16 MB at $n = 2000$ ([numbers](#how-far-it-scales)); with conflict lists expected $O(n \log n)$ time and memory ([Going Deeper](#conflict-lists-expected-on-log-n)).
+- **Template:** [convex-hull-3d.cpp](#the-template): `convex_hull_3d(p)` returns the dimension (0 to 3) and the outward triangles; `surface_area`, `volume6`, `centroid`, `locate`, `true_faces` work on the result.
+  - **Convention:** points in a 0-based `vector<P3>`, integer coordinates up to $10^{12}$ in absolute value; a triangle is three input indices, counter-clockwise seen from outside.
+- **Main trap:** deciding "sees / does not see" with rounded numbers: coplanar triangles then get different answers and the surface tears ([counterexample](#counterexample-rounded-signs-tear-the-surface)).
+- **After this page you can:**
+  1. compute the signed volume of a tetrahedron and bound its size;
+  2. run one insertion by hand: visible triangles, horizon, new triangles;
+  3. prove the algorithm, coplanar points included, and the bound of $2n - 4$ triangles;
+  4. scale real input to integers, and say when a small perturbation fails;
+  5. (Going Deeper) build the hull of $10^5$ points, count true facets, and answer distance and center-of-mass questions.
+
+## Before You Start
+
+- **Orientation in the plane** ([Vector And Orientation](../vector-orientation/)): `cross(b − a, c − a)` is twice a signed area; its sign says left, right or collinear, exactly in integers.
+- **The 2D hull** ([Convex Hull](../convex-hull/)): the hull is the smallest convex set that contains the points, and every edge has all points on one side.
+- **A plane in space:** a point $a$ and a normal vector $w \ne 0$; the sign of $w \cdot (d - a)$ says on which side of the plane $d$ lies, and 0 means "in the plane".
+- **Cross product in 3D:** $u \times v = (u_y v_z - u_z v_y,\ u_z v_x - u_x v_z,\ u_x v_y - u_y v_x)$ is a **vector** perpendicular to $u$ and $v$; its length is the area of the parallelogram they span.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. What is $(1, 0, 0) \times (0, 1, 0)$? And in the other order?
+2. Take the plane through $(2, 0, 0)$, $(0, 2, 0)$, $(0, 0, 2)$ and call the side of the origin "below". Is the point $(1, 1, 1)$ above, in or below it?
+3. In the plane, how do you know that $a \to b$ is an edge of the convex hull?
+
+<Hint title="Answers">
+1. $(0, 0, 1)$; in the other order $(0, 0, -1)$: swapping the factors flips the sign.
+2. Above: the plane is $x + y + z = 2$, and $1 + 1 + 1 = 3 > 2$, while the origin has $0 < 2$.
+3. No point is strictly on its right: every other point is to the left of $a \to b$ or on the line ([Convex Hull](../convex-hull/)). In space the same sentence holds for a triangle and its plane.
+</Hint>
+
+**Key terms**
+
+- **triple product:** $(u \times v) \cdot w$, a number: the signed volume of the box spanned by $u, v, w$, six times the volume of the tetrahedron.
+- **facet:** a flat face of the hull, a convex polygon; the algorithm stores it cut into triangles.
+- **outward orientation:** the corners of a triangle are listed counter-clockwise as seen from outside, so its normal points out.
+- **visible triangle:** a triangle whose plane has the new point strictly on the outer side.
+- **horizon:** the closed chain of edges between visible and hidden triangles.
+- **coplanar:** in one common plane; four points are coplanar when their triple product is 0.
+- **conflict list:** the points not yet inserted that see a given triangle.
+
+## Motivating Problem: 3D Convex Hull
+
+> Given $n$ integer points in space, print the surface area and the volume of their convex hull.
+> Each number counts as right when its absolute or relative error is at most $10^{-9}$.
+> Limits: $4 \le n \le 2000$, $|x|, |y|, |z| \le 10^9$. Time limit 1 s, memory limit 512 MB.
+
+This is Luogu [P4724 【模板】三维凸包 (Chinese)](https://www.luogu.com.cn/problem/P4724). Input: $n$, then $n$ lines `x y z`. Output: the area, then the volume.
+
+| Sample input | Sample output |
+| --- | --- |
+| `4`<br />`0 0 0`<br />`1 0 0`<br />`0 1 0`<br />`0 0 1` | `2.366025403784439 0.166666666666667` |
+| `12`<br />`0 0 0`<br />`2 0 0`<br />`0 2 0`<br />`2 2 0`<br />`0 0 2`<br />`2 0 2`<br />`0 2 2`<br />`2 2 2`<br />`0 0 0`<br />`1 0 0`<br />`1 1 0`<br />`1 1 1` | `24 8` |
+
+By hand, sample 1: the hull is a tetrahedron. Three of its faces are right triangles with legs 1 and 1, area $\frac12$ each. The fourth is an equilateral triangle with side $\sqrt2$, area $\frac{\sqrt3}{2} \approx 0.866$.
+Together $1.5 + 0.866 = 2.366$. The volume is $\frac13 \cdot \frac12 \cdot 1 = \frac16$.
+
+Sample 2 is a cube of side 2: area $6 \cdot 4 = 24$, volume 8. Its last four points are a duplicate, a point on an edge, a point in a facet and a point inside; none of them may change the answer.
+
+What the statement says about special positions is the important part: equal points, collinear points and coplanar points are allowed; only "all points in one plane" is excluded.
+And the coordinates are large: a volume has up to 28 digits. So every decision is made with exact integers. (An older form of this problem had real input and asked for the area only; many solutions on the web are for that form. [Real Coordinates](#real-coordinates) shows what real input needs.)
+
+The problem has a harder version with $n \le 2 \cdot 10^5$, solved in [Going Deeper](#conflict-lists-expected-on-log-n).
+
+## From Brute Force To The Idea
+
+### The Signed Volume
+
+For four points let
+
+$$
+\mathrm{vol6}(a, b, c, d) = \big((b - a) \times (c - a)\big) \cdot (d - a) .
+$$
+
+Its absolute value is six times the volume of the tetrahedron $abcd$. Its **sign** is the 3D orientation test: positive when $d$ is on the side to which the normal $(b - a) \times (c - a)$ points,
+that is the side from which $a, b, c$ turn counter-clockwise; negative on the other side; 0 when the four points are coplanar. When $abc$ is a triangle of the surface, listed counter-clockwise from outside,
+"$d$ sees $abc$" means $\mathrm{vol6}(a, b, c, d) > 0$.
+
+### Brute Force
+
+A triple of points is part of the surface when all points lie on one side of its plane. Testing every triple against every point costs about $n^4 / 6$ tests, $2.7 \cdot 10^{12}$ at $n = 2000$.
+It is the base of the kit's brute force. It repeats almost the same question for triples that are nowhere near the surface.
+
+### Keep A Surface And Repair It
+
+Start with four points that are not coplanar: a tetrahedron, four triangles. Add the next point $q$:
+
+- if $q$ sees no triangle, it is inside or on the surface: nothing to do;
+- otherwise delete all triangles that $q$ sees. They form one connected patch, and the hole has a border: a closed chain of edges, the **horizon**. Join every horizon edge to $q$ by a new triangle.
+
+<GeometryFrame demo={hullDemo} step={W.horizon6} lang="en" />
+
+What to notice: the two triangles that point 6 sees are gone; the hole has four horizon edges (highlighted), and four new triangles through point 6 will close it. The triangles far from the hole are never touched.
+
+Each step tests $q$ against the current triangles only, and there are few of them: [at most $2n - 4$](#eulers-formula-at-most-2n--4-triangles).
+
+### How Far It Scales
+
+- **Incremental algorithm:** before the point number $t + 1$ there are at most $2t - 4$ triangles, so the number of tests is at most $\sum_{t=4}^{n-1} (2t - 4) < n^2$: $4 \cdot 10^6$ at $n = 2000$. The created and deleted triangles are fewer than the tests (each deleted one was tested in that step, and a hole has at most $t$ border edges).
+- **Output-sensitive in practice:** if only few points are on the hull, the list stays short. Random points in a cube give a few hundred triangles even at $n = 10^5$.
+- **Memory:** the template marks deleted directed edges in an $n \times n$ table of `int`: $4n^2$ bytes, 16 MB at $n = 2000$, 400 MB at $n = 10^4$. The table, not the time, is the first limit; [conflict lists](#conflict-lists-expected-on-log-n) remove it.
+- **Number size:** with $|x|, |y|, |z| \le C$ every difference is at most $2C$, every component of the normal at most $2 \cdot (2C)^2 = 8C^2$, each of the three products at most $16C^3$, so every intermediate value is at most $48C^3$:
+  `int` holds it only up to $C \approx 350$, `long long` up to $C = 5 \cdot 10^5$ ($6 \cdot 10^{18} < 9.22 \cdot 10^{18}$), `__int128` up to $C = 10^{12}$ ($4.8 \cdot 10^{37} < 1.7 \cdot 10^{38}$).
+
+| n | brute force | 1 s? | incremental | 1 s? |
+| --- | --- | --- | --- | --- |
+| 50 | 10⁶ | yes | 2.5·10³ | yes |
+| 200 | 2.7·10⁸ | borderline | 4·10⁴ | yes |
+| 2000 | 2.7·10¹² | no | 4·10⁶ | yes |
+| 10⁴ | 1.7·10¹⁵ | no | 10⁸ | borderline, and the table needs 400 MB |
+
+<WillItPass rows={[{ ops: 2.7e12, label: 'every triple against every point (n⁴ / 6)' }, { ops: 4e6, label: 'incremental (at most n² tests)' }]} caption="n = 2000 points · 1 s" />
+
+The kit's solution runs its $n = 2000$ tests in about 0.03 s, including points on a sphere, where every point is a corner and the surface has 3996 triangles.
+
+## Worked Example, Step By Step
+
+Nine points, in this order: 0 = $(0, 0, 0)$, 1 = $(6, 0, 0)$, 2 = $(0, 6, 0)$, 3 = $(0, 0, 6)$, 4 = $(1, 1, 2)$, 5 = $(6, 6, 0)$, 6 = $(6, 6, 6)$, 7 = $(6, 0, 6)$, 8 = $(0, 6, 6)$: the corners of a cube and one inner point.
+The example is full of coplanar points on purpose.
+
+### Step 1: The First Tetrahedron
+
+<GeometryFrame demo={hullDemo} step={W.start} lang="en" />
+
+What to notice: points 0–3 are not coplanar. The template swaps points 1 and 2, so that the bottom triangle is listed as `0 2 1`, counter-clockwise **from below**, which is its outside.
+
+### Step 2: A Point Inside
+
+<GeometryFrame demo={hullDemo} step={W.inside} lang="en" />
+
+What to notice: point 4 is below all four planes. Against the slanted triangle, $\mathrm{vol6}(p_1, p_2, p_3, p_4) = -72$: negative, so point 4 does not see it.
+
+### Step 3: One Triangle Seen, One Coplanar
+
+<GeometryFrame demo={hullDemo} step={W.seen5} lang="en" />
+
+What to notice: $\mathrm{vol6}(p_1, p_2, p_3, p_5) = 216 > 0$: point 5 sees the slanted triangle. It lies in the plane of the bottom triangle (volume exactly 0), and that triangle **stays**.
+
+### Step 4: The Facet Grows
+
+<GeometryFrame demo={hullDemo} step={W.new5} lang="en" />
+
+What to notice: three horizon edges give three new triangles. One of them is in the bottom plane, next to the old bottom triangle: the square facet $0, 1, 5, 2$ is now stored as two triangles. No special code did this.
+
+### Step 5: Two Visible Triangles
+
+<GeometryFrame demo={hullDemo} step={W.seen6} lang="en" />
+
+What to notice: point 6 sees two triangles that share the edge 3–5. That edge is between two deleted triangles, so it is not on the horizon and disappears.
+
+### Step 6: The Hole Is Closed
+
+<GeometryFrame demo={hullDemo} step={W.new6} lang="en" />
+
+What to notice: $6 - 2 + 4 = 8$ triangles. Each new triangle keeps the direction of its horizon edge ($2 \to 3$, $5 \to 2$, $3 \to 1$, $1 \to 5$), which is what makes it face outwards.
+
+### Step 7: The Finished Surface
+
+<GeometryFrame demo={hullDemo} step={W.done} lang="en" />
+
+What to notice: points 7 and 8 each see one triangle. The result has 12 triangles; merged, they are the cube's 6 facets, 12 edges and 8 corners. Area 216, volume 216.
+
+## Guided Exercise
+
+The player runs the template's decisions on your points, in the order you type them. Turn the solid with the second field. Dashed lines are edges on the far side.
+
+<Hull3dViz client:visible lang="en" />
+
+1. In the worked example, how many triangles does point 7 see, and how many are coplanar with it? Predict, then go to that step.
+2. Enter `0 0 0, 6 0 0, 0 6 0, 0 0 6, 2 2 2`. Where is the last point, and how many triangles are there at the end?
+3. Enter the octahedron `3 0 0, -3 0 0, 0 3 0, 0 -3 0, 0 0 3, 0 0 -3`. Which four points form the first tetrahedron? How many triangles, corners and edges has the result?
+4. Enter `0 0 0, 3 0 0, 0 3 0, 0 0 3, -1 -1 -1`. How many triangles does the last point see, and what happens to point 0?
+
+<Hint title="Check 1">
+It sees one (`3 1 6`) and is in the plane of two more: $x = 6$ through 1, 5, 6 and $y = 0$ through 0, 1, 3. The two coplanar triangles stay and their facets grow into squares.
+</Hint>
+
+<Hint title="Check 2">
+On the slanted triangle, since $2 + 2 + 2 = 6$. It sees nothing, so the hull keeps its 4 triangles and point 4 appears in none of them.
+</Hint>
+
+<Hint title="Check 3">
+Points 0, 1, 2 and 4: point 3 is in the plane $z = 0$ of the first three, so the start loop skips it. Result: 8 triangles, 6 corners, 12 edges, and $6 - 12 + 8 = 2$.
+</Hint>
+
+<Hint title="Check 4">
+Three: all triangles that touch point 0. The horizon is the border of the remaining triangle, three edges, so $4 - 3 + 3 = 4$ triangles. Point 0 is in none of them: it is now inside the hull.
+</Hint>
+
+## Why It Works
+
+Let $P$ be the current hull (a solid, $\dim = 3$) and $q$ the next point. For a facet $F$ write $F(x)$ for the signed height of $x$ over its plane, positive outside. So $F(x) \le 0$ for every $x \in P$, and "$q$ sees $F$" means $F(q) > 0$.
+All triangles of one facet have the same plane, hence the same answer. That is the only thing the proof needs from the arithmetic.
+
+### When Nothing Is Visible
+
+$P$ is the intersection of the half-spaces $F \le 0$ over its facets. So $q \in P$ exactly when it sees no facet. The step `if (seen.empty()) continue;` is right: points inside, on the surface, and duplicates of earlier points change nothing.
+
+### The Horizon Is One Closed Chain
+
+**Lemma 1.** If $q \notin P$, the facets seen by $q$ form a patch without holes, whose border is one closed chain of edges.
+
+*Proof.* Look at $P$ from $q$. Take a ray from $q$ that passes through the interior of $P$ and enters $P$ at a point $x$ on a facet $F$. Along the ray, $F$ goes from $F(q)$ to 0 at $x$ and is negative inside, and it is linear, so $F(q) > 0$: **the entry points lie on visible facets**.
+Conversely, no ray meets visible facets at two different points $x$ (nearer) and $y$ (farther): if $G$ is visible and contains $y$, then $G(q) > 0$ and $G(y) = 0$ give $G(x) > 0$, but $x \in P$.
+Rays that only touch $P$ are limits of rays through its interior, and the union of the visible facets is a closed set, so they also meet it.
+So "follow the ray" is a continuous one-to-one map between the union of the visible facets and the picture of $P$ as seen from $q$. The picture of a convex solid is a convex region, a disk with one closed border.
+
+### The Repaired Surface Is The New Hull
+
+**Theorem.** Let $q \notin P$ and $P' = \mathrm{conv}(P \cup \{q\})$. The hidden triangles together with one triangle $(u, v, q)$ per horizon edge $u \to v$ (with the direction it has in the deleted triangle) form the surface of $P'$, oriented outwards.
+
+*Proof.*
+
+1. **Hidden triangles stay.** If $F(q) \le 0$, all of $P'$ is below the plane of $F$, so $F$ is on the surface of $P'$. This includes $F(q) = 0$.
+2. **New triangles are on the surface.** Let $e = uv$ be a horizon edge between the visible facet $F$ and the hidden facet $G$. Since $F(q) > 0$, $q$ is not on the line of $e$, so the triangle is not degenerate.
+   Let $H$ be a linear height function that is 0 on $e$ and on $q$. The functions that vanish on the line of $e$ are combinations of $F$ and $G$, so $H = \alpha F + \beta G$ (the planes of $F$ and $G$ differ, because $q$ sees only one of them). From $H(q) = 0$, $F(q) > 0$ and $G(q) \le 0$
+   we can choose the sign of $H$ with $\beta > 0$, and then $\alpha = -\beta\, G(q) / F(q) \ge 0$. Hence $H \le 0$ on $P$ and $H(q) = 0$: all of $P'$ is on one side, and the triangle is on the surface of $P'$.
+3. **No overlap, nothing missing.** A point of a new triangle that is not on its horizon edge lies between $q$ and a point of $e$, so $F > 0$ there: it is outside $P$ and not on a hidden triangle. Two new triangles do not overlap either, because different horizon points are on different rays from $q$ (proof of Lemma 1).
+   The horizon is one closed chain, so each new triangle shares $vq$ and $qu$ with the next and the previous one, and $uv$ with a hidden triangle. Every edge of the new list has a triangle on both sides: the list is a closed surface. It lies in the surface of $P'$, which is one connected closed surface, so it is all of it.
+4. **Orientation.** Two neighbors on a consistently oriented surface run through their common edge in opposite directions. The deleted triangle had $u \to v$, so the hidden neighbor has $v \to u$; the new triangle has $u \to v$ again and agrees with its hidden neighbor. ∎
+
+With the first tetrahedron oriented outwards by hand, induction over the points proves the whole algorithm.
+
+**Coplanar points** are therefore no special case, as long as the signs are exact. In exact arithmetic the rule $\ge 0$ ("coplanar counts as visible") is correct too: then the deleted patch is everything that is not strictly hidden, and looking along rays at the points where they **leave** $P$ gives the same kind of proof.
+The two rules differ only in which triangles cut a flat facet, and with $\ge 0$ points in the middle of a facet become corners of triangles. What is never allowed is a mixture: one triangle of a facet deleted and another one kept.
+
+### Euler's Formula: At Most 2n − 4 Triangles
+
+The surface is a planar drawing on a sphere, so with $V$ vertices, $E$ edges and $F$ triangles $V - E + F = 2$ ([Planar Graphs And Euler's Formula](../../graphs/planar-graphs/)). Every triangle has 3 edges and every edge belongs to 2 triangles: $3F = 2E$. Together
+
+$$
+F = 2V - 4 \le 2n - 4, \qquad E = 3V - 6 \le 3n - 6 .
+$$
+
+Here $V$ counts the points used by the triangles. Some of them may lie in the middle of a real edge or facet of the hull; [True Facets](#true-facets-edges-and-corners) tells them apart. With polygons as facets, every facet has at least 3 edges, so the same bounds hold for the real solid.
+
+### Surface Area And Volume
+
+The area of a triangle is $\frac12 |(b - a) \times (c - a)|$; add them up. For the volume, pick any point $o$ of the hull: the tetrahedra from $o$ to the triangles fill the hull without overlap, so
+
+$$
+6 \cdot \mathrm{Volume} = -\sum_{(a, b, c)} \mathrm{vol6}(a, b, c, o) .
+$$
+
+All terms have the same sign because $o$ is below every plane. The sum is an exact integer. (With signed volumes the formula is true for every point $o$, just as the shoelace formula does not care about the origin.)
+
+### Counterexample: Rounded Signs Tear The Surface
+
+<ExpectReality verdict="WA" verdictNote="area 1.323 instead of 1.048" layout="stack">
+<Fragment slot="expect">
+
+"The input is real, so I use `double` and test `volume > 0`. An error of $10^{-17}$ cannot matter when I print 3 decimals."
+
+</Fragment>
+<Fragment slot="reality">
+
+Six points with one decimal: the printed area is 26% too large, and the triangles do not even form a closed surface (figure below).
+
+</Fragment>
+</ExpectReality>
+
+<GeometryFrame demo={counterDemo} lang="en" />
+
+What to notice: points 0–4 satisfy $x + z = 0.9$, so they are coplanar. In `double` the volume of 0, 1, 2, 4 is not 0 but $-1.7 \cdot 10^{-17}$: the program starts from a "tetrahedron" that is pure rounding noise, and later neighbors in the same plane get different answers.
+The error of the sign is tiny; the error of the answer is not.
+
+Which inputs break depends on the compiler. The figure uses ordinary `double` operations (GCC: `-ffp-contract=off`). When the compiler fuses a multiplication and an addition into one instruction, as GCC does by default on ARM, these six points happen to come out right and other inputs fail.
+
+**Integer input does not save `double`.** With coordinates up to $10^9$ a volume has up to 28 digits and `double` keeps about 16. On 125 points of a skewed grid near $10^9$ (kit edge case 15 of P4724) the $O(n^2)$ algorithm with `double` volumes prints an area of about $2 \cdot 10^{22}$; the right one is $2.19 \cdot 10^{18}$.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/geometry/convex-hull-3d.cpp" mark="49-52,64-73,75-77,82-83,84-90" />
+
+- **Lines 49–52 (the test):** `vol6` in `__int128`, exact up to $10^{12}$ by the bound of [How Far It Scales](#how-far-it-scales).
+- **Lines 64–73 (the start):** one pass that looks for a second different point, a third one off the line, a fourth one off the plane, and swaps them to the front. If it stops early, `dim` says why: 0 (all points equal), 1 (collinear), 2 (coplanar), and `faces` stays empty. A skipped point lies in the line or plane found so far; it is swapped back into the queue and inserted later like any other.
+- **Lines 75–77 (orientation):** after the swap $d$ is below $abc$, so $(a, b, c)$ faces outwards, and each of the other three triangles contains one edge of it in the opposite direction.
+- **Lines 82–83 (visible or not):** strictly positive means seen.
+- **Lines 84–90 (the horizon):** mark the directed edges of all deleted triangles with the step number $t$. The triangle behind $u \to v$ contains $v \to u$; if $v \to u$ is not marked in this step, that triangle stays, and $u \to v$ is a horizon edge. The step number saves clearing the table.
+
+The returned triangles use input indices. A flat facet with $m$ corners comes back as several triangles; how it is cut depends on the order of the points. Points inside a facet that were inserted after it are in no triangle.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/geometry/convex-hull-3d/p4724.cpp" />
+
+Notes:
+
+- **Volume:** the sum of the tetrahedra from $p_0$ is an exact `__int128`, at most $48 \cdot 10^{27}$. Only the last step divides by 6, in floating point. With `vol / 6` in integers sample 1 would print 0.
+- **Area:** every triangle adds a positive number, so nothing cancels and rounding stays far below $10^{-9}$.
+- **Do not compute the volume in `double`,** even when all signs are right: in a thin solid, products of size $10^{26}$ cancel. For the four points $(-3 \cdot 10^8, 2 \cdot 10^8, -399999999)$, $(-3 \cdot 10^8, -2 \cdot 10^8, -200000001)$, $(2 \cdot 10^8, 2 \cdot 10^8, 10^8)$, $(10^8, 0, 99999999)$ the `double` sum has a relative error of $7 \cdot 10^{-8}$, 70 times the tolerance.
+- **No case for flat input:** the statement promises four points that are not coplanar. ([Special Cases](#special-cases-and-optimizations) has the flat case.)
+
+### Real Coordinates
+
+P4724 has integer input. Other problems of the ladder do not: [CH3D](https://www.spoj.com/problems/CH3D/) and [P2287 (Chinese)](https://www.luogu.com.cn/problem/P2287) give real coordinates, and then the exact signs have to be earned. There are two common ways.
+
+**Scale to integers.** Let $m$ be the largest absolute value in the input. Multiply by the largest power of ten $S$ with $m S \le 10^{12}$ and round. The hull of the **rounded** points is then exact, and the surface is always closed.
+
+```cpp
+double m = 0;                                 // r: the real input, vector<array<double, 3>>
+for (auto& q : r) for (double c : q) m = max(m, fabs(c));
+long double S = 1;                            // the power of ten
+while (m > 0 && m * S * 10 <= 1e12L) S *= 10;
+while (m * S > 1e12L) S /= 10;
+vector<P3> p;
+for (auto& q : r) p.push_back({llroundl(q[0] * S), llroundl(q[1] * S), llroundl(q[2] * S)});
+Hull3 H = convex_hull_3d(p);                  // area = surface_area(p, H) / S^2, volume = volume6(p, H) / 6.0L / S^3
+```
+
+- *What it costs:* each coordinate moves by at most $\frac{1}{2S} < 5 \cdot 10^{-12}\, m$. If the input has at most $\log_{10} S$ decimals, nothing moves at all, and coplanar input points stay coplanar.
+- *How far the answer can be off:* each point moves by at most $\delta = \frac{\sqrt3}{2S}$, so each hull is inside the other one thickened by $\delta$. By Steiner's formula for convex bodies, thickening a body inside a ball of radius $R$ adds at most $8\pi R \delta + 4\pi\delta^2$ to its area. With $R = \sqrt3\, m$ that is below $4 \cdot 10^{-10}\, m^2$: safe for 3 decimals up to about $m = 1000$ for any input, and exact for short decimals far beyond that.
+- *When it is not enough:* a huge coordinate range together with many meaningful decimals. Then no method in `double` is safe either.
+
+**Perturb (the usual contest shortcut).** Add a tiny random number to every coordinate; then, almost surely, no four points are coplanar, and most `double` signs are far enough from 0. It is shorter and needs no case for flat input:
+
+```cpp
+uniform_real_distribution<double> jitter(-1e-12 * m, 1e-12 * m);   // m: the largest |coordinate|
+for (auto& q : p) q.x += jitter(rng), q.y += jitter(rng), q.z += jitter(rng);
+```
+
+- *The risk:* the size of the jitter. Too small, and it drowns in the rounding error; too large, and it changes the printed digits. It must be **relative** to the input; $10^{-12}\, m$ is a common size.
+- *Where it fails:* three **collinear** points on a **tilted** plane. After the jitter their triangle has an area proportional to the jitter, and its volume with a fourth point of that plane is proportional to the jitter **squared**: about $10^{-24} m^3$, far below the rounding error of about $10^{-16} m^3$. The skewed grid in the table below is such an input.
+  A jitter of $10^{-7}\, m$ survives it, but it already changes the third decimal when $m = 100$. No single size is safe for every input; the integer version has no such case.
+- *It is not a proof,* and the answer is only for areas and volumes. Never use it for "how many facets".
+
+**An epsilon** (`volume > 1e-9`) is the third habit. It usually works for coordinates of moderate size, but `vol6` has the unit length³: a real tetrahedron with edges $5 \cdot 10^{-4}$ has $\mathrm{vol6} = 1.25 \cdot 10^{-10}$ and is called flat.
+
+We measured these choices on the 216 points of a $6 \times 6 \times 6$ grid (the last two rows: a skewed grid of 125 integer points) in 200 random orders, in `double`, counting an area error above $5 \cdot 10^{-4}$ as wrong:
+
+| Grid | Sign test | Wrong runs |
+| --- | --- | --- |
+| step 0.1 | `> 0`, no jitter | 155 of 200 |
+| step 0.1 | `> 1e-9` | 0 |
+| step 0.1 | `> 0`, jitter $10^{-9}$ | 0 |
+| step 1.1, shifted by $10^7$ | `> 0`, jitter $10^{-9}$ | 179 of 200 |
+| step 1.1, shifted by $10^7$ | `> 0`, jitter $10^{-5}$ | 22 of 200 (closed surface, error up to $6 \cdot 10^{-4}$) |
+| $5 \times 5 \times 5$, skewed: $(x + 2y + z,\ y - x + 3z,\ x + y - 2z)$ | `> 0`, jitter $10^{-12}\, m$ | 182 of 200 |
+| the same skewed grid | `> 0`, jitter $10^{-7}\, m$ | 0 |
+
+The counts depend on the compiler: these runs used fused multiply-add (GCC on ARM). Without it the first row fails in about 55 runs and the fourth in about 120; the skewed grid stays at 182.
+In the broken runs the list of triangles often grows without bound (more than 20 000 for 216 points), so the verdict may also be a time or memory limit.
+
+## Common Mistakes
+
+1. **Signs from rounded numbers.** <BugBadge bug="float" /> The [counterexample](#counterexample-rounded-signs-tear-the-surface) above.
+
+   ```cpp
+   double v = dot(cross(b - a, c - a), d - a);   // coplanar points: 1e-17 instead of 0
+   if (v > 0) seen.push_back(f);
+   ```
+
+   Tiny test: the six points of the figure, or kit edge case 15 (integers near $10^9$): an area about 10 000 times too large.
+
+2. **Overflow in the triple product.** <BugBadge bug="overflow" /> It is a product of **three** differences. `long long` ends at $|x| = 5 \cdot 10^5$, not at $10^9$ as in the plane.
+
+   ```cpp
+   long long v = wx * dx + wy * dy + wz * dz;    // wx is already 8e12 when |x| = 1e6
+   ```
+
+   Tiny test: four alternating corners of the cube $(\pm 10^6, \pm 10^6, \pm 10^6)$: their volume value is $1.6 \cdot 10^{19}$, above the limit of $9.22 \cdot 10^{18}$. On kit edge case 9 (the cube $[-10^9, 10^9]^3$) the `long long` version prints `0 0`.
+
+3. **Taking the first four points as the tetrahedron.** They may be coplanar, collinear or equal; then every later sign refers to a plane that is not a face.
+
+   ```cpp
+   faces = {{0, 1, 2}, {1, 0, 3}, {2, 1, 3}, {0, 2, 3}};   // p[0..3] may be coplanar
+   ```
+
+   Tiny test: kit edge case 6: the first five points lie in one plane.
+
+4. **The first tetrahedron inside out.** Without the test of line 75, half of all inputs start with four inward triangles.
+
+   Tiny test: kit edge case 3 (the unit cube): area 10.098 and volume 1.5 instead of 6 and 1. In sample 1 only the sign of the volume is wrong. This mistake gets you <VerdictStamp verdict="WA" note="on test 1" />.
+
+5. **Losing the direction of the horizon edge.** Sorting the edge, or writing `{v, u, q}`, gives a triangle that looks inwards: later points see it from the wrong side.
+
+   ```cpp
+   keep.push_back({min(u, v), max(u, v), q});    // direction lost
+   ```
+
+   Tiny test: in the worked example, the surface after point 6 must contain every directed edge exactly once and its reverse exactly once.
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to the 3D hull.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| P4724 (motivating) and P18531 (its harder version) | every supporting plane of three points, the polygon in each plane, exact signs and exact volume | 15 |
+| The Worm in the Apple | every supporting plane, smallest distance | 4 |
+| Stars in a Can | every supporting plane, smallest circle from all pairs and triples | 7 |
+
+<CodeFromFile path="solutions/geometry/convex-hull-3d/p4724.gen.cpp" mark="10-25" />
+
+The marked lines are the edge list. Small inputs have 4 to 9 points: half of them on a grid of at most 7 values per axis, so coplanar and equal points are common, the others with coordinates up to $10^9$ or squeezed near a tilted plane. Max inputs have $n = 2000$ points in seven shapes: a sphere, a cube, a skewed grid,
+the surface of a cube, a cone, a sphere sorted by $x$ and the curve $(t, t^2, t^3)$. The generator of P18531 has the same small and edge cases and eight shapes with $2 \cdot 10^5$ points.
+
+<CodeFromFile path="solutions/geometry/convex-hull-3d/p4724.brute.cpp" />
+
+The checker applies the judge's rule to both numbers: $|a - b| \le 10^{-9} \max(1, |b|)$.
+Run it: `bash ../../../scripts/stress.sh p4724 500` in `solutions/geometry/convex-hull-3d` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/geometry/convex-hull-3d.cpp templates/geometry/convex-hull-3d.test.cpp solutions/geometry/convex-hull-3d --max 6` from the repo root.
+The template test compares `dim`, the exact volume, the area and the numbers of corners, edges and facets with a brute force on 12 000 small sets, and checks coordinates of $\pm 10^{12}$.
+
+**What the kit caught.** With bugs injected on purpose into the P4724 solution: no orientation fix (mistake 4) failed on edge case 1, `long long` instead of `__int128` (mistake 2) on edge case 9, `double` volumes (mistake 1) on edge case 15, the first four points as tetrahedron (mistake 3) on edge case 6, a lost edge direction (mistake 5) on edge case 2, dividing the integer volume by 6 on edge case 1.
+In the template test, a reversed new triangle (mistake 5) and a missing horizon check both failed the "every directed edge once" check. Replacing `> 0` by `>= 0` was **not** caught, and rightly so: [both rules are correct](#the-repaired-surface-is-the-new-hull) with exact signs.
+
+**When a test fails,** check the surface before the area: every directed edge once, its reverse once, $F = 2V - 4$, and every point with $\mathrm{vol6} \le 0$ against every triangle. Run this check after each insertion; the first step that breaks it shows the bug.
+
+**Edge-case checklist for the 3D hull:**
+
+- all points equal, collinear, coplanar; $n \le 3$ when the problem allows it;
+- the first points coplanar, a solid only later;
+- points in the middle of edges and facets; duplicates of corners;
+- a facet with many corners (a prism, a cone), all points on a sphere;
+- coordinates at the limit, a thin solid, a tiny solid far from the origin; with real input also decimals that are not exact in binary (0.1).
+
+The generator covers every item that the statement allows; flat input and $n \le 3$ are in the template test, which starts at $n = 1$.
+
+## Going Deeper
+
+This layer makes the algorithm fast (conflict lists), turns the triangles into real facets, and uses the hull: distance to the surface, center of mass, farthest points, the smallest can around a set of points. It ends with the other classical algorithms and the link to Delaunay triangulations.
+
+## Variants
+
+### Conflict Lists: Expected O(n log n)
+
+The $O(n^2)$ algorithm asks every triangle about every point. Instead, remember the answers: each triangle keeps its **conflict list**, the later points that see it, and each waiting point keeps the triangles it sees. Then a point finds its visible patch without searching.
+
+The question is how to fill the list of a new triangle $(u, v, q)$ without testing all points.
+
+**Lemma 2.** Let the new triangle $T$ stand on the horizon edge $e$ between the deleted triangle $F$ and the hidden triangle $G$. Every point that sees $T$ sees $F$ or $G$.
+
+*Proof.* The Theorem above wrote the height over $T$ as $H = \alpha F + \beta G$ with $\alpha \ge 0$, $\beta > 0$. If $F(x) \le 0$ and $G(x) \le 0$, then $H(x) \le 0$.
+
+So it is enough to test the points in the lists of $F$ and $G$.
+
+The harder version of the motivating problem, Luogu [P18531 (Chinese)](https://www.luogu.com.cn/problem/P18531), needs exactly this: the same task with $n \le 2 \cdot 10^5$ in 3 s. The $O(n^2)$ algorithm would make up to $4 \cdot 10^{10}$ tests, and its table would need 160 GB. Complete solution: [P18531 3D Convex Hull, Harder Version (Luogu)](../../../practice/ladders/geometry/convex-hull-3d/p18531/).
+
+<CodeFromFile path="templates/geometry/convex-hull-3d-fast.cpp" mark="64,82-86,95-96,100-110,111-114" />
+
+- **Line 64:** the random order. The bound below is an average over it.
+- **Lines 82–86:** create a triangle and filter its candidates. A list is sorted by insertion time because the candidates are.
+- **Lines 95–96:** the visible patch of point $t$; triangles that died earlier are skipped.
+- **Lines 100–110:** for each horizon edge, merge the two lists (`set_union` removes common points) and create the triangle. Neighbors are stored per triangle, so no $n \times n$ table is needed.
+- **Lines 111–114:** glue the new triangles to each other around $t$.
+
+**Theorem.** If no four points are coplanar and the order is random, the expected number of created triangles is below $6n$, and the expected number of tests is $O(n \log n)$.
+
+*Proof.* Let $H_r$ be the hull of the first $r$ points and $F_r$ its expected number of triangles, $F_r \le 2r - 4$.
+
+*Created triangles.* The triangles created at step $r$ are those of $H_r$ that contain $p_r$: as many as the degree of $p_r$. Given the set of the first $r$ points, each of them is the last one with probability $1/r$ (backward analysis, as in [Expected O(n) By Backward Analysis](../minimum-enclosing-circle/#expected-on-by-backward-analysis)). The degrees add up to $2E \le 6r - 12$, so the expected degree is below 6. Over all steps: below $6n$.
+
+*Conflicts.* Let $D_{r+1}$ be the expected number of triangles of $H_r$ that $p_{r+1}$ sees. They are deleted at step $r + 1$, so $D_{r+1}$ is "created minus growth", below $6 - (F_{r+1} - F_r)$. By symmetry every later point sees $D_{r+1}$ triangles of $H_r$ on average. A triangle of $H_r$ was created exactly at step $r \ge 5$ with probability $3/r$ (when one of its corners is $p_r$). So the expected total length of all lists is at most
+
+$$
+4n + \sum_{r=5}^{n-1} \frac{3}{r} \, n \, (6 + F_r - F_{r+1}) .
+$$
+
+The 6 contributes at most $18 n \ln n$. The rest telescopes: $\sum_r \frac{1}{r}(F_r - F_{r+1}) \le \frac{F_5}{5}$, because each later $F_r$ has the factor $\frac1r - \frac1{r-1} < 0$. That adds $O(n)$.
+
+*Tests.* A horizon edge reads the lists of $F$ and $G$. $F$ is deleted now and read at most 3 times. For $G$, look back from $H_r$: an edge of $H_r$ is a horizon edge of step $r$ with surviving side $G$ only if $p_r$ is the corner opposite to the edge on the **other** side, probability $1/r$. So each triangle of $H_r$ is read as $G$ with probability at most $3/r$, the same factor as above. Altogether at most $72\, n \ln n + O(n)$ tests. ∎
+
+Measured with the template (all points on a sphere, the worst shape we tried; `__int128`, `-O2`):
+
+| n | triangles | tests / (n ln n) | time | memory |
+| --- | --- | --- | --- | --- |
+| 10⁴ | 19 996 | 17 | 0.03 s | 18 MB |
+| 10⁵ | 199 996 | 18 | 0.40 s | 195 MB |
+| 2·10⁵ | 399 996 | 19 | 0.93 s | 405 MB |
+
+Uniform points in a cube are much cheaper: 438 triangles and 0.06 s at $n = 10^5$.
+
+The P18531 solution (reading and printing included) took at most about 1.2 s and 412 MB on the eight shapes of its kit with $n = 2 \cdot 10^5$, both on the sphere. The limits are 3 s and 512 MB, so memory is the tighter one: free the lists of deleted triangles, as line 115 does.
+
+**Coplanar points.** Lemma 2 and the correctness proof do not need general position, and the template is tested on grids against the $O(n^2)$ version. The cost proof does use it; on a full grid of $10^5$ points the template took 0.06 s.
+
+**Pitfall:** reading only the list of the deleted triangle $F$. A point can see the new triangle and $G$ but not $F$. The template test fails at once with either list missing.
+
+**Pitfall:** no shuffle. On points of a sphere sorted by $x$ the number of tests is quadratic: $2.3 \cdot 10^8$ at $n = 8000$, and it grows four times when $n$ doubles.
+
+### True Facets, Edges And Corners
+
+"How many faces does the solid have?" is not the number of triangles. `true_faces` in the template merges them:
+
+1. Two triangles that share an edge belong to the same facet exactly when they are coplanar: one `vol6` per edge, equal to 0. Join them with a DSU. The triangles of one facet are connected through their common edges, so the groups are the facets.
+2. A point of the surface belongs to 1 facet if it is inside a facet, to 2 if it is in the middle of an edge, and to at least 3 if it is a corner. So count the points with at least 3 different facets.
+3. Edges: $E = V + F - 2$ by Euler's formula, now with the real $V$ and $F$.
+
+*Example:* the $5 \times 5 \times 5$ grid gives 8 corners, 12 edges, 6 facets, whatever triangles the algorithm chose. The template test also checks a 12-gon prism (24, 36, 14) and a 12-gon cone (13, 24, 13), and compares all three numbers with a brute force on random sets.
+
+**Pitfall:** this is a question about equality, so it needs exact coordinates. After a perturbation every facet is a triangle and the answer is always $2V - 4$.
+
+### Inside Tests And The Distance To The Surface
+
+`locate(p, H, q)` tests all triangles: $q$ is outside if it sees one, on the surface if some volume is 0, and inside otherwise. $O(F)$ per query.
+
+For a point **inside**, Kattis [The Worm in the Apple](https://open.kattis.com/problems/worminapple) asks for the distance to the surface: $n \le 1000$ points, $q \le 10^5$ queries, error below $10^{-4}$, 2 s.
+
+**Claim.** The distance from an inside point $x$ to the surface is the smallest distance from $x$ to the **plane** of a facet.
+
+*Proof.* Let $r$ be that smallest distance. The ball of radius $r$ around $x$ does not cross any facet plane, so it stays in the intersection of the half-spaces, which is the hull: no surface point is nearer than $r$. The ball touches the nearest plane at a point of the hull that is on a facet plane, hence on the surface.
+
+So no point-in-triangle test is needed. Precompute a unit normal $w$ and an offset $s = w \cdot a$ per triangle; the distance is $s - w \cdot x$.
+
+<CodeFromFile path="solutions/geometry/convex-hull-3d/worminapple.cpp" mark="91-99,104-105" />
+
+With at most $2 \cdot 1000 - 4 = 1996$ triangles this is $2 \cdot 10^8$ multiply-add steps, under 0.2 s in our test. Distances may be computed in `double`: a rounding error here changes one distance by a tiny amount, not the structure.
+
+**Pitfall:** the claim is wrong for points **outside**: the nearest plane may be touched far away from the facet. Outside, project to each triangle and clamp to its edges and corners.
+
+### Center Of Mass
+
+The center of mass of a uniform tetrahedron is the average of its four corners. Cut the hull into tetrahedra from one point $o$ of the hull and average the centers with the volumes as weights:
+
+$$
+g = \frac{\sum_T \mathrm{vol}(T) \cdot \frac{a + b + c + o}{4}}{\sum_T \mathrm{vol}(T)} .
+$$
+
+`centroid(p, H)` does this. *Example:* a cone or pyramid has its center at a quarter of the height (the template test checks $9/4$ for height 9).
+
+UVa [1438 Asteroids](https://onlinejudge.org/external/14/1438.pdf) combines this with the previous section. Two convex solids may be turned and moved; how close can their centers of mass get? If the centers are $g_1, g_2$ with distances $r_1, r_2$ to their surfaces, the segment between the centers runs inside the first solid for at least $r_1$ and inside the second for at least $r_2$, and the solids do not overlap: at least $r_1 + r_2$.
+Turn the two nearest facets towards each other and the bound is reached. In the sample: $0.5 + 0.25 = 0.75$.
+
+**Pitfall:** the average of the **corners** is not the center of mass, not even for a pyramid with a square base (for a tetrahedron the two agree).
+
+### Farthest Points In A Direction
+
+The maximum of $d \cdot p$ over all points is reached at a corner of the hull, so after one hull each query costs $O(h)$ for $h$ corners. Two improvements:
+
+- **Walk:** from any corner, move to a neighbor with a larger value while there is one. On a convex solid a local maximum is global, so the walk ends at the answer; it may still visit many corners. It pays off when consecutive directions are close to each other.
+- **Dobkin–Kirkpatrick hierarchy:** remove a large independent set of low-degree corners again and again, and walk down through the nested solids. $O(\log n)$ per query after $O(n)$ preprocessing. It is rarely coded in contests.
+
+If all directions are known in advance and there are few, the plain maximum over all points, $O(n)$ each, is simpler than any hull.
+
+### The Smallest Can Around The Points
+
+Kattis [Stars in a Can](https://open.kattis.com/problems/starsinacan): the cylinder of smallest volume that contains $n \le 1000$ points, in any direction, where one base has at least three of the points; no four points are coplanar; relative error $10^{-6}$.
+
+A base with three points on it has all other points on one side. So its plane supports the hull and contains a triangle of it: at most $2n - 4$ candidates. For each one:
+
+1. the **height** is the largest distance from a corner to the plane;
+2. looking along the axis, the can is a circle around the projected points. The smallest one takes expected $O(n)$ ([Minimum Enclosing Circle](../minimum-enclosing-circle/)).
+
+<CodeFromFile path="solutions/geometry/convex-hull-3d/starsinacan.cpp" mark="90-110,119-123,126-141" />
+
+Altogether expected $O(n^2)$; 0.04 s on a sphere with 1000 points. The hull itself is exact (integer input). The circle is computed from projected real coordinates with a relative tolerance, as in [Real Coordinates And An Epsilon](../minimum-enclosing-circle/#real-coordinates-and-an-epsilon).
+
+**Pitfall:** the promise "at least three stars on a base" is part of the statement. Without it the best can may touch the points differently, and this enumeration would not be a proof.
+
+### Lifting: Delaunay From A 3D Hull
+
+Lift each point $(x, y)$ of the plane to $(x, y, x^2 + y^2)$. A plane cuts the paraboloid in a curve whose shadow is a circle, and "below the plane" means "inside the circle". So the triangles of the **lower** hull (normal with $w_z < 0$) are exactly triangles with an empty circle: a Delaunay triangulation ([Triangulation And Voronoi](../triangulation-voronoi/#the-in-circle-test-is-a-lifting-test)).
+
+The template does this without change (its test checks the empty-circle property on 300 sets), but the lifted coordinate is about $2C^2$, so the header's bound becomes $|x|, |y| \le 7 \cdot 10^5$. Cocircular points become coplanar points. For Delaunay alone the 2D algorithm of that page is the better tool.
+
+### Other Algorithms
+
+- **Gift wrapping** (Chand and Kapur 1970). Start with one triangle of the hull. Across each open edge, find the next triangle as the plane that turns least: one pass over all points. $O(nF)$ for $F$ triangles. Good when $F$ is tiny; coplanar points need extra care.
+- **Divide and conquer** (Preparata and Hong 1977). Sort by $x$, build both halves, and wrap a band of triangles around them. $O(n \log n)$ in the worst case, but the merge is hard to code.
+- **Quickhull** (Barber, Dobkin, Huhdanpaa 1996). Like conflict lists, but each point is stored at one triangle only and the farthest point of a triangle is inserted next. The common choice in libraries.
+- **Output-sensitive:** Chan (1996) reaches $O(n \log h)$ for $h$ corners by combining small hulls with gift wrapping.
+
+### Variant Chooser
+
+| Situation | Tool | Cost |
+| --- | --- | --- |
+| $n \le 3000$, integer coordinates | [the template](#the-template) | $O(n^2)$ |
+| real coordinates, area or volume | [scale to integers](#real-coordinates), or jitter relative to the size (fails with collinear points on tilted planes) | $O(n^2)$ |
+| $n$ up to $2 \cdot 10^5$ | [conflict lists](#conflict-lists-expected-on-log-n) | expected $O(n \log n)$ |
+| number of facets, edges, corners | [true facets](#true-facets-edges-and-corners), exact input only | $O(n \log n)$ after the hull |
+| distance from inside points to the surface | [smallest plane distance](#inside-tests-and-the-distance-to-the-surface) | $O(F)$ per query |
+| a tight box, can or slab with a side on the hull | enumerate the triangles as [candidate planes](#the-smallest-can-around-the-points) | $O(F)$ candidates |
+
+## Special Cases And Optimizations
+
+- **Flat input (`dim == 2`).** P4724 excludes it, other statements may not. The template returns no triangles. As a limit of thinner and thinner solids the surface is a plate with two sides: twice the area of the polygon, volume 0; check what the statement wants. To get the polygon, add one point off the plane and run the hull again: the triangles that do **not** contain the new point triangulate the 2D hull. Or drop a coordinate whose normal component is not 0 and use the 2D algorithm ([Convex Hull](../convex-hull/)).
+- **Collinear or equal points (`dim <= 1`).** Area and volume are 0.
+- **Duplicates.** The second copy of a point sees nothing and is never used. If the problem asks "which points are corners", compare coordinates, not indices.
+- **Less memory.** For $n$ between 3000 and $10^4$, replace the table by a hash map or a sorted list of the edges deleted in the current step; the time stays $O(n^2)$.
+- **Speed.** Store the normal and offset of each triangle instead of recomputing the cross product: one triple product becomes one dot product. At $n = 2000$ it does not matter.
+- **Simulation of Simplicity** (Edelsbrunner and Mücke 1990): the exact cousin of the jitter. The perturbation is symbolic, so no two terms ever tie and no digit changes. It is useful when a proof needs general position and the answer may ignore flat triangles.
+
+## Connections And History
+
+- **The plane, one dimension lower.** In [Convex Hull](../convex-hull/) the visible edges of a new point form a chain, and the "horizon" is two tangent points. Sorting makes the chain easy to find there; in space there is no such order, which is why conflict lists are needed.
+- **Orientation tests.** `vol6` is the next member of the family `cross` ([Vector And Orientation](../vector-orientation/)). The in-circle test of [Minimum Enclosing Circle](../minimum-enclosing-circle/) is `vol6` on lifted points.
+- **Half-spaces.** If the origin is strictly inside, the intersection of half-spaces $w_i \cdot x \le 1$ is dual to the convex hull of the points $w_i$: facets become corners. In the plane this is the relation between hulls and [Half-Plane Intersection](../half-plane-intersection/).
+- **Planar graphs.** Corners and edges of a convex solid form a planar graph, so $E \le 3V - 6$ and some corner has degree at most 5 ([Planar Graphs And Euler's Formula](../../graphs/planar-graphs/)).
+- **Randomized incremental construction.** The shuffle and the look back are the same as in [Minimum Enclosing Circle](../minimum-enclosing-circle/) and [Randomized Algorithms](../../advanced/randomized-algorithms/).
+- **History.** Chand and Kapur gave the gift wrapping method in 1970; Preparata and Hong an $O(n \log n)$ algorithm in space in 1977; Brown linked Voronoi diagrams to hulls in 1979; Clarkson and Shor the randomized algorithm with expected $O(n \log n)$ in 1989.
+
+## Check Yourself
+
+1. A hull is stored as 20 triangles. How many points do they use, and how many edges are there? Can the real solid have 7 facets?
+
+<Hint title="Answer">
+$F = 2V - 4$ gives $V = 12$, and $E = 3F / 2 = 30$. Yes: coplanar triangles belong to one facet. A pentagonal prism has 7 facets and 10 corners; with 2 more input points in the middle of its facets, used by the triangulation, there are 12 points and 20 triangles.
+</Hint>
+
+2. **Find the bug.** To save memory, a contestant stores for each step only a set of deleted edges as **unordered** pairs $\{u, v\}$ and calls an edge "horizon" when its pair was inserted in this step. What goes wrong?
+
+<Hint title="Answer">
+Every edge of a deleted triangle is in the set, also the ones between two deleted triangles, so every edge becomes a horizon edge. With unordered pairs you must **count**: 1 means horizon, 2 means inner edge. The template avoids counting by looking for the reversed direction `v -> u`.
+</Hint>
+
+3. **Is the condition still valid?** All input points have integer coordinates up to $10^6$, and the code uses `long long` in `vol6`. It passed all random tests. Is it safe?
+
+<Hint title="Answer">
+No. The bound is $48C^3 = 4.8 \cdot 10^{19}$, and four alternating corners of the cube $(\pm 10^6, \pm 10^6, \pm 10^6)$ really give $1.6 \cdot 10^{19} > 9.22 \cdot 10^{18}$. Random points rarely span such a large tetrahedron. Use `__int128` ([mistake 2](#common-mistakes)).
+</Hint>
+
+4. The points of a hull are all integers. Is the volume always an integer? And the area?
+
+<Hint title="Answer">
+Six times the volume is an integer, so the volume is a multiple of $\frac16$. Print it exactly as a fraction if the problem wants that. The area is a sum of square roots, usually irrational.
+</Hint>
+
+5. A new point sees exactly one triangle. How do $V$, $E$ and $F$ change? And if it sees two neighboring triangles?
+
+<Hint title="Answer">
+One triangle: 3 horizon edges, $F$ grows by $-1 + 3 = 2$, $V$ by 1, $E$ by 3. Two neighbors: 4 horizon edges, $F$ by $-2 + 4 = 2$, $V$ by 1, $E$ by $-1 + 4 = 3$. As long as no old point disappears, every insertion adds 2 triangles.
+</Hint>
+
+6. **Which statement fits this technique?** (a) "Wrap a gift of steel bars, given by its corner coordinates, in as little foil as possible." (b) "$10^5$ points in the plane; find the largest triangle." (c) "Find the smallest ball that contains 1000 stars." (d) "For $10^5$ points inside a crystal given by 1000 points, print the distance to the surface." (e) "Is the point $(a, b, c)$ inside a convex solid given by 50 half-spaces?" (f) "How many planes through at least three of 200 points have all points on one side?"
+
+<Hint title="Answer">
+(a) this page: surface area. (b) not this page: the 2D hull ([Convex Hull](../convex-hull/)), then rotating calipers. (c) not this page: a minimum enclosing ball, Welzl with up to four support points. (d) this page: [smallest plane distance](#inside-tests-and-the-distance-to-the-surface). (e) neither: 50 sign tests, no hull. (f) this page: count [true facets](#true-facets-edges-and-corners) with exact signs, not triangles.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Kattis problems are tiered by their difficulty score (4.3 and 7.5) and Luogu problems by their label (P4724 and P18531: NOI/NOI+/CTS, P2287: 省选/NOI−, all Hard; the labels show how rare 3D hulls are, not long code). UVa, POJ and SPOJ problems are placed by feel.
+No VNOJ problem on 3D hulls was found.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'UVa', name: '11769 - All Souls Night', url: 'https://onlinejudge.org/external/117/11769.pdf', note: 'several test cases, each 4 to 25 integer points with |coordinates| ≤ 100 and only triangular faces: print the surface area with 2 decimals; even the brute force over triples passes, a good first run of the template', verified: true },
+		{ judge: 'POJ', name: '3528 - Ultimate Weapon', url: 'http://poj.org/problem?id=3528', note: 'the surface area for N ≤ 500 integer points, no four coplanar, 3 decimals; N may be below 4, so test dim (The Template); an old compiler may have no __int128: long long is enough up to 5·10^5', verified: true },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'SPOJ', name: 'CH3D - Convex Hull 3D', url: 'https://www.spoj.com/problems/CH3D/', note: 'up to 100 test cases of 10 to 1000 real points in [−10, 10]: area and volume with precision 0.01; the sample is a cube with inner points, so coplanar points matter (Real Coordinates, Surface Area And Volume)', verified: true },
+		{ judge: 'Kattis', name: 'The Worm in the Apple', url: 'https://open.kattis.com/problems/worminapple', note: 'solved in Going Deeper: distance to the surface for 1e5 inside points, n ≤ 1000 (Inside Tests And The Distance To The Surface)', verified: true },
+		{ judge: 'UVa', name: '1438 - Asteroids', url: 'https://onlinejudge.org/external/14/1438.pdf', note: 'two convex solids with at most 60 integer corners: the smallest distance between their centers of mass, error 1e-5 (Center Of Mass)', verified: true },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Luogu', name: 'P4724 【模板】三维凸包 (Chinese)', url: 'https://www.luogu.com.cn/problem/P4724', note: 'the motivating problem, solved in full above: area and volume for n ≤ 2000 integer points up to 1e9', verified: true },
+		{ judge: 'Luogu', name: 'P18531 【模板】三维凸包（加强版） (Chinese)', url: 'https://www.luogu.com.cn/problem/P18531', note: 'the same task for n ≤ 2·10^5 in 3 s: conflict lists and a shuffle (Conflict Lists: Expected O(n log n))', verified: true },
+		{ judge: 'Luogu', name: 'P2287 [HNOI2004] 最佳包裹 (Chinese)', url: 'https://www.luogu.com.cn/problem/P2287', note: 'the surface area for 4 ≤ n ≤ 100 different real points, but 6 decimals: scale to integers; the size of a perturbation matters even more (Real Coordinates)', verified: true },
+		{ judge: 'Kattis', name: 'Stars in a Can', url: 'https://open.kattis.com/problems/starsinacan', note: 'solved in Going Deeper: the smallest cylinder around n ≤ 1000 points with at least three of them on a base (The Smallest Can Around The Points)', verified: true },
+	]}
+/>
+
+For *CH3D*:
+
+<Hint n={1}>
+There are up to 100 test cases with $n = 1000$, about $10^8$ volume tests in the worst case, and the limit is 1 s. If the exact version is too slow, store the normal of each triangle, or use the conflict lists.
+</Hint>
+
+<Hint n={2}>
+Volume: add the tetrahedra from one input point to all triangles; the signs agree, so a wrong sign shows up as a volume that is too small.
+</Hint>
+
+For *Asteroids*:
+
+<Hint n={1}>
+Solve each solid alone: its center of mass, and the distance from the center to its own surface. Why is the sum a lower bound, and how do you reach it?
+</Hint>
+
+<Hint n={2}>
+Corners are given, facets are not, and a cube has coplanar corners: build the hull with exact signs, then compute the center in `long double`.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="3D convex hull: contest checklist">
+
+<MemoryHook title="3D convex hull" icon="cube">Delete what the new point sees, then tie the rim of the hole to it.</MemoryHook>
+
+**Key takeaways:**
+
+- Seen means $\mathrm{vol6}(a, b, c, q) > 0$ for an outward triangle $abc$.
+- The seen triangles form one patch; its rim, the horizon, is one closed chain. One new triangle per rim edge, same direction.
+- At most $2n - 4$ triangles, so $O(n^2)$; conflict lists and a shuffle give expected $O(n \log n)$.
+- Coplanar points are no special case when signs are exact; they are fatal when signs are rounded.
+
+**Recognition cues:** "surface area / volume of the hull", "wrap the solid", "distance to the surface", "center of mass of a convex polyhedron".
+
+**Core to know by heart:**
+
+```cpp
+for (auto& f : faces) (vol6(f, q) > 0 ? seen : keep).push_back(f);
+for (auto& f : seen) for (each edge u -> v of f) stamp[u][v] = t;
+for (auto& f : seen) for (each edge u -> v of f)
+    if (stamp[v][u] != t) keep.push_back({u, v, q});
+faces = keep;
+```
+
+**Before submitting:**
+
+- first four points not coplanar, tetrahedron turned outwards ([mistakes 3 and 4](#common-mistakes));
+- `__int128` when coordinates pass $5 \cdot 10^5$ ([mistake 2](#common-mistakes));
+- real input: scaled to integers; a jitter relative to its size is the shorter, unsafe choice ([Real Coordinates](#real-coordinates));
+- flat input handled when the statement allows it; facets counted after merging, not triangles.
+
+**Limits ↔ complexity:** $n \le 3000$ → the $O(n^2)$ template; $n \le 2 \cdot 10^5$ → conflict lists.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Sample by hand; what "above a plane" means; the signed volume.
+2. (10 min) Cut a paper cube: one insertion with visible triangles and horizon (worked example steps 3–6).
+3. (10 min) Lemma 1 with a lamp at the new point: the lit part is one patch. Then the parts of the theorem.
+4. (10 min) Euler and $2n - 4$.
+5. (10 min) Read the template; the stamp table; run the counterexample in `double`.
+
+**Homework:** UVa [11769](https://onlinejudge.org/external/117/11769.pdf).
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (20 min) Code the hull; inject mistakes 4 and 5 and run the kit.
+7. (15 min) Real input: scaling against jitter, with the table of measured failures.
+8. (10 min) Worm in the Apple: why the nearest plane is enough.
+
+**Homework:** SPOJ [CH3D](https://www.spoj.com/problems/CH3D/); strong students read the proof for conflict lists and try [Stars in a Can](https://open.kattis.com/problems/starsinacan).
+
+**Board example:** the cube of the worked example, drawn in parallel projection, with the triangle lists next to it.
+
+**Questions to ask:** "Why can the horizon not have two parts?" "Which triangles of a square facet does a coplanar point see?" "Why is one wrong sign of size $10^{-17}$ enough?"
+
+**Typical mistakes:** Common Mistakes 1, 3 and 5.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- M. de Berg, O. Cheong, M. van Kreveld, M. Overmars, *Computational Geometry: Algorithms and Applications*, 3rd ed., Chapter 11 "Convex Hulls" (Textbook): the complexity of polytopes, the randomized incremental algorithm with a conflict graph.
+- K. L. Clarkson, P. W. Shor, [*Applications of random sampling in computational geometry, II*](https://link.springer.com/article/10.1007/BF02187740), Discrete & Computational Geometry 4, 1989 (Primary): expected $O(n \log n)$ in space.
+- F. P. Preparata, S. J. Hong, *Convex hulls of finite sets of points in two and three dimensions*, Communications of the ACM 20(2), pp. 87–93, 1977 (Primary); D. R. Chand, S. S. Kapur, *An algorithm for convex polytopes*, Journal of the ACM 17(1), pp. 78–86, 1970 (Primary).
+- T. M. Chan, [*Optimal output-sensitive convex hull algorithms in two and three dimensions*](https://link.springer.com/article/10.1007/BF02712873), Discrete & Computational Geometry 16, 1996 (Primary); C. B. Barber, D. P. Dobkin, H. Huhdanpaa, *The quickhull algorithm for convex hulls*, ACM Transactions on Mathematical Software 22(4), 1996 (Primary).
+- K. Q. Brown, *Voronoi diagrams from convex hulls*, Information Processing Letters 9(5), 1979; H. Edelsbrunner, E. P. Mücke, *Simulation of simplicity*, ACM Transactions on Graphics 9(1), 1990; D. P. Dobkin, D. G. Kirkpatrick, [*Determining the separation of preprocessed polyhedra*](https://link.springer.com/chapter/10.1007/BFb0032047), ICALP 1990 (Primary): the hierarchy of nested solids.
+- [KACTL: 3dHull.h](https://github.com/kth-competitive-programming/kactl/blob/main/content/geometry/3dHull.h) (Reference): the same $O(n^2)$ algorithm in `double`; its header warns that no four points may be coplanar.
+- [Wikipedia: Convex hull algorithms](https://en.wikipedia.org/wiki/Convex_hull_algorithms) (Reference).
+
+**Repo anchors:**
+
+- Templates: [convex-hull-3d.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/convex-hull-3d.cpp), [convex-hull-3d-fast.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/convex-hull-3d-fast.cpp) (each with its `.test.cpp`)
+- Notes: [P4724 3D Convex Hull (Luogu)](../../../practice/ladders/geometry/convex-hull-3d/p4724/), [P18531 3D Convex Hull, Harder Version (Luogu)](../../../practice/ladders/geometry/convex-hull-3d/p18531/), [The Worm in the Apple (Kattis)](../../../practice/ladders/geometry/convex-hull-3d/worminapple/), [Stars in a Can (Kattis)](../../../practice/ladders/geometry/convex-hull-3d/starsinacan/), [3D Convex Hull Ladder](../../../practice/ladders/geometry/convex-hull-3d/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Triangulation And Voronoi](../triangulation-voronoi/) for the lifted hull in the plane, [Half-Plane Intersection](../half-plane-intersection/) for the dual view, and [Randomized Algorithms](../../advanced/randomized-algorithms/) for more backward analysis.

@@ -1,0 +1,713 @@
+---
+title: "k-d Tree"
+description: "A balanced binary tree over points that splits by x and y in turn: build with nth_element, bounding boxes, rectangle sums in O(sqrt n) with a full proof, nearest-point search by pruning and the inputs that break it, insertions by the logarithmic method or by rebuilding, lazy updates on a box, half-plane sums, k farthest pairs, higher dimensions, and when CDQ or a range tree is the better tool."
+level: 3
+difficulty: advanced
+pageType: data-structure
+estimatedMinutes: 50
+fullMinutes: 105
+prerequisites:
+  - topics/data-structures/2d-range-queries
+  - topics/foundations/selection-median-finding
+  - topics/foundations/recurrences-master-theorem
+related:
+  - topics/data-structures/cdq-divide-and-conquer
+  - topics/data-structures/lazy-segment-tree
+  - topics/data-structures/sqrt-decomposition
+  - topics/geometry/nearest-pair
+  - topics/geometry/convex-hull
+  - topics/geometry/manhattan-distance
+  - topics/geometry/triangulation-voronoi
+  - topics/foundations/amortized-analysis
+  - topics/advanced/machine-learning-algorithms
+templates:
+  - templates/data-structures/kd-tree.cpp
+  - templates/data-structures/kd-forest.cpp
+  - templates/data-structures/kd-tree-lazy.cpp
+review:
+  status: reviewed
+  date: "2027-01-01"
+  notes: "New page, pageType data-structure. Core: static build by nth_element, bounding boxes, rectangle sums with a proved O(sqrt n) bound (constants 3 and 4.25 per line, checked by the template test on five shapes), nearest point by pruning with an honest Theta(n) bad input (diamond, circle), measured. Going Deeper: logarithmic method and subtree rebuild on Luogu P4148, lazy box updates, half-planes (P4475), k farthest pairs (P4357: pruning on a k-d tree exceeds the limit on one judge test; exact method by hull and calipers), Manhattan nearest with insertions against CDQ (P4169), dimensions. Every number of the prose comes from figures.test.ts, the template tests or a measurement listed in the report."
+---
+
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import KdTreeViz from '~/components/viz/k-d-tree/KdTreeViz.svelte';
+import { buildDemo, sumDemo, nearestDemo, ringDemo, crossDemo, workedSteps } from '~/components/viz/k-d-tree/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+import BugBadge from '~/components/visual/bug-zoo/BugBadge.astro';
+import ExpectReality from '~/components/visual/expect-reality/ExpectReality.astro';
+import MemoryHook from '~/components/visual/memory-hook/MemoryHook.astro';
+import WillItPass from '~/components/visual/speedometer/WillItPass.astro';
+import VerdictStamp from '~/components/visual/verdict/VerdictStamp.astro';
+
+export const W = workedSteps();
+
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (105 min):* the whole page.
+
+A **k-d tree** is a balanced binary tree over a set of points. The root splits the points at the median `x`, its children split at the median `y`, and so on.
+Every node keeps the **bounding box** of its points, so a search can skip a whole subtree after one look at its box. Sums over a rectangle cost $O(\sqrt n)$, always.
+The nearest point to a query takes about 20 visited nodes on random data, but some inputs force it to open every node that has two or more points. This page teaches both facts.
+
+<GeometryFrame demo={buildDemo} step="last" lang="en" />
+
+*The tree of the [worked example](#worked-example-step-by-step): each point carries one split line, drawn only across the box of its own subtree.*
+
+## At A Glance
+
+- **Use when:** the input is a set of points with large coordinates and the questions are "sum or count in a rectangle, **online**", "nearest or farthest point to $q$", "the $k$ closest points", "sum over $ax + by < c$", "add $v$ to every point in a rectangle"; often together with a small memory limit or with data that the statement calls random.
+- **Do not use when:**
+  - everything is known in advance and the answer is a sum over a rectangle: a sweep with a Fenwick tree, $O(\log n)$ per query ([2D Range Queries](../2d-range-queries/#offline-rectangle-sums-by-sweep));
+  - points and queries are mixed but offline: [CDQ Divide And Conquer](../cdq-divide-and-conquer/), $O(\log^2 n)$ per operation with a worst-case bound;
+  - you need the single closest pair: a sweep in $O(n \log n)$ ([Nearest Pair Of Points](../../geometry/nearest-pair/));
+  - nearest-point queries on data that an adversary may choose: no k-d tree bound protects you ([counterexample](#counterexample-a-ring-of-points));
+  - the dimension is above about 10: the search degrades to a scan ([Higher Dimensions](#higher-dimensions)).
+- **Key idea:** split at the median by `x`, then by `y`, and store the box of each subtree. A query opens only the nodes whose box it cannot decide.
+- **Complexity:** build $O(n \log n)$; rectangle sum $O(\sqrt n)$ in the worst case; nearest point about $\log n$ nodes on random data and $\Theta(n)$ in the worst case; $O(n)$ memory, 72 bytes per point ([numbers](#how-far-it-scales)).
+- **Template:** [kd-tree.cpp](#the-template): `KDTree<Manhattan> T(points); T.sum(X0, X1, Y0, Y1); T.nearest(x, y); T.farthest(x, y); T.k_nearest(x, y, k);`
+  - **Convention:** 0-based array of points, half-open ranges `[l, r)`, the node of a range is its middle index; query rectangles include their border.
+- **Main trap:** promising $O(\log n)$ or $O(\sqrt n)$ for nearest-point queries. Only the rectangle bound is a theorem ([Common Mistakes](#common-mistakes)).
+- **After this page you can:**
+  1. build a k-d tree in an array with `nth_element` and answer rectangle sums;
+  2. prove that a rectangle query opens $O(\sqrt n)$ nodes;
+  3. search the nearest and the farthest point with pruning, and name an input that defeats it;
+  4. (Going Deeper) insert points online, update a box lazily, handle half-planes and $k$ farthest pairs, and choose between a k-d tree, CDQ and a range tree.
+
+## Before You Start
+
+- **Rectangle queries** ([2D Range Queries](../2d-range-queries/)): what "online" and "offline" mean, and why a 2D prefix table needs small coordinates.
+- **The k-th smallest without sorting** ([Selection And Median Finding](../../foundations/selection-median-finding/)): `nth_element(a, a + m, a + n)` puts the right element at position `m`, smaller or equal ones before it, larger or equal ones after it, in linear time on average.
+- **Recurrences** ([Recurrences And The Master Theorem](../../foundations/recurrences-master-theorem/)): reading $T(n) = 2T(n/2) + O(n)$ and $Q(n) = 2Q(n/4) + O(1)$.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. After `nth_element(a, a + 2, a + 5)` on `9 4 7 1 5`, what is `a[2]`, and what do you know about `a[0]`?
+2. Solve $Q(n) = 2Q(n/4) + O(1)$.
+3. The point $q = (4, 4)$ and the box $[6, 9] \times [3, 7]$: what is the smallest Manhattan distance from $q$ to a point of the box?
+
+<Hint title="Answers">
+1. `a[2] = 5`, the third smallest. `a[0]` is 1 or 4: at most 5, the order is not specified ([Selection And Median Finding](../../foundations/selection-median-finding/)).
+2. $O(\sqrt n)$: there are $\log_4 n$ levels, the work doubles at each, and $2^{\log_4 n} = \sqrt n$ ([Recurrences And The Master Theorem](../../foundations/recurrences-master-theorem/)).
+3. 2: the $x$ gap is $6 - 4 = 2$, and $y = 4$ already lies in $[3, 7]$, so the $y$ gap is 0.
+</Hint>
+
+**Key terms**
+
+- **k-d tree:** a binary tree over points in $k$ dimensions that splits by one coordinate per level; here $k = 2$.
+- **splitting axis:** the coordinate by which a node divides its points.
+- **bounding box:** the smallest axis-parallel rectangle that contains all points of a subtree.
+- **undecided node:** a node whose box is neither outside the query nor completely inside it; only these nodes are opened.
+- **pruning:** skipping a subtree because its box proves that it cannot improve the answer.
+- **logarithmic method:** keep static structures of sizes $2^k$ and merge them on insertion, like carries in a binary counter.
+
+## Motivating Problem: Hide And Seek
+
+> There are $N$ different points with integer coordinates. Choose one of them as the hiding place. Its cost is the distance to the farthest other point minus the distance to the nearest other point, both in the Manhattan metric $|x_1 - x_2| + |y_1 - y_2|$.
+> Print the smallest possible cost. Limits: $2 \le N \le 10^5$, $0 \le X, Y \le 10^9$, 1 second.
+
+This is Luogu [P2479 *捉迷藏*](https://www.luogu.com.cn/problem/P2479) (SDOI 2010). Input: $N$, then $N$ lines `X Y`.
+
+| Sample input | Sample output |
+| --- | --- |
+| `4`<br />`0 0`<br />`1 0`<br />`0 1`<br />`1 1` | `1` |
+
+By hand: for every corner of this unit square the nearest other point is at distance 1 and the farthest (the opposite corner) at distance 2, so every cost is $2 - 1 = 1$.
+
+The **farthest** Manhattan distance is easy. It equals the largest of $|s - s'|$ and $|d - d'|$ with $s = x + y$ and $d = x - y$ ([Manhattan Distance](../../geometry/manhattan-distance/)), so four global extremes answer it in $O(1)$ per point.
+The **nearest** distance has no such formula. We need it for every one of the $10^5$ points.
+
+## From Brute Force To The Idea
+
+### Brute Force
+
+Compare each point with all others: $N^2 = 10^{10}$ distances at $N = 10^5$. Too slow for one second, but it is the kit's brute force.
+
+### Group The Points And Skip Groups
+
+Suppose the best distance so far is 3, and a group of 1000 points has a bounding box whose closest corner is 5 away from $q$. No point of the group can help: one comparison replaces 1000.
+A group that cannot be skipped is cut into two smaller groups. That gives a tree, and two design decisions:
+
+- **Halve the number of points** at each cut, so that the depth is $\lfloor \log_2 n \rfloor$: cut at the median.
+- **Keep the boxes compact:** cutting by `x` only gives long thin strips, and the lower and upper side of a query rectangle cut every strip that it spans. Cut by `x`, then `y`, then `x` again.
+
+The same boxes answer "how many points, and which total weight, in this rectangle": a box outside the rectangle adds nothing, a box inside adds its stored sum, and only the boxes that the rectangle's border cuts must be opened.
+
+### The Tree Is An Array
+
+No pointers are needed. The node of the range `[l, r)` is its middle index `m = (l + r) / 2`. `nth_element` moves the median there; the left child is the range `[l, m)`, the right child `[m + 1, r)`.
+So `p[m]` holds the node's point and `t[m]` its box and sum. Every point is stored at exactly one node.
+
+### How Far It Scales
+
+Visited nodes per query and measured time, uniform random points, rectangles with random corners:
+
+| n | rectangle sum: visited (average) | time per sum | nearest point: visited (average) | time per nearest | build |
+| --- | --- | --- | --- | --- | --- |
+| 10³ | 104 | 0.33 µs | 11.4 | 0.23 µs | under 1 ms |
+| 10⁴ | 346 | 1.29 µs | 15.5 | 0.30 µs | 1 ms |
+| 10⁵ | 1082 | 5.04 µs | 18.8 | 0.40 µs | 11 ms |
+| 10⁶ | 3614 | 30.8 µs | 22.1 | 1.03 µs | 151 ms |
+
+- **Rectangle sums** grow like $\sqrt n$: ten times more points, about 3.3 times more nodes. That is the [theorem below](#rectangle-sum-at-most-o-of-root-n-nodes), and it holds for every input.
+- **Nearest point** grows like $\log n$ here, and this is only an observation about random data. On the [ring input](#counterexample-a-ring-of-points) with $n = 10^5$ one query visits 65 535 nodes and takes about 0.55 ms.
+- **Memory:** a point with a weight and an index takes 32 bytes, a node 40: **72 bytes per point**, 7.2 MB at $n = 10^5$. A path from the root has at most 17 nodes there, so the recursion is shallow.
+- **Number size:** for Manhattan distances with $|x|, |y| \le 2 \cdot 10^{18}$ and for squared Euclidean distances with $|x|, |y| \le 10^9$, every value is at most $8 \cdot 10^{18}$ and fits in `long long`.
+
+<WillItPass rows={[{ ops: 1e10, label: 'P2479 by brute force (N² distances)' }, { ops: 1.9e6, label: 'k-d tree, random points (about 19 nodes per query)' }]} caption="N = 10⁵ points · 1 s" />
+
+The kit's solution of the motivating problem needs 0.05–0.25 s on its six max shapes.
+
+## Worked Example, Step By Step
+
+Nine points, numbered 0 to 8: $(5,8), (2,6), (8,3), (1,2), (7,7), (4,1), (9,5), (3,9), (6,4)$. All weights are 1, so a sum is a count.
+
+### Build: The Root Splits By x
+
+<GeometryFrame demo={buildDemo} step={W.root} lang="en" />
+
+What to notice: the median of the nine `x` values is 5, so point 0 moves to position 4, the middle of the array. Points with smaller `x` are now to its left, points with larger `x` to its right, in no particular order.
+
+### Build: The Children Split By y
+
+<GeometryFrame demo={buildDemo} step={W.left} lang="en" />
+
+What to notice: only positions 0 to 3 are rearranged. With four points the "middle" is position 2, so the lower half gets two points and the upper half one. The split line stays inside the box of this subtree.
+
+After {W.buildTotal - 1} nodes the array of point numbers is `3 5 1 7 0 8 2 6 4`, and the deepest node has depth 3.
+
+### Query: The Sum Over A Rectangle
+
+The rectangle $[1, 5] \times [1, 7]$.
+
+<GeometryFrame demo={sumDemo} step={W.sumInside} lang="en" />
+
+What to notice: the root and node 2 were undecided, so their own points were tested one by one: point 0 $(5, 8)$ is too high, point 1 $(2, 6)$ counts. Node 1 has the box $[1, 4] \times [1, 2]$, which lies inside: its stored sum 2 is taken without looking at points 5 and 3.
+
+The other two boxes, point 7 and the whole right half, are outside. The answer is 3 after five visited nodes, two of them undecided.
+
+### Query: The Nearest Point
+
+The query $q = (4, 4)$, Manhattan distance.
+
+<GeometryFrame demo={nearestDemo} step={W.nearLeaf} lang="en" />
+
+What to notice: the search goes to the closer box first. The best distance fell from 5 (point 0) to 4 (point 1) to 3 (point 5), and the diamond of better places shrank with it.
+
+<GeometryFrame demo={nearestDemo} step={W.nearPruned} lang="en" />
+
+What to notice: both remaining boxes on the left are at distance 5 and 6, not less than 3. They are skipped without reading their points.
+
+<GeometryFrame demo={nearestDemo} step={W.nearCross} lang="en" />
+
+What to notice: the box of the right half is only 2 away, closer than 3, so the search **had to** cross the root's split line. There it finds point 8 at distance 2. A search that only follows the side of $q$ would answer 3. In total six of nine nodes were visited.
+
+## Guided Exercise
+
+Each player runs one function of the template on your points. Edit the points or press Random.
+
+<KdTreeViz client:visible op="nearest" lang="en" />
+
+1. Keep the points and ask for $(5, 8)$. How many nodes are visited, and why?
+2. Ask for $(3, 7)$. Predict the first two visited nodes and the boxes that are skipped.
+3. Ask for $(5, 3)$. The nearest point is on which side of the root's split line?
+4. Enter the nine points `1 9, 2 8, 3 7, 4 6, 5 5, 6 4, 7 3, 8 2, 9 1` and the query `1 1`. All distances are 8. Which nodes are skipped?
+
+<KdTreeViz client:visible op="sum" lang="en" />
+
+5. With the first nine points, ask for the rectangle `3 3, 8 8`. How many points does it contain, and which nodes are undecided?
+
+<Hint title="Check 1">
+One. The root's own point is the answer, at distance 0, and no box is closer than 0.
+</Hint>
+
+<Hint title="Check 2">
+The root (distance 3), then node 2 with point 1 (distance 2). The boxes of point 7 (distance 2), of node 1 (distance 5) and of the right half (distance 3) are all not below 2. Note the tie: a box at distance exactly 2 is skipped too, because it can only give an equally good point.
+</Hint>
+
+<Hint title="Check 3">
+Point 8 $(6, 4)$ at distance 2, on the right side; both boxes below the root are at distance 1, and a tie starts on the left. Six nodes are visited.
+</Hint>
+
+<Hint title="Check 4">
+The four leaves are skipped: a leaf's box is its point, at distance exactly 8. All five inner nodes are visited, because a box with at least two of these points has a corner closer than 8. With more points on the line, between one half and two thirds of the nodes are visited: this is the [worst case](#counterexample-a-ring-of-points) in small.
+</Hint>
+
+<Hint title="Check 5">
+Four points: 0, 2, 4 and 8. Three nodes are undecided: the root, node 2 and node 7. Nodes 6 and 8 are inside, nodes 1 and 3 outside.
+</Hint>
+
+## Why It Works
+
+### Build: The Invariant
+
+**Invariant.** After `build(l, r, axis)`, for `m = (l + r) / 2`: (1) `t[m]` holds the bounding box and the total weight of `p[l..r)`; (2) the points of `[l, m)` have a coordinate on `axis` that is at most that of `p[m]`, those of `[m + 1, r)` at least; (3) the same holds for both children with the other axis.
+
+*Proof.* Part 1 is computed by a scan before anything else, and later calls only reorder points inside `[l, r)`, which changes neither a box nor a sum. Part 2 is the guarantee of `nth_element`; the recursive calls reorder each side within itself, so it stays true. Part 3 is induction. ∎
+
+**Cost.** One level scans every point once and `nth_element` is linear on average, so $T(n) = 2T(n/2) + O(n) = O(n \log n)$. Both children have at most $\lfloor n/2 \rfloor$ points, so the depth is at most $h = \lfloor \log_2 n \rfloor$.
+
+### Rectangle Sum: Correct
+
+**Invariant.** `sum(l, r, …)` returns the total weight of the points of `p[l..r)` in the rectangle. Three cases: a box outside contains no such point; a box inside contains only such points; otherwise the points are `p[m]` and those of the two children, three disjoint groups. ∎
+
+### Rectangle Sum: At Most O Of Root n Nodes
+
+**Theorem.** With alternating axes, a rectangle sum visits $O(\sqrt n)$ nodes, for every point set and every rectangle.
+
+*Proof.* **Step 1: only the border matters.** Coordinates are integers, so move the four sides outwards by $\tfrac12$: the rectangle contains the same points, and no point lies on a side. An undecided box reaches to both sides of the line through one of the four sides: at least one of these four lines **crosses** it, which means $x_0 < c < x_1$ for a vertical line $x = c$ and the same with `y` for a horizontal one (flat boxes included). So it is enough to count the nodes that one vertical or one horizontal line crosses.
+
+**Step 2: one vertical line $x = c$.** Take a crossed node that splits by `x` at the point `p[m]`. If $c < p[m].x$, the right child's box starts at $p[m].x$ or later, so the line misses it. If $c > p[m].x$, it misses the left child. Hence at most **one** child is crossed. At a node that splits by `y`, both children may be crossed.
+So the number of crossed nodes at most doubles on every second level: at depth $t$ there are at most $2^{\lfloor t/2 \rfloor}$ of them. Ties do no harm, because the line never passes through a point.
+
+<GeometryFrame demo={crossDemo} step="last" lang="en" />
+
+What to notice: of the four boxes two levels below the root, the line meets two, and never more. Two levels further down it meets at most four of sixteen.
+
+**Step 3: add up the levels.** With $h = \lfloor \log_2 n \rfloor$,
+
+$$
+V = \sum_{t=0}^{h} 2^{\lfloor t/2 \rfloor} \le 3 \sqrt n .
+$$
+
+For $h = 2s$ the sum is $3 \cdot 2^s - 2$ and $2^s \le \sqrt n$. For $h = 2s + 1$ it is $4 \cdot 2^s - 2$ and $2^s \le \sqrt{n/2}$, which gives $2.83 \sqrt n$.
+A horizontal line doubles on the other levels: $H = \sum 2^{\lceil t/2 \rceil}$, at most $4.25 \sqrt n$ by the same calculation (the case $h = 2s - 1$ gives $3 \cdot 2^s - 3$ with $2^s \le \sqrt{2n}$).
+
+**Step 4: four lines.** At most $2V + 2H < 14.5 \sqrt n$ nodes are undecided. Every visited node except the root has an undecided parent, so at most $29 \sqrt n + 1$ nodes are visited. ∎
+
+The recurrence says the same in one line: two levels together give $Q(n) = 2Q(n/4) + O(1) = O(\sqrt n)$. The constants are pessimistic: at $n = 10^5$ the bound on undecided nodes is 4585, and the largest number in 20 000 random rectangles on uniform points was 1712.
+Listing the $k$ points of the rectangle instead of adding them costs $O(\sqrt n + k)$.
+
+The theorem needs the **alternation**. The popular rule "split the wider side" makes better boxes for nearest-point search, but loses this bound: put the points in a zigzag strip, $x$ alternating between 0 and 10 000 and $y = 10\,000\,i$. The wider side is `y` at every node with three or more points, and the query $x \le 5000$ opens every node that has two or more points (65 535 of $10^5$ measured; the alternating tree opens 1).
+
+### Nearest Point: Correct
+
+**Invariant.** When `nearest(l, r, …)` returns, `best` is at most the distance from $q$ to every allowed point of `p[l..r)`.
+
+*Proof.* `box_near` is a lower bound for the distance to every point in the box: the gap in `x` from $q$ to a point of the box is at least $\max(x_0 - q_x,\; q_x - x_1,\; 0)$, the same holds for `y`, and the metric does not decrease when a gap grows. So a skipped subtree has no point closer than `best`, which only decreases later. Visited points are compared directly. ∎
+
+The order of the two children does not matter for correctness. It matters for speed: a good first answer prunes more.
+
+### Counterexample: A Ring Of Points
+
+Is the nearest-point search also $O(\sqrt n)$? **No.** Nothing in the proof above applies: the region "closer than `best`" is not fixed in advance.
+
+<GeometryFrame demo={ringDemo} step="last" lang="en" />
+
+Sixteen points at Manhattan distance exactly 4 from the query. Every box that contains two of them reaches closer than 4 to the query, so the search must open it, and finds nothing better. All 8 nodes with two or more points are visited.
+
+<ExpectReality verdict="TLE" verdictNote="36.98 s, limit 4 s" layout="stack">
+<Fragment slot="expect">
+
+"A k-d tree finds the nearest point in $O(\log n)$": about 19 visited nodes at $n = 10^5$.
+
+</Fragment>
+<Fragment slot="reality">
+
+$10^5$ points on the diamond $|dx| + |dy| = 25\,000$, query at the center: 65 535 visited nodes, about 0.55 ms per query. Luogu P4169 allows points on a diamond too: with $1.5 \cdot 10^5$ queries, almost all outside the diamond and level with a whole edge of tied points, our k-d solution needed 36.98 s.
+
+</Fragment>
+</ExpectReality>
+
+The same happens with Euclidean distance and integer points near a circle of radius $9 \cdot 10^8$: 65 535 visited nodes for the center, and still 9 200 to 12 900, depending on the direction, when the query is off by a thousandth of the radius. A query a tenth of the radius away visits only 330 to 1250.
+
+So be careful with your claim: on random data a nearest-point query is fast, and no input can make a **rectangle** query slow, but a nearest-point query has no worst-case bound better than $O(n)$. In the motivating problem the queries are the data points themselves; we do not know a proof for that case either, only measurements on six shapes.
+
+## Implementation
+
+| Operation | Call | Cost | Precondition |
+| --- | --- | --- | --- |
+| build | `KDTree<Metric> T(points, wider_side)` | $O(n \log n)$ | `wider_side = false` when rectangle sums are asked |
+| rectangle sum | `T.sum(X0, X1, Y0, Y1)` | $O(\sqrt n)$ worst case | $X_0 \le X_1$, $Y_0 \le Y_1$, border included; sums fit in `long long` |
+| nearest / farthest | `T.nearest(x, y, skip)`, `T.farthest(x, y, skip)` | fast on random data, $O(n)$ worst case | returns `{-1, -1}` when no point is allowed; `skip` is an `id` |
+| $k$ nearest | `T.k_nearest(x, y, k)` | as above, times $O(\log k)$ | result sorted by (distance, id) |
+
+### The Template
+
+<CodeFromFile path="templates/data-structures/kd-tree.cpp" mark="36-38,54-69,72-80,83-85,94-104" />
+
+- **Lines 36–38 (metrics):** any function of the two gaps that never decreases when a gap grows. Squared Euclidean distance avoids square roots.
+- **Lines 54–69 (build):** box and sum first, then the median. Line 64 is the optional "wider side" rule.
+- **Lines 72–80 (sum):** outside, inside, undecided. The node's **own point** is tested separately, because it belongs to neither child.
+- **Lines 83–85 (distance to a box):** the third argument `0` of `max` covers a query inside the box's range.
+- **Lines 94–104 (nearest):** the own point, then the closer child, then the other child only if its bound is still below `best`. The second test uses the **new** value of `best`.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/data-structures/k-d-tree/hideandseek.cpp" />
+
+Notes: the tree stores no weights, and the query point is skipped by its tree position. There are only nearest-point queries, so it splits the wider side: on the kit's strip-shaped input this took the time from 0.89 s to below 0.2 s.
+
+## Common Mistakes
+
+1. **Counting on $O(\log n)$ for the nearest point.** Random tests look perfect, and one ring of points makes each query linear.
+
+   Tiny test: the kit of Luogu P4169, max shape 3 (points on a diamond). The k-d solution gets <VerdictStamp verdict="TLE" note="36.98 s" />, the [CDQ solution](#nearest-point-with-insertions) needs 0.47 s. Judges do have such tests: the k-d search for [$k$ farthest pairs](#k-nearest-points-and-k-farthest-pairs) exceeds the time limit on Luogu P4357. Ask whether the statement promises random data, or whether an offline solution exists.
+
+2. **The distance to a box without the 0.** When $q$ lies between $x_0$ and $x_1$, both $x_0 - q_x$ and $q_x - x_1$ are negative and the gap is 0, not negative.
+
+   ```cpp
+   ll dx = max(b.x0 - x, x - b.x1);            // forgot 0
+   return dx * dx + dy * dy;                   // a negative gap becomes a large square
+   ```
+
+   Tiny test: the nine points of the worked example, squared Euclidean distance, $q = (3, 6)$: prints 8 instead of 1. With Manhattan distance the wrong bound is only too small. A search that just compares it with `best`, like our P2479 solution, stays right and becomes slower, so no test of the answer shows it. The template does go wrong: there a negative bound means "empty child", so the child is skipped, and the same query prints 4 instead of 1.
+
+3. **Forgetting the node's own point.** In a k-d tree of this form the median is stored at the inner node, unlike in a segment tree.
+
+   ```cpp
+   return sum(l, m, …) + sum(m + 1, r, …);     // p[m] is lost when the node is opened
+   ```
+
+   Tiny test: kit edge case 6 of P4148.
+
+4. **The point finds itself.** For "the nearest **other** point" the answer would be 0 for every query. Skip the query by its index, not by its coordinates: another point may have the same ones.
+
+   Tiny test: kit edge case 1 of P2479 ($N = 2$).
+
+5. **Infinity too small, or squares in `int`.** <BugBadge bug="overflow" /> Two corners of the box $[0, 10^9]^2$ are $2 \cdot 10^9$ apart, so `INF = 1e9` is a smaller "distance" than the true one. Squares of differences up to $2^{31}$ need `long long`.
+
+   Tiny test: kit edge case 10 of P2479 (two opposite corners), edge case 8 of P4357.
+
+6. **Splitting the wider side and still claiming $O(\sqrt n)$.** The [zigzag strip](#rectangle-sum-at-most-o-of-root-n-nodes) opens every node. Alternate for rectangle sums; use the wider side only when all queries are nearest or farthest point.
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to k-d trees.
+
+| Problem | Brute force | Edge cases | Max shapes |
+| --- | --- | --- | --- |
+| Hide And Seek, P2479 (motivating) | both distances by a full scan, $O(N^2)$ | 10 | 6 |
+| Simple Problem, P4148 | scan all additions for every query | 7 | 5 |
+| Angel Doll, P4169 | scan all known points for every query | 6 | 5 |
+| K-th Farthest Pair, P4357 | sort all squared distances | 13 | 6 (k-d variant: 5) |
+| Chocolate Kingdom, P4475 | test every chocolate for every person | 7 | 3 |
+
+<CodeFromFile path="solutions/data-structures/k-d-tree/hideandseek.gen.cpp" mark="5-7,8-18" />
+
+The marked lines are the max shapes and the edge list. Small inputs live on a grid of side at most 7, so equal coordinates and equal distances are common. The max shapes matter more than usual here: a grid (every distance tied), two dense clusters, a diamond with its center, one vertical line, and a thin strip.
+
+Run it: `bash ../../../scripts/stress.sh hideandseek 500` in `solutions/data-structures/k-d-tree` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/data-structures/kd-tree.cpp templates/data-structures/kd-tree.test.cpp solutions/data-structures/k-d-tree --max 3 --time-limit 8` from the repo root.
+The template test compares every operation with a scan, for both metrics and both split rules, checks the invariant of the build, and checks the numbers of the proof ($V \le 3\sqrt n$, $H \le 4.25\sqrt n$) on five shapes.
+
+**What the kit caught.** We injected 22 bugs. Among them: the query point not skipped (P2479 edge case 1), only the closer child visited (small seed 1), the own point forgotten (P4148 edge case 6), only the newest point rebuilt after an insertion (P4148 edge case 1), a missing push-down in the lazy tree (template test), `<=` instead of `<` in the half-plane test (P4475 edge case 1).
+Two were missed at first, an infinity of $10^9$ and box bounds kept in `int`; edge case 10 of P2479 and edge case 8 of P4357 were added for them. The gap without the 0 (mistake 2) stays invisible to the kit of P2479, whose search only becomes slower; the template test catches it.
+
+**When a test fails,** turn the pruning off (always visit both children). If the answer becomes right, the distance to the box is wrong; if not, the boxes or the own point are.
+
+**Edge-case checklist for k-d trees:**
+
+- one point, two points, all points equal;
+- all `x` equal, all `y` equal (ties in every median);
+- a query point that is a data point, inside all boxes, far outside all boxes;
+- a rectangle that is a single point, or that contains everything;
+- the largest coordinates, with the distance between opposite corners;
+- a ring of points around a query (time), a zigzag strip (time of rectangle sums with the wider-side rule).
+
+## Going Deeper
+
+The static tree is the core. This layer makes it dynamic in two ways, adds lazy updates and other query shapes, and then compares it honestly with its competitors.
+All worked problems have a full solution and a test kit in the repo.
+
+## Variants
+
+### Insertions By The Logarithmic Method
+
+**Problem.** Luogu [P4148 *简单题*](https://www.luogu.com.cn/problem/P4148): on an $N \times N$ board ($N \le 5 \cdot 10^5$), up to $2 \cdot 10^5$ operations "add $A$ to cell $(x, y)$" and "sum over a rectangle". Every argument is XORed with the last answer, so the solution must be online, and the memory limit is **20 MB**.
+
+A k-d tree has no rotations: a rotation would put an `x` split below an `x` split. Bentley and Saxe's answer needs no change to the tree at all. Keep several static trees whose sizes are the powers of two in the binary form of $n$: for $n = 13$, trees of sizes 8, 4 and 1.
+An insertion works like adding 1 to a binary counter. The new point and all trees smaller than the lowest zero bit's value merge into one new tree.
+
+In one array this is a single line: the last $\mathrm{lowbit}(n)$ points form the new tree.
+
+<CodeFromFile path="templates/data-structures/kd-forest.cpp" mark="42-54,73-77,89-93" />
+
+**Cost.** A point moves to a tree at least twice as large each time it is rebuilt, so it takes part in at most $\log_2 n + 1$ builds of cost $O(\log n)$ per point: $O(\log^2 n)$ **amortized** per insertion. Exactly: $2^k$ insertions build trees of total size $(k + 2) \cdot 2^{k-1}$, which the template test checks. A single insertion can cost $O(n \log n)$.
+**Query.** The trees have sizes $2^k$, so a rectangle costs $\sum_k O(\sqrt{2^k}) = O(\sqrt n)$: a geometric sum, no extra logarithm.
+
+**Memory.** With `int` coordinates a point takes 12 bytes and a node 20: 32 bytes per point, 6.4 MB for $2 \cdot 10^5$ points (Luogu reports 5.9 MB, and 5.7 MB for the version with rebuilds in the next section). Segment trees inside a segment tree need about $\log^2 N$ new nodes per addition and do not fit into 20 MB ([2D Range Queries](../2d-range-queries/#segment-tree-of-segment-trees)). Solution and kit: [Simple Problem](../../../practice/ladders/data-structures/k-d-tree/simpleproblem/), up to 1.7 s (limit 8 s).
+
+**Pitfall:** the nearest-point search over the forest must share one `best` across all trees; a fresh `best` per tree loses the pruning.
+
+### Insertions By Rebuilding A Subtree
+
+The other way keeps one tree with child pointers, as in a scapegoat tree. Insert the point as a leaf. On the way back, if a child holds more than $\alpha$ of its parent's points, rebuild the **highest** such subtree with medians.
+
+**Cost.** After a rebuild of a subtree of size $s$, a constant fraction of $s$ insertions must go into it before it is unbalanced again. They pay for the next rebuild, $O(\log n)$ each per level: $O(\log^2 n)$ amortized ([Amortized Analysis](../../foundations/amortized-analysis/)).
+
+**Query: the honest bound.** A child may now hold $\alpha n$ points instead of $n / 2$, and the recurrence for one vertical line becomes, over two levels, $Q(n) \le Q(a) + Q(b) + O(1)$ with $a + b \le \alpha n$. This gives $O(n^p)$ with
+
+$$
+p = \frac{1}{1 + \log_2 (1/\alpha)} .
+$$
+
+*Proof.* Two levels add at most 2 crossed nodes, so we show $Q(n) \le C n^p - 2$ for $n \ge 1$ by induction. Let $a, b \ge 1$. Since $p < 1$, $n^p$ is concave: $a^p + b^p \le 2 \left( \tfrac{\alpha n}{2} \right)^p$. The definition of $p$ gives $2 (\alpha / 2)^p = 1$. So $Q(a) + Q(b) + 2 \le C n^p - 4 + 2$. If one of the two is empty, the other gives at most $C (\alpha n)^p = 2^{p-1} C n^p$ (the $-2$ and $+2$ cancel), and since $2^{p-1} < 1$ this is at most $C n^p - 2$ once $C$ is large enough. ∎
+
+$\alpha = 0.5$ gives $\sqrt n$; $\alpha = 0.75$ gives $n^{0.707}$; $\alpha = 0.6$ gives $n^{0.576}$. In practice both methods are equally fast: measured one after the other on our five max shapes, the rebuilding version took at most 1.58 s and the forest 1.53 s. The forest has the better bound and less code, so it is our default. The rebuilding version is a variant in the note [Simple Problem](../../../practice/ladders/data-structures/k-d-tree/simpleproblem/).
+
+A third way is sometimes enough: rebuild the whole tree after every $B$ insertions and scan the newest points directly, $O(n \log n / B)$ per insertion and $O(B + \sqrt n)$ per query, as in [Sqrt Decomposition](../sqrt-decomposition/).
+
+### Lazy Updates On A Rectangle
+
+"Add $v$ to every point in a rectangle, sum over a rectangle" works as in a [Lazy Segment Tree](../lazy-segment-tree/): a node inside the rectangle takes the value and a tag, an undecided node pushes its tag down first. The same theorem bounds the visited nodes, so both operations cost $O(\sqrt n)$.
+
+<CodeFromFile path="templates/data-structures/kd-tree-lazy.cpp" mark="57-70,76-86" />
+
+**Pitfall:** `apply` must change three things: the sum, the tag, **and the node's own point**. In a segment tree the inner nodes have no value of their own. Without that line, or without the push-down in `sum`, the template test fails.
+
+A typical use: points $(t_{in}, \text{depth})$ of a rooted tree. "Add to all vertices of a subtree within distance $k$ of its root" is a rectangle there ([Euler Tour](../../graphs/euler-tour-subtree/)).
+
+### Half-Plane Sums
+
+**Problem.** Luogu [P4475 *巧克力王国*](https://www.luogu.com.cn/problem/P4475): chocolates have coordinates $(x, y)$ and a value $h$; a person $(a, b, c)$ accepts those with $ax + by < c$. Print the total value for each person; $n, m \le 5 \cdot 10^4$, and the statement says that the data is random.
+
+A linear function is extreme at the corners of a box, and the two coordinates can be treated separately: its minimum is $\min(a x_0, a x_1) + \min(b y_0, b y_1)$, the maximum likewise. Maximum below $c$: take the sum. Minimum at least $c$: skip. Otherwise open the node.
+
+**What is true about the cost.** On random points a query line through the middle of the points visited 1241 nodes on average at $n = 10^5$. But the $O(\sqrt n)$ proof fails: after a split by `x`, a **slanted** line can cross both sides. Put the points alternately just below and just above the line $y = x$. That line then cuts every box with two or more points, and all 100 000 nodes are visited. So $\Theta(n)$ per query is the true worst case, and only the promise "random data" makes the solution safe.
+Structures with linear memory and a proved $O(\sqrt n)$ bound for half-planes exist (partition trees: Matoušek, Chan 2012). They are research tools, not contest code.
+
+Full solution: [Chocolate Kingdom](../../../practice/ladders/data-structures/k-d-tree/chocolatekingdom/), at most 0.48 s.
+
+### k Nearest Points And k Farthest Pairs
+
+Replace `best` by a heap with the $k$ best values. Its worst element is the pruning bound. `k_nearest` of the template does this.
+
+**Problem.** Luogu [P4357 *K 远点对*](https://www.luogu.com.cn/problem/P4357): the $K$-th largest distance among all pairs, $N \le 10^5$, $K \le 100$. The k-d tree idea is **one** min-heap of size $K$ for all queries, and a search for the farthest partners of each point. Two details:
+
+- each pair must count once: point `self` only looks at later tree positions, and a subtree that ends before `self` is skipped;
+- the bound of a box is the distance to its farthest corner, $\max(q_x - x_0,\; x_1 - q_x)$ in `x` and the same in `y`.
+
+This is a good lesson in pruning, but **not a safe solution**: it has no worst-case bound. It needs at most 0.49 s on five of our shapes, points on a large circle included. But with half of the points in a tiny cluster and the other half on a 60° arc around it, nearly all cluster–arc pairs are almost tied, and the search made $1.6 \cdot 10^9$ visits (31 s on a busy machine, limit 3 s).
+Luogu has a test that stops it: the program passes the ten official tests (at most 39 ms each) and exceeds the time limit (3.2 s) on one that was added later, so it is not accepted.
+
+**The exact method** needs no k-d tree. Find the farthest pair by convex hull and rotating calipers ([Convex Hull](../../geometry/convex-hull/#rotating-calipers-diameter-and-width)), put the distances from one of its ends to all other points into the heap, and delete that end. Every round records its farthest pair, which is at least as far as every pair that is still unrecorded, so after at most $K$ rounds the heap holds the $K$ largest distances: $O(N \log N + K N \log K)$ for every input, about 0.25 s on our slowest shape. Luogu accepts it, with 60 ms on the test that stops the k-d tree.
+Proof, trace and both programs: [K-th Farthest Pair](../../../practice/ladders/data-structures/k-d-tree/kthfarthestpair/).
+
+### Nearest Point With Insertions
+
+**Problem.** Luogu [P4169 *天使玩偶*](https://www.luogu.com.cn/problem/P4169): $n$ points, then $m$ operations "insert a point" and "Manhattan distance to the nearest point"; $n, m \le 3 \cdot 10^5$, 4 seconds.
+
+The k-d forest answers it online with one call per operation. Or offline: for points to the lower left of the query, the distance is $(X + Y) - (x + y)$, so the query needs the largest $x + y$ among earlier points with $x \le X$, $y \le Y$. That is [CDQ Divide And Conquer](../cdq-divide-and-conquer/) over time with a prefix-maximum Fenwick tree, repeated for the four reflections of the plane.
+
+| | k-d forest | CDQ, four reflections |
+| --- | --- | --- |
+| online | yes | no |
+| uniform and other ordinary shapes | 0.61–1.55 s | 0.43–1.02 s |
+| points on a diamond, most queries outside it | **36.98 s** | 0.47 s |
+| bound | none for queries | $O((n + m) \log^2 (n + m))$ |
+
+Luogu accepts both programs, so its tests contain no diamond that is bad enough, but the limits allow one. Our note uses CDQ as the main solution for this reason and keeps the forest as a variant: [Angel Doll](../../../practice/ladders/data-structures/k-d-tree/angeldoll/). If such a problem forces online queries, the forest is the realistic choice.
+
+### Higher Dimensions
+
+With $d$ coordinates in turn, an axis-parallel side halves the crossed children on one level out of $d$. A query costs $O(d \cdot n^{1 - 1/d})$ nodes in the worst case (Lee and Wong, 1977): $n^{2/3}$ in space, $n^{3/4}$ in four dimensions. For comparison, CDQ adds only a factor $\log n$ per dimension.
+
+Nearest-point search suffers even on random data. Visited nodes for $n = 10^5$ uniform points, Euclidean distance:
+
+| dimension | 2 | 3 | 4 | 6 | 8 | 10 | 12 | 16 | 20 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| visited nodes | 18 | 24 | 36 | 88 | 215 | 455 | 1057 | 4190 | 11 542 |
+
+A common rule of thumb says that $n$ should be much larger than $2^d$. In dimension 20, $2^{20} > 10^5$, and more than a tenth of all points are visited, in an order that is bad for the cache.
+
+### Variant Chooser
+
+| Situation | Tool | Cost per operation |
+| --- | --- | --- |
+| rectangle sums, static, offline | sweep + Fenwick ([2D Range Queries](../2d-range-queries/#offline-rectangle-sums-by-sweep)) | $O(\log n)$ |
+| rectangle sums, static, online | persistent segment tree, [Wavelet Tree](../wavelet-tree/) | $O(\log n)$, more memory |
+| updates and rectangle sums, offline | [CDQ Divide And Conquer](../cdq-divide-and-conquer/) or a [compressed 2D Fenwick tree](../2d-range-queries/#compressed-2d-fenwick-tree) | $O(\log^2 n)$ |
+| updates and rectangle sums, online, small memory | k-d forest | $O(\log^2 n)$ amortized, $O(\sqrt n)$ |
+| add on a rectangle, sum on a rectangle, points | lazy k-d tree | $O(\sqrt n)$ |
+| closest pair of the whole set | sweep ([Nearest Pair Of Points](../../geometry/nearest-pair/)) | $O(n \log n)$ in total |
+| nearest point, data spread evenly | grid of buckets, or a k-d tree | $O(1)$ expected on a grid |
+| nearest point, hostile data, static | Voronoi diagram ([Triangulation And Voronoi](../../geometry/triangulation-voronoi/)) with [Planar Point Location](../../geometry/planar-point-location/) | $O(\log n)$ |
+| nearest point, Manhattan, offline insertions | CDQ with four reflections | $O(\log^2 n)$ |
+| $k$ farthest pairs, Euclidean | convex hull + calipers, repeated $k$ times ([Convex Hull](../../geometry/convex-hull/#rotating-calipers-diameter-and-width)) | $O(n \log n + k n \log k)$ in total |
+| nearest point or half-plane sum, random data | k-d tree | fast in practice, $O(n)$ worst case |
+
+## Special Cases And Optimizations
+
+- **Equal coordinates and equal points.** `nth_element` may put equal values on both sides. Every proof above allows that; the searches compare boxes, never "left or right of the split".
+- **Leaves with several points.** Stop at 8–16 points and scan them. This saves nodes and time, and changes no bound.
+- **Smaller types.** `int` instead of `long long` cut the node from 40 to 20 bytes in P4148. That matters with a 20 MB limit.
+- **Deletions.** Give the point the weight 0 (sums), or keep a count of living points per node and skip nodes with count 0 (nearest). Rebuild when half of the points are dead.
+- **A starting value for `best`.** In P2479 a global minimum of (farthest − nearest) could prune further; our solution does not need it.
+- **The grid.** For points spread evenly, buckets with a few points each answer a nearest-point query by looking at neighboring cells. One dense cluster defeats the grid, while the k-d tree adapts to it.
+
+## Connections And History
+
+- **Segment tree.** Both halve a set and build the answer from nodes that are taken whole. In one dimension an interval has two ends, and each end leaves one undecided node per level: $O(\log n)$. In two dimensions the border is a line, which is why the count grows to $\sqrt n$ ([Segment Tree](../segment-tree/)).
+- **Range tree.** $O(\log^2 n)$ per query for $O(n \log n)$ memory ([2D Range Queries](../2d-range-queries/#range-tree-and-fractional-cascading-reading)). A k-d tree is the other end of the trade: linear memory, $\sqrt n$ time.
+- **Machine learning.** Nearest-neighbor classification with few features uses this structure ([Machine Learning Algorithms](../../advanced/machine-learning-algorithms/)); with many features the table above explains why other methods are used.
+- **History.** J. L. Bentley introduced the tree in 1975, with a worst-case bound for queries that fix some of the coordinates. Friedman, Bentley and Finkel (1977) proved that nearest-neighbor search takes logarithmic **expected** time under assumptions on the distribution. Lee and Wong (1977) proved the worst-case bound for rectangles. Bentley and Saxe (1980) described the general method that makes static structures dynamic.
+
+## Check Yourself
+
+1. A k-d tree holds $10^6$ points. About how many more nodes does a rectangle sum visit than with $10^4$ points?
+
+<Hint title="Answer">
+About ten times more: $\sqrt{100} = 10$. The [table](#how-far-it-scales) shows 3614 against 346.
+</Hint>
+
+2. **Find the bug.** In `nearest`, a contestant writes `ll a = bound_left, b = bound_right; if (a < best) go(left); if (b < best) go(right);` and then "optimizes" it to `if (min(a, b) < best) { go(closer child); if (max(a, b) < old_best) go(farther child); }` with `old_best` read before the first call. What goes wrong?
+
+<Hint title="Answer">
+The answers stay correct, since `old_best` is never smaller than `best`. But the second test ignores what the first call found, so the farther child is pruned much less and the search becomes slow. The bound must be compared with the **current** `best` ([template](#the-template), line 103).
+</Hint>
+
+3. **Is the invariant still valid?** You change the coordinates of one point after the build, without touching the tree. Which queries can now be wrong?
+
+<Hint title="Answer">
+All kinds: the boxes of all its ancestors may no longer contain the point (part 1 of the [build invariant](#build-the-invariant)), so a sum may miss it and a nearest-point search may skip it. Changing only its **weight** is fine if you update the sums on the path from the root.
+</Hint>
+
+4. Why does the $O(\sqrt n)$ proof need alternating axes, and where exactly does it fail for the half-plane $x + y < c$?
+
+<Hint title="Answer">
+A vertical line meets only one child at an `x` split. With alternation every second level is such a split. A slanted line can meet both children at **every** split, so nothing stops the doubling ([Half-Plane Sums](#half-plane-sums)).
+</Hint>
+
+5. The forest holds 11 points. Which trees exist, and what does the next insertion rebuild?
+
+<Hint title="Answer">
+$11 = 8 + 2 + 1$. The 12th point gives $12 = 8 + 4$: the trees of sizes 2 and 1 and the new point become one tree of size 4 ($\mathrm{lowbit}(12) = 4$).
+</Hint>
+
+6. **Which statement fits this technique?** (a) "$5 \cdot 10^4$ random points; each query gives $a, b, c$: the sum of values with $ax + by < c$." (b) "$2 \cdot 10^5$ points, all queries given at once: count the points in each rectangle." (c) "Online: add a weight at a cell of a $5 \cdot 10^5 \times 5 \cdot 10^5$ board, sum over a rectangle, 20 MB." (d) "A $2000 \times 2000$ grid of 0 and 1: for **every** cell the squared distance to the nearest 1, 2 seconds." (e) "The smallest distance between two of $10^5$ points." (f) "$10^5$ vectors with 300 coordinates: the nearest one to each query, exactly."
+
+<Hint title="Answer">
+(a) this page ([Half-Plane Sums](#half-plane-sums)). (b) not this page: sweep + Fenwick tree. (c) this page ([the forest](#insertions-by-the-logarithmic-method)). (d) a trap (it resembles Codeforces 1575M): four million nearest-point queries cost 1.1–2.6 s in our test. An $O(nm)$ method exists: nearest 1 in each column, then a lower envelope of parabolas per row. (e) not this page: [Nearest Pair Of Points](../../geometry/nearest-pair/). (f) not this page: in such a dimension the tree visits almost everything, so a plain scan is as good.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. The Luogu problems are tiered by their Luogu difficulty labels (提高+/省选− is Medium; 省选/NOI− and above are Hard); the AOJ problem is placed by feel. The motivating problem keeps its Hard label, although it is solved in full above: start with the two easier ones.
+No VNOJ problem that needs a k-d tree was found.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'AOJ', name: 'DSL_2_C - Range Search (kD Tree)', url: 'https://judge.u-aizu.ac.jp/onlinejudge/description.jsp?id=DSL_2_C', note: 'n ≤ 5e5 points, q ≤ 2e4 rectangles with at most 100 points each: print the ids in increasing order, then an empty line; build once, and collect instead of adding (The Template)', verified: true },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Luogu', name: 'P1429 平面最近点对(加强版) (Chinese)', url: 'https://www.luogu.com.cn/problem/P1429', note: 'the closest pair of n ≤ 2e5 points, 4 decimals: one nearest-point query per point, skipping itself; compare with the sweep (Nearest Point: Correct)', verified: true },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Luogu', name: 'P2479 捉迷藏 (Chinese)', url: 'https://www.luogu.com.cn/problem/P2479', note: 'the motivating problem, solved in full above', verified: true },
+		{ judge: 'Luogu', name: 'P2093 JZPFAR (Chinese)', url: 'https://www.luogu.com.cn/problem/P2093', note: 'n ≤ 1e5 points, m ≤ 1e4 queries: the k-th farthest point, k ≤ 20, equal distances ordered by smaller index (k Nearest Points And k Farthest Pairs)', verified: true },
+		{ judge: 'Luogu', name: 'P4475 巧克力王国 (Chinese)', url: 'https://www.luogu.com.cn/problem/P4475', note: 'sums over half-planes, random data (Half-Plane Sums)', verified: true },
+		{ judge: 'Luogu', name: 'P4357 K 远点对 (Chinese)', url: 'https://www.luogu.com.cn/problem/P4357', note: 'the K-th farthest pair, K ≤ 100: hull and calipers K times; a k-d tree with a shared heap exceeds the limit on one test (k Nearest Points And k Farthest Pairs)', verified: true },
+		{ judge: 'Luogu', name: 'P4148 简单题 (Chinese)', url: 'https://www.luogu.com.cn/problem/P4148', note: 'online additions and rectangle sums in 20 MB (Insertions By The Logarithmic Method)', verified: true },
+		{ judge: 'Luogu', name: 'P4169 天使玩偶 (Chinese)', url: 'https://www.luogu.com.cn/problem/P4169', note: 'nearest point with insertions: CDQ has the bound, the k-d forest is online (Nearest Point With Insertions)', verified: true },
+	]}
+/>
+
+For *Range Search*:
+
+<Hint n={1}>
+Use `sum` with one change: in the "inside" case walk over the positions `l..r-1` and collect their ids. Sort at most 100 ids per query. Our test needs 0.22 s.
+</Hint>
+
+For *P2093*:
+
+<Hint n={1}>
+Keep a heap of the $k$ best pairs (distance, −index) with the worst on top. A box whose farthest corner is **equal** to the worst distance must still be opened: it may contain a point with a smaller index.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="k-d tree: contest checklist">
+
+<MemoryHook title="k-d tree" icon="key">Cut by x, cut by y, keep the box: open only what the box cannot decide.</MemoryHook>
+
+**Key takeaways:**
+
+- Median split with `nth_element`, axes in turn, box and sum per node; the tree is the array.
+- Rectangle sum: $O(\sqrt n)$ for every input, by the crossing argument.
+- Nearest point: fast on random data, $\Theta(n)$ on a ring; no bound to promise.
+- Insertions: trees of sizes $2^k$, rebuild the last $\mathrm{lowbit}(n)$ points.
+
+**Recognition cues:** points with large coordinates, online rectangle sums, "nearest / farthest point", "data is random", a tiny memory limit.
+
+**Core to know by heart:**
+
+```cpp
+void build(int l, int r, int axis) {            // node m = (l + r) / 2
+    if (l >= r) return;
+    int m = (l + r) / 2;
+    t[m] = box_and_sum(l, r);
+    nth_element(p + l, p + m, p + r, by(axis));
+    build(l, m, !axis), build(m + 1, r, !axis);
+}
+```
+
+**Before submitting:**
+
+- the node's own point is tested ([mistake 3](#common-mistakes)), the query skips itself ([mistake 4](#common-mistakes));
+- the gap to a box has the 0 ([mistake 2](#common-mistakes)); `long long` for squares ([mistake 5](#common-mistakes));
+- alternate axes for rectangles ([mistake 6](#common-mistakes));
+- is the data hostile? Then look for an offline solution, or for $k$ farthest pairs use the convex hull ([mistake 1](#common-mistakes)).
+
+**Limits ↔ complexity:** $n, q \le 2 \cdot 10^5$ with rectangle sums → fine in 2–8 s; the same offline in 1 s → CDQ or a sweep.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The motivating problem; the farthest distance in $O(1)$, the nearest one as the real question.
+2. (10 min) Build the tree of the nine points on the board; write the array order next to it.
+3. (10 min) The rectangle sum: outside, inside, undecided; students color the nodes.
+4. (10 min) The nearest point of $(4, 4)$: let the class vote before each step whether the other side can be skipped.
+5. (10 min) The ring. Ask for the running time first, then show 65 535.
+
+**Homework:** AOJ [DSL_2_C](https://judge.u-aizu.ac.jp/onlinejudge/description.jsp?id=DSL_2_C).
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) The proof of the $\sqrt n$ bound with the figure of the four boxes.
+7. (20 min) The logarithmic method: play a binary counter with cards; then the one line `build(n - (n & -n), n, 0)`.
+8. (10 min) k-d forest against CDQ on P4169: which one would you submit, and why?
+
+**Homework:** Luogu [P1429](https://www.luogu.com.cn/problem/P1429); strong students try [P4148](https://www.luogu.com.cn/problem/P4148).
+
+**Board example:** the nine points, the rectangle $[1, 5] \times [1, 7]$ and the query $(4, 4)$; then nine points on a descending line with the query $(1, 1)$.
+
+**Questions to ask:** "Why is the median a good cut, and why not always by `x`?" "Which step of the proof breaks for a circle?" "When may you skip a box that is exactly as far as the best?"
+
+**Typical mistakes:** Common Mistakes 1, 2 and 3; students also write the median into a leaf, as in a segment tree, and then lose points.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- J. L. Bentley, [*Multidimensional binary search trees used for associative searching*](https://tildesites.bowdoin.edu/~ltoma/teaching/cs340/spring05/coursestuff/kdtree-bentley.pdf), Communications of the ACM 18(9), 1975: the structure, queries that fix some coordinates, and nearest neighbors observed empirically.
+- D. T. Lee, C. K. Wong, [*Worst-case analysis for region and partial region searches in multidimensional binary search trees and balanced quad trees*](https://doi.org/10.1007/BF00263763), Acta Informatica 9, 1977: the worst-case bound for rectangles in $k$ dimensions.
+- J. H. Friedman, J. L. Bentley, R. A. Finkel, *An algorithm for finding best matches in logarithmic expected time*, ACM Transactions on Mathematical Software 3(3), 1977.
+- J. L. Bentley, J. B. Saxe, [*Decomposable searching problems I: static-to-dynamic transformation*](https://www.ime.usp.br/~cris/aulas/19_1_6957/BentleyS1980-DSP.pdf), Journal of Algorithms 1(4), 1980: the logarithmic method.
+- T. M. Chan, [*Optimal partition trees*](https://tmc.web.engr.illinois.edu/optpt.pdf), Discrete & Computational Geometry 47, 2012: half-plane queries with linear space, and the history of partition trees.
+- M. de Berg, O. Cheong, M. van Kreveld, M. Overmars, *Computational Geometry: Algorithms and Applications*, 3rd ed., chapter 5: k-d trees and range trees.
+- [OI Wiki: K-D Tree](https://oi-wiki.org/ds/kdt/) (Chinese): the contest view, the rebuilding methods and their bounds, the warning about nearest-neighbor queries, and several of the problems above.
+- [Wikipedia: k-d tree](https://en.wikipedia.org/wiki/K-d_tree): points on a sphere around the query, and the $n \gg 2^k$ rule.
+
+**Repo anchors:**
+
+- Templates: [kd-tree.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/kd-tree.cpp), [kd-forest.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/kd-forest.cpp), [kd-tree-lazy.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/data-structures/kd-tree-lazy.cpp) (each with a `.test.cpp`)
+- Notes: [Hide And Seek](../../../practice/ladders/data-structures/k-d-tree/hideandseek/), [Simple Problem](../../../practice/ladders/data-structures/k-d-tree/simpleproblem/), [Angel Doll](../../../practice/ladders/data-structures/k-d-tree/angeldoll/), [K-th Farthest Pair](../../../practice/ladders/data-structures/k-d-tree/kthfarthestpair/), [Chocolate Kingdom](../../../practice/ladders/data-structures/k-d-tree/chocolatekingdom/), [k-d Tree Ladder](../../../practice/ladders/data-structures/k-d-tree/)
+- [k-d Tree Hot Sheet](../../../notebook/k-d-tree-hot-sheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [CDQ Divide And Conquer](../cdq-divide-and-conquer/) for the offline route with better bounds, [Triangulation And Voronoi](../../geometry/triangulation-voronoi/) for nearest points with a guarantee, and [Persistent Data Structures](../persistent-data-structures/) for online rectangle counts.

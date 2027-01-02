@@ -648,6 +648,7 @@ export const trees: Record<string, DecisionTreeSpec> = {
 						q: t('Which convex shape?', 'Hình lồi nào?'),
 						answers: [
 							{ a: t('The smallest convex polygon around points', 'Đa giác lồi nhỏ nhất bao các điểm'), to: { topics: ['geometry/convex-hull'] } },
+							{ a: t('The same polygon while points are added or removed', 'Đa giác đó khi các điểm được thêm hoặc xóa'), to: { topics: ['geometry/dynamic-convex-hull'] } },
 							{ a: t('The sum of two convex polygons', 'Tổng của hai đa giác lồi'), to: { topics: ['geometry/minkowski-sum'] } },
 							{ a: t('The region allowed by many half-planes', 'Miền thỏa mãn nhiều nửa mặt phẳng'), to: { topics: ['geometry/half-plane-intersection'] } },
 							{ a: t('The smallest circle around points', 'Đường tròn nhỏ nhất bao các điểm'), to: { topics: ['geometry/minimum-enclosing-circle'] } },
@@ -660,9 +661,13 @@ export const trees: Record<string, DecisionTreeSpec> = {
 						q: t('What do you ask about them?', 'Bạn hỏi gì về chúng?'),
 						answers: [
 							{ a: t('The closest two points', 'Hai điểm gần nhau nhất'), to: { topics: ['geometry/nearest-pair'] } },
+							{ a: t('The nearest point to each query, or online sums over boxes', 'Điểm gần nhất với mỗi truy vấn, hoặc tổng online trên các hộp'), to: { topics: ['data-structures/k-d-tree'] } },
 							{ a: t('Intersections or a union, swept along x', 'Giao điểm hoặc hợp, quét dọc theo x'), to: { topics: ['geometry/sweep-line'] } },
+							{ a: t('Which region of a map holds each point', 'Mỗi điểm nằm trong vùng nào của bản đồ'), to: { topics: ['geometry/planar-point-location'] } },
 							{ a: t('Count triangles, lines or collinear points', 'Đếm tam giác, đường thẳng hoặc điểm thẳng hàng'), to: { topics: ['geometry/counting-geometry'] } },
+							{ a: t('A third point for every pair: area, distance to the line', 'Điểm thứ ba cho mọi cặp: diện tích, khoảng cách tới đường thẳng'), to: { topics: ['geometry/direction-sweep-duality'] } },
 							{ a: t('The nearest site to every location', 'Điểm gốc gần nhất với mọi vị trí'), to: { topics: ['geometry/triangulation-voronoi'] } },
+							{ a: t('The hull of points in space (x, y, z)', 'Bao lồi của các điểm trong không gian (x, y, z)'), to: { topics: ['geometry/convex-hull-3d'] } },
 						],
 					},
 				},

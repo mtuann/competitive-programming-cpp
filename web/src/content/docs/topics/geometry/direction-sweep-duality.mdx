@@ -1,0 +1,759 @@
+---
+title: "Direction Sweep And Point-Line Duality"
+description: "Sort all O(n^2) directions given by pairs of points and keep the points ordered by their distance to a line that turns: at every event two neighbors swap, so the third point with a given, smallest or largest triangle area is one binary search or one look away. With proofs, exact integer bounds, collinear points, the DP over sorted pairs that counts convex polygons, and point-line duality: the same sweep as a walk over an arrangement of lines, k-sets and slope selection."
+level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 45
+fullMinutes: 90
+prerequisites:
+  - topics/geometry/vector-orientation
+  - topics/geometry/sweep-line
+  - topics/foundations/patterns/binary-search
+related:
+  - topics/geometry/counting-geometry
+  - topics/geometry/convex-hull
+  - topics/geometry/half-plane-intersection
+  - topics/dp/cht-li-chao
+  - topics/data-structures/cdq-divide-and-conquer
+  - topics/data-structures/fenwick-tree
+templates:
+  - templates/geometry/direction-sweep.cpp
+review:
+  status: reviewed
+  date: "2027-01-01"
+  notes: "New page (teacher approved 2027-01-01). Motivating problem Codeforces 1019D (saved statement read 2027-01-01). Template checks the invariant itself at every event (neighbors, sorted signed distances, inversions = visited pairs), collinear points included, and the block version against the lines of each direction. Kits: 1019D (10 edge cases, checker, O(n) memory variant), 1146H (10), 1284E (9), Luogu P4479 (8). Injected bugs and measured times are in the report. Figure plan: overview yes, step figures 5, duality figures 2, visualizer yes (geometry engine, DirectionSweepViz). VNOJ: no fitting problem in data/vnoj-index.json."
+---
+
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import DirectionSweepViz from '~/components/viz/direction-sweep-duality/DirectionSweepViz.svelte';
+import { dualDemo, overviewDemo, primalDemo, sweepDemo, workedSteps } from '~/components/viz/direction-sweep-duality/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+import BugBadge from '~/components/visual/bug-zoo/BugBadge.astro';
+import MemoryHook from '~/components/visual/memory-hook/MemoryHook.astro';
+import WillItPass from '~/components/visual/speedometer/WillItPass.astro';
+
+export const W = workedSteps();
+
+*Core route (45 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (90 min):* the whole page.
+
+Take $n$ points and a line that slowly turns. Sort the points by their signed distance to that line. The order changes only when the line becomes
+parallel to a pair of points, and then only those two points swap. A **direction sweep** sorts the $n(n-1)/2$ pairs by direction and replays these swaps,
+so for every pair you have all other points sorted by distance to the line through it. **Point-line duality** shows the same
+process as a vertical line that moves over $n$ lines.
+
+## At A Glance
+
+- **Use when:** Statement phrases: "find three points that form a triangle of area $S$", "the smallest / largest triangle on the given points", "for every line through
+  two points, how many points lie on each side", "count convex polygons with vertices in the set", "the $k$-th largest slope"; $n$ is at most about 2000–5000 (or about $10^5$ when only one direction at a time is needed, as in [slope selection](#slope-selection-the-k-th-slope)).
+- **Do not use when:**
+  - the question is about one pivot at a time (the best line through a point, collinear points, right angles): sort the other points around each pivot with $O(n)$ memory, [Angular Sweep](../sweep-line/#angular-sweep-a-line-rotating-around-a-pivot) or [Counting Geometry](../counting-geometry/);
+  - you need only the largest triangle or the farthest pair of many points: only hull corners matter, [Convex Hull](../convex-hull/);
+  - you need only the highest or lowest line at each $x$: that is an envelope, [Convex Hull Trick / Li Chao Tree](../../dp/cht-li-chao/);
+  - $n$ is $10^5$ and all pairs matter: $O(n^2)$ events are too many.
+- **Key idea:** start with the points sorted by $(x, y)$; process the pairs by direction; the two points of each pair are neighbors in the current order, and the order is sorted by signed distance to their line. Answer the question, then swap the two.
+- **Complexity:** $O(n^2 \log n)$ time and $O(n^2)$ memory for the pairs, 16 MB at $n = 2000$ ([numbers](#how-far-it-scales)); $O(n)$ memory is possible ([below](#memory-only-the-neighbors)).
+- **Template:** [direction-sweep.cpp](#the-template): `direction_sweep(p, visit)`, `triangle_with_area2(p, t, tri)`, `smallest_area2(p)`, `largest_area2(p)`, `direction_sweep_blocks(p, visit)`.
+  - **Convention:** points in a 0-based `vector`, sorted by $(x, y)$ inside the function; positions in the order are 0-based, from right to left of the direction.
+- **Main trap:** not sorting the points by $(x, y)$ first; then the starting order is wrong and the pairs are not neighbors ([mistake 1](#common-mistakes)).
+- **After this page you can:**
+  1. keep $n$ points sorted by distance to a turning line with one swap per pair, and prove that it works;
+  2. find a triangle of a given, smallest or largest area in $O(n^2 \log n)$ with exact integers;
+  3. handle parallel pairs and collinear points;
+  4. (Going Deeper) count convex polygons with a DP over sorted pairs;
+  5. (Going Deeper) translate points to lines and back, and select the $k$-th slope by counting inversions.
+
+## Before You Start
+
+- **Cross product** ([Vector And Orientation](../vector-orientation/)): `cross(b − a, q − a)` is twice the signed area of the triangle $a, b, q$: positive when $q$ is left of $a \to b$, negative when it is right, 0 on the line.
+- **Distance to a line:** for a fixed base $a, b$, that value is $|b - a|$ times the signed distance from $q$ to the line $ab$. Equal value means equal distance: the points lie on one parallel to $ab$.
+- **Sorting directions by cross product** ([Sweep Line](../sweep-line/#angular-sweep-a-line-rotating-around-a-pivot)): inside a half-plane, $d$ comes before $e$ when $d \times e > 0$. No `atan2`.
+- **Binary search** on a monotone condition ([Binary Search](../../foundations/patterns/binary-search/)): in C++, `partition_point`.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Base $a = (0, 0)$, $b = (4, 2)$. Which of $(1, 3)$ and $(5, 0)$ is left of $a \to b$, and which of the two triangles is larger?
+2. Three points form a triangle with integer coordinates and area $S$. What integer should your code compare with, and why not $S$?
+3. Two directions $(2, 1)$ and $(3, 1)$: which one comes first counter-clockwise from $(1, 0)$? Use one cross product.
+
+<Hint title="Answers">
+1. $4 \cdot 3 - 2 \cdot 1 = 10$: $(1, 3)$ is left. $4 \cdot 0 - 2 \cdot 5 = -10$: $(5, 0)$ is right. Both doubled areas are 10, so the triangles are equal ([Vector And Orientation](../vector-orientation/)).
+2. $2S$: the cross product is twice the area, and it may be odd, so the area itself need not be an integer.
+3. $(3, 1) \times (2, 1) = 3 - 2 = 1 > 0$, so $(3, 1)$ comes first.
+</Hint>
+
+**Key terms**
+
+- **direction of a pair:** the vector from the first to the second point of a pair, the first being the smaller one by $(x, y)$.
+- **projection order:** the points sorted by signed distance to a line of the current direction, here from right to left.
+- **event:** the moment the turning direction equals the direction of a pair.
+- **signed doubled area:** the cross product `cross(b − a, q − a)`.
+- **general position:** here, no three points on one line.
+- **dual line:** the line $y = ax - b$ that stands for the point $(a, b)$.
+- **arrangement:** the picture formed by $n$ lines: their crossings, edges and faces.
+
+## Motivating Problem: Large Triangle
+
+> Given $n$ cities with integer coordinates and an integer $S$, find three cities that form a triangle of area exactly $S$, or say that there are none.
+> Limits: $3 \le n \le 2000$, $1 \le S \le 2 \cdot 10^{18}$, $|x_i|, |y_i| \le 10^9$; all cities are distinct and no three lie on one line. Time limit 3 s, memory limit 256 MB.
+
+This is Codeforces [1019D *Large Triangle*](https://codeforces.com/problemset/problem/1019/D) (rated 2700). Input: `n S`, then `n` lines `x y`. Output: `No`, or `Yes` and three lines with the coordinates of the cities.
+Any valid triangle is accepted.
+
+| Sample input | Sample output |
+| --- | --- |
+| `3 7`<br />`0 0`<br />`3 0`<br />`0 4` | `No` |
+| `4 3`<br />`0 0`<br />`2 0`<br />`1 2`<br />`1 3` | `Yes`<br />`0 0`<br />`1 3`<br />`2 0` |
+
+Sample 2 by hand: take the base $(0, 0)$, $(2, 0)$. A point at height $h$ gives the area $h$, and $(1, 3)$ has height 3, so the area is 3. In the first sample the only triangle has area 6, not 7.
+
+## From Brute Force To The Idea
+
+### Brute Force
+
+Try all $n(n-1)(n-2)/6$ triples and compare the doubled area with $2S$. At $n = 2000$ that is $1.33 \cdot 10^9$ triples.
+
+### Fix The Base, Ask For The Height
+
+Fix two points $a, b$. The triangle with a third point $q$ has the right area exactly when $q$ lies on one of **two lines parallel to** $ab$, one on each side. If the other points were sorted by signed distance to $ab$,
+one binary search per side would find such a $q$.
+
+Sorting again for each base costs $O(n^3 \log n)$ in total, worse than brute force. But the sorted order depends only on the **direction** of $ab$, and when the direction turns a little, the order hardly changes.
+So visit the bases by direction and repair the order instead of rebuilding it.
+
+<GeometryFrame demo={overviewDemo} lang="en" />
+
+What to notice: the chips list the points from right to left of the base direction, with the signed doubled area under each; it never decreases, so a wanted value is found by binary search.
+
+### What Changes When The Direction Turns
+
+Two points $i, j$ change their relative order only when the direction passes the direction of the pair $(i, j)$. At that moment both are at the same distance from every line of this direction; if no third point is on their line, nothing is between them:
+they are **neighbors**, and one swap repairs the order. There are $n(n-1)/2$ such events. The proof is in [Why It Works](#why-it-works).
+
+### How Far It Scales
+
+- **Events:** $n(n-1)/2$: 1 999 000 at $n = 2000$, 12 497 500 at $n = 5000$.
+- **Time:** sorting the events takes $O(n^2 \log n)$ cross products; each event then costs two binary searches, $O(\log n)$. In total about $n^2 \log_2 n$ up to a small constant.
+- **Measured** (one machine, `-O2`): the whole solution takes about 0.5 s at $n = 2000$ and about 4 s at $n = 5000$. An optimized triple loop takes about 0.7 s and 14 s.
+- **Memory:** 8 bytes per pair: **16 MB** at $n = 2000$, 100 MB at $n = 5000$ (limit 256 MB). The order and the positions are two arrays of $n$ integers. No recursion.
+- **Number size**, with $|x|, |y| \le C$: a difference is at most $2C$, so the cross product of two directions is at most $2 \cdot (2C)^2 = 8C^2$. At $C = 10^9$ that is $8 \cdot 10^{18} < 2^{63} - 1 \approx 9.22 \cdot 10^{18}$, and it is reached: $(2C, 2C) \times (2C, -2C) = -8C^2$.
+  A doubled triangle area is at most $4C^2 = 4 \cdot 10^{18}$ (half of the square of side $2C$, doubled), and so is $2S$. `long long` is enough, up to $C = 2^{30} - 1$.
+
+| n | triples | 1 s? | n² log₂ n | 1 s? |
+| --- | --- | --- | --- | --- |
+| 100 | 1.6·10⁵ | yes | 6.6·10⁴ | yes |
+| 500 | 2.1·10⁷ | yes | 2.2·10⁶ | yes |
+| 2000 | 1.3·10⁹ | borderline | 4.4·10⁷ | yes |
+| 5000 | 2.1·10¹⁰ | no | 3.1·10⁸ | no: about 4 s |
+
+<WillItPass rows={[{ ops: 2.1e10, label: 'all triples' }, { ops: 3.1e8, label: 'direction sweep (n² log₂ n)' }]} caption="n = 5000 points · 1 s" />
+
+The brute force is a light loop, so at $n = 2000$ it is not hopeless on a fast machine; do not rely on it. The sweep is also the base of problems where no cubic loop fits, such as [counting the points on each side of every line](#points-on-each-side-of-every-line).
+
+## Worked Example, Step By Step
+
+Five points, $S = 3$, so the wanted doubled area is 6. Sorted by $(x, y)$: $0 = (0, 6)$, $1 = (2, 1)$, $2 = (3, 3)$, $3 = (4, 6)$, $4 = (6, 3)$. The ten pairs by direction:
+
+| Event | Pair | Direction | Order before |
+| --- | --- | --- | --- |
+| 1 | 0–1 | (2, −5) | 0 1 2 3 4 |
+| 2 | 3–4 | (2, −3) | 1 0 2 3 4 |
+| 3 | 0–2 | (3, −3) | 1 0 2 4 3 |
+| 4 | 0–4 | (6, −3) | 1 2 0 4 3 |
+| 5 | 0–3 | (4, 0) | 1 2 4 0 3 |
+| 6 | 2–4 | (3, 0) | 1 2 4 3 0 |
+| 7 | 1–4 | (4, 2) | 1 4 2 3 0 |
+| 8 | 1–2 | (1, 2) | 4 1 2 3 0 |
+| 9 | 1–3 | (2, 5) | 4 2 1 3 0 |
+| 10 | 2–3 | (1, 3) | 4 2 3 1 0 |
+
+### Step 1: The Starting Order
+
+<GeometryFrame demo={sweepDemo} step={0} lang="en" />
+
+What to notice: for a direction just after straight down, "right to left" means "left to right on the page", so the order is the one sorted by $x$.
+
+### Step 2: The First Event
+
+<GeometryFrame demo={sweepDemo} step={W.ask01} lang="en" />
+
+What to notice: points 0 and 1 are neighbors with value 0; the others have 9, 20 and 24, all on the left. Neither 6 nor −6 is there.
+
+### Step 3: The Swap
+
+<GeometryFrame demo={sweepDemo} step={W.swap01} lang="en" />
+
+What to notice: only 0 and 1 change places. After this moment the direction is past the pair, and 1 is to the right of 0 for the rest of the sweep.
+
+### Step 4: A Parallel Pair
+
+<GeometryFrame demo={sweepDemo} step={W.ask03} lang="en" />
+
+What to notice: points 2 and 4 both have the value −12: their pair is parallel to 0–3 and is the next event. The two swaps touch different positions, so either one may come first.
+
+### Step 5: The Answer
+
+<GeometryFrame demo={sweepDemo} step={W.hit} lang="en" />
+
+What to notice: for the base 2–4, the search finds −6 at point 1, on the right of the base. The triangle $(3, 3)$, $(6, 3)$, $(2, 1)$ has base 3 and height 2: area 3.
+
+## Guided Exercise
+
+The player runs `direction_sweep` with the search of `triangle_with_area2`. Edit the points or $S$; collinear points are allowed.
+
+<DirectionSweepViz client:visible lang="en" />
+
+1. Set $S = 7$. Before playing: how many swaps happen, and what is the final order?
+2. Set $S = 12$. At which event is the triangle found, and at which end of the order is the third point?
+3. Set $S = 8$. Predict the event from the table: which base has a point with the value 16 or −16?
+4. Enter `0 0, 1 1, 2 2, 0 3` with $S = 5$. Three of the points are on one line. In which order do their three pairs swap, and are they neighbors each time?
+5. Enter the second sample, `0 0, 2 0, 1 2, 1 3` with $S = 3$. Which pair is the first event, and is the third point found with $+6$ or with $-6$?
+
+<Hint title="Check 1">
+No triangle has the doubled area 14, so all ten pairs swap once and the order is reversed: 4 3 2 1 0. The answer is `No`.
+</Hint>
+
+<Hint title="Check 2">
+At the first event, base 0–1: point 4 has the value 24, at the left end. It is the largest triangle of the set, and a largest triangle always has its third point at an end ([why](#smallest-and-largest-triangle)).
+</Hint>
+
+<Hint title="Check 3">
+Event 2, base 3–4: point 1 is at the value −16. (Triangle 1, 3, 4 is the only one with doubled area 16; its base 3–4 is the first of its three pairs.)
+</Hint>
+
+<Hint title="Check 4">
+After sorting, 0 = (0, 0), 1 = (0, 3), 2 = (1, 1), 3 = (2, 2). The pairs of direction $(1, 1)$ come as 0–2, 0–3, 2–3: the order goes 0 2 3 1 → 2 0 3 1 → 2 3 0 1 → 3 2 0 1. Each pair is adjacent when its turn comes ([the tie rule](#parallel-pairs-and-collinear-points)).
+</Hint>
+
+<Hint title="Check 5">
+After sorting, 2 = (1, 3) and 3 = (2, 0); the pair 2–3 has the steepest downward direction $(1, -3)$. Point 0 = (0, 0) is right of it, with −6, so the sweep stops at once.
+</Hint>
+
+## Why It Works
+
+Sort the points by $(x, y)$ and number them $0, \dots, n - 1$. For $i < j$ let $d_{ij} = p_j - p_i$. Then $x_i < x_j$, or $x_i = x_j$ and $y_i < y_j$, so the angle of $d_{ij}$ lies in $(-90°, 90°]$.
+For a direction $u$ define the **key** $\mathrm{key}_u(p) = u \times p$: it is $|u|$ times the signed distance from $p$ to the line through the origin with direction $u$, positive on the left. The projection order for $u$ sorts the points by key.
+
+### One Swap Per Pair
+
+**Lemma 1.** Let $i < j$ and let the angle of $u$ move from $-90°$ to $90°$. Then $\mathrm{key}_u(p_i) < \mathrm{key}_u(p_j)$ while $u$ is before $d_{ij}$, they are equal at $u = d_{ij}$, and the order is reversed after it.
+
+*Proof.* $\mathrm{key}_u(p_j) - \mathrm{key}_u(p_i) = u \times d_{ij}$. Both vectors have angles in a range of $180°$, so the cross product is positive when $d_{ij}$ is counter-clockwise from $u$ (still to come), 0 when they have the same direction, and negative when $u$ has passed it. ∎
+
+**The starting order is the sorted order.** Just after $-90°$ no pair has been passed, so by Lemma 1 every $i < j$ is in the order $i, j$: the order is $0, 1, \dots, n-1$. At the end every pair has been passed and the order is reversed.
+
+### The Two Points Are Neighbors
+
+**Theorem.** Assume no three points are collinear. Process the pairs by direction, swapping the two points of each pair. When the pair $(i, j)$ is processed, $i$ and $j$ are at positions $k$ and $k + 1$ for some $k$, and the whole order is sorted (non-decreasing) by $\mathrm{key}_u$ with $u = d_{ij}$.
+
+*Proof.* Induction over the events. Suppose that before the first event of direction $u$ the order is the projection order just before $u$. By continuity of the keys it is also sorted by $\mathrm{key}_u$, where now some keys are equal. Points with equal keys lie on one line of direction $u$, so by assumption
+each group of equal keys has one or two points, and the points of a group are next to each other. The groups of two are exactly the pairs of direction $u$; each is a neighboring pair, and no point belongs to two of them. So swapping them, in any order, moves
+each pair inside its own two positions: every pair of direction $u$ is adjacent when its turn comes, and every intermediate order is still sorted by $\mathrm{key}_u$, because only equal keys were exchanged. After all of them, Lemma 1 says that this is the projection order just after $u$.
+No key difference changes sign until the next direction. ∎
+
+### The Search Is Correct
+
+At the event $(i, j)$ the value compared for a point $q$ is $u \times (p_q - p_i) = \mathrm{key}_u(p_q) - \mathrm{key}_u(p_i)$: the key minus a constant. So it is non-decreasing along the order, and the first position with a value $\ge w$ holds $w$ if any position does. The third point of every triangle with base $i, j$ is found with
+$w = 2S$ on the left or $w = -2S$ on the right; since $2S > 0$, it is never $i$ or $j$ themselves. Every triangle has a base, so nothing is missed.
+
+### Parallel Pairs And Collinear Points
+
+The theorem assumed general position, as the motivating problem does. In general, $m$ points may lie on one line of direction $u$. They form a **block** of $m$ consecutive positions with equal keys, in increasing index order before $u$ and in decreasing order after it: the event must **reverse the block**.
+Two ways do it.
+
+- **One block at a time.** Group the events by direction, find each block $[l, r]$ and reverse it: `direction_sweep_blocks`. Use it when the question needs a clean "before" or "after" order, for example "the nearest point **not** on this line".
+- **Still one swap per pair.** Break ties between equal directions by $(i, j)$.
+
+**Lemma 2.** If equal directions are sorted by $(i, j)$, then each pair is adjacent when it is processed, also with collinear points, and each block ends up reversed.
+
+*Proof.* Blocks use disjoint positions, so look at one block with indices $c_1 < c_2 < \dots < c_m$, standing in this order. Its pairs are processed as $(c_1, c_2), (c_1, c_3), \dots, (c_1, c_m), (c_2, c_3), \dots$. The first $m - 1$ swaps move $c_1$ step by step to the end: when $(c_1, c_t)$ comes, $c_1$ has just passed $c_{t-1}$ and $c_t$ is next.
+The remaining points $c_2, \dots, c_m$ keep their order in the first $m - 1$ positions; repeat with them. The result is $c_m, \dots, c_2, c_1$. Pairs of other blocks may be processed in between; they touch other positions. ∎
+
+All these swaps exchange equal keys, so the order is sorted by $\mathrm{key}_u$ at every event, and the binary search stays correct. The template uses this tie rule; its test checks the claim at every event on grids and lines.
+
+### Counterexample: Collinear Points In A Careless Order
+
+Points 0, 1, 2 on one line, order 0 1 2. Process the pair (0, 2) first: 0 and 2 are **not** neighbors, and a swap of positions $k$ and $k + 1$ exchanges 0 and 1 instead. From then on the order is wrong. The tie rule (0, 1), (0, 2), (1, 2) gives 0 1 2 → 1 0 2 → 1 2 0 → 2 1 0, all between neighbors.
+
+## Implementation
+
+### The Template
+
+<CodeFromFile path="templates/geometry/direction-sweep.cpp" mark="37,44-45,55-62,70-77" />
+
+- **Line 37 (sort the points):** by $(x, y)$. Index order is now the starting order, and every direction $p_j - p_i$ with $i < j$ lies in one half-plane, so the cross product alone sorts the directions.
+- **Lines 44–45 (sort the pairs):** exact comparison; equal directions by $(i, j)$ ([Lemma 2](#parallel-pairs-and-collinear-points)).
+- **Lines 55–62 (the sweep):** `ord[k]` is the point at position `k`, `pos` its inverse. The question is asked **at** the event; then the two neighbors swap in both arrays.
+- **Lines 70–77 (the search):** `partition_point` returns the first position whose value is not below `want`.
+
+`visit` returns `true` to stop early. `direction_sweep_blocks` calls `visit(ord, blocks)` once per distinct direction, before it reverses the blocks.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/geometry/direction-sweep-duality/largetriangle.cpp" />
+
+Notes: `need = 2 * s` is at most $4 \cdot 10^{18}$. The points are printed by coordinates, so losing the input order does not matter; if a problem asks for input indices, store them in the point. Both searches run over the whole order, which keeps the code short. A solution with $O(n)$ memory is in [Memory: Only The Neighbors](#memory-only-the-neighbors).
+
+## Common Mistakes
+
+1. **The points are not sorted by $(x, y)$.** Then the directions $p_j - p_i$ point all around, the comparator is not a valid order, and the pairs are not neighbors. Sorting by $x$ alone is not enough either: two vertical pairs may then point up and down, which the cross product calls equal.
+
+   ```cpp
+   sort(ev.begin(), ev.end(), by_direction);   // but p is still in input order
+   ```
+
+   Tiny test: the kit's small seed 15 (`./gen 15 small`) gives a wrong verdict.
+
+2. **The area compared with $S$ instead of $2S$.**
+
+   ```cpp
+   if (cross(d, p[q] - a) == s) ...             // the cross product is twice the area
+   ```
+
+   Tiny test: $(0, 0)$, $(3, 0)$, $(0, 2)$ with $S = 6$. The area is 3, but this code says `Yes` (kit edge case 5).
+
+3. **`int` or `double` in the cross products.** <BugBadge bug="overflow" /> At $10^9$ the products need 63 bits. A `double` has 53 bits of precision, so it cannot tell $4 \cdot 10^{18} - 1$ from $4 \cdot 10^{18} - 2$.
+
+   ```cpp
+   double v = (double)d.x * q.y - (double)d.y * q.x;
+   ```
+
+   Tiny test: kit edge case 10 has a triangle with doubled area $4 \cdot 10^{18} - 1$ and asks for $2S = 4 \cdot 10^{18} - 2$. The answer is `No`.
+
+4. **Sorting by `atan2`.** <BugBadge bug="float" /> The directions $(10^9 - 1, 10^9)$ and $(10^9 - 2, 10^9 - 1)$ are different (cross product 1), but their `atan2` values are equal in `double`. Then two pairs may come in the wrong order, and a pair that is not adjacent gets swapped.
+
+   ```cpp
+   return atan2(a.y, a.x) < atan2(b.y, b.x);    // use cross(a, b) > 0
+   ```
+
+   This bug is quiet: one misplaced event rarely changes the final answer, and our answer-only kits did not catch it. Assert `pos[j] == k + 1` while you debug.
+
+5. **`pos` and `ord` not updated together.** Swapping only `ord` leaves the next event at a stale position.
+
+   ```cpp
+   swap(ord[k], ord[k + 1]);                    // and pos[i] = k + 1, pos[j] = k
+   ```
+
+   Tiny test: the kit's small seed 31.
+
+6. **No tie rule when collinear points are possible.** <BugBadge bug="tie" /> With `return c > 0;` the pairs of one line come in any order ([counterexample](#counterexample-collinear-points-in-a-careless-order)). The motivating problem excludes collinear triples; many others do not.
+
+   Tiny test: three points on a line; the template test fails its neighbor check.
+
+## Generate Tests And Compare
+
+The general workflow (generator modes, `stress.sh` / `stress.bat`, shrinking, `run_cpp_tests.py`) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/).
+This section keeps what is specific to the direction sweep.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Large Triangle (motivating) | every triple in `__int128`, $O(n^3)$ | 10 |
+| Satanic Panic | every 5 points, none inside a triangle of three others, $O(n^5)$ | 10 |
+| New Year and Castle Construction | every point and 4 others, four triangles, $O(n^5)$ | 9 |
+| k-th largest slope (P4479) | all slopes as exact fractions, sorted | 8 |
+
+Any triangle is accepted, so the checker recomputes the area and checks that the three points are in the input; the verdict must match the brute force.
+
+<CodeFromFile path="solutions/geometry/direction-sweep-duality/largetriangle.gen.cpp" mark="10-20" />
+
+The marked lines are the edge list. Small inputs have at most 8 points in a box of half-width at most 8, so equal $x$ and parallel pairs are common. Max inputs have 2000 points: random, a parabola (thousands of parallel pairs), random with a guaranteed `Yes`, and four clusters near the corners.
+
+<CodeFromFile path="solutions/geometry/direction-sweep-duality/largetriangle.brute.cpp" />
+
+Run it: `bash ../../../scripts/stress.sh largetriangle 500` in `solutions/geometry/direction-sweep-duality` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/geometry/direction-sweep.cpp templates/geometry/direction-sweep.test.cpp solutions/geometry/direction-sweep-duality --max 4` from the repo root.
+
+**Test the invariant, not only the answer.** Every triangle is seen from three bases, so a broken order often still finds it from another base. The template test therefore checks, at **every** event, that the pair is adjacent, that the order is sorted by the exact signed distance, and that exactly the visited pairs are reversed.
+
+**What the kit caught.** With bugs injected on purpose: $S$ instead of $2S$ failed on edge case 2; no sorting of the points on small seed 15; `pos` not updated on small seed 31; areas in `double` on edge case 10; cross products cut to `int` on edge case 3. The template test caught the missing tie rule and points sorted by $x$ only, both invisible to the answer-only kit.
+
+**When a test fails,** print the order with the signed values at each event. The first event where the values decrease, or where the two zeros are not next to each other, is where the sweep broke; the cause is usually the event just before it or the initial sort.
+
+**Edge-case checklist for the direction sweep:**
+
+- $n = 2$ or $3$; equal $x$ (vertical pairs), equal $y$;
+- parallel pairs, many of them (points of a parabola, a grid);
+- three or more collinear points, all points on one line (when the problem allows them);
+- the third point at either end of the order, and right next to the pair;
+- the largest coordinates: direction cross products near $8C^2$, doubled areas near $4C^2$;
+- duplicate points: excluded here; merge them first, because a pair of equal points has no direction.
+
+The generator covers the items that the problem allows; the template test covers $n \le 3$, grids and collinear points up to coordinates $2^{30} - 1$.
+
+## Going Deeper
+
+This layer uses the same sorted pairs for more questions: the smallest and largest triangle, counting points on each side of every line, and a DP that counts convex polygons. Then it turns points into lines: the sweep becomes a walk over an arrangement, and the $k$-th slope becomes a count of inversions.
+It ends with memory, and with the choice between this sweep and the sweep around each pivot.
+
+## Variants
+
+### Smallest And Largest Triangle
+
+At the event of the base $(a, b)$ the whole order is sorted by signed distance, so the **nearest** other point is a neighbor of the pair (position $k - 1$ or $k + 2$), and the **farthest** is at an end (position 0 or $n - 1$). That is $O(1)$ per event.
+
+*Proof.* A smallest triangle has a base; at the event of that base no other point is closer to the base than its third point, and some neighbor is equally close. Conversely every checked value is the area of a real triangle. The same argument works for the largest with the two ends. ∎
+
+In the worked example the smallest doubled area is 1 (points 1, 2, 3) and the largest 24 (points 0, 1, 4). `smallest_area2` and `largest_area2` in the template do exactly this; with three collinear points the smallest is 0, found inside the block.
+
+For the largest triangle alone, all three corners can be taken on the convex hull, so the hull is a good first step: for each first corner, move the other two forward around the hull, $O(h^2)$ for $h$ hull points. Codeforces [682E *Alyona and Triangles*](https://codeforces.com/problemset/problem/682/E) needs such a triangle: take a largest triangle $ABC$ (area at most $S$);
+every point lies in the triangle with corners $A + B - C$, $B + C - A$, $C + A - B$, whose area is 4 times as large, because a point beyond one of its sides would give a larger triangle with the side of $ABC$ parallel to it.
+
+**Pitfall:** "the smallest **nonzero** area" with collinear points: the neighbors may lie on the same line. Use `direction_sweep_blocks` and look just outside the block.
+
+### Counting Triangles With A Given Area
+
+Replace the search by two: the positions holding the value $t$ form a range, from the first value $\ge t$ to the first value $\ge t + 1$. Add the lengths of the ranges for $t$ and $-t$ over all events. Each triangle is counted **three times**, once per base, so divide by 3. "Area at most $t$" works the same way with one longer range, from $-t$ to $t$; leave out the two points of the base, whose value is 0.
+
+### Points On Each Side Of Every Line
+
+Assume no three points are collinear. At the event of a pair at positions $k, k + 1$, exactly $k$ points are right of the line and $n - 2 - k$ are left of it. So the position **is** the count, and only `pos` is needed.
+
+**Worked problem:** Codeforces [1284E *New Year and Castle Construction*](https://codeforces.com/problemset/problem/1284/E): for each point $p$ count the 4-point subsets that can enclose it, and add up the counts; $n \le 2500$.
+
+Count the sets that do **not** enclose $p$. A 4-point set can enclose $p$ exactly when $p$ is strictly inside its convex hull. (If the hull is a triangle with the fourth point $w$ inside, each of the three ways to draw the quadrilateral leaves out one triangle with corner $w$; $p$ is in at most one of these, so another drawing works.)
+A set misses $p$ exactly when all four points lie in an open half-plane whose boundary passes through $p$. Then, seen from $p$, they fit in a half-turn, and exactly one of them, $q$, comes first counter-clockwise: the other three are left of $p \to q$. So
+
+$$
+\mathrm{answer} = n \binom{n-1}{4} - \sum_{p \ne q} \binom{\mathrm{left}(p, q)}{3},
+$$
+
+where $\mathrm{left}(p, q)$ counts the points left of $p \to q$. The pair $\{p, q\}$ contributes both orientations: $\binom{k}{3} + \binom{n-2-k}{3}$.
+
+<CodeFromFile path="solutions/geometry/direction-sweep-duality/castleconstruction.cpp" mark="46-53" />
+
+On the first sample: $5 \binom{4}{4} = 5$ sets in total, and the answer is 2. The result stays below $4.1 \cdot 10^{15}$. Our max tests run in under 0.5 s.
+
+The same one-line counts solve Codeforces [1025F *Disjoint Triangles*](https://codeforces.com/problemset/problem/1025/F): two disjoint triangles have exactly two common tangent lines that separate them, each through one corner of both. A pair with $k$ points on one side and $m = n - 2 - k$ on the other can be split in two ways (which corner goes with which side), so summing $2\binom{k}{2}\binom{m}{2}$ counts each pair of triangles twice:
+the answer is $\sum \binom{k}{2}\binom{m}{2}$ over all pairs (6 and 21 on the samples). [Counting Geometry](../counting-geometry/#angular-sweep-triangles-containing-a-point) gets the same counts with one angular sweep per point and $O(n)$ memory.
+
+**Pitfall:** with collinear points, $k$ counts some points **on** the line. Use the blocks: for a block $[l, r]$, $l$ points are right of the line, $n - 1 - r$ left, $r - l + 1$ on it.
+
+### Lines Instead Of Pairs
+
+With `direction_sweep_blocks` each block is one distinct line through at least two points, and the blocks of one call are parallel. So Codeforces [1163C2 *Power Transmission*](https://codeforces.com/problemset/problem/1163/C2) (count crossing pairs among all lines through two points, $n \le 1000$, collinear points allowed) is: $L$ = total number of blocks; the answer is
+$\binom{L}{2} - \sum \binom{b}{2}$ over the calls, with $b$ blocks in the call. This gives 14, 6 and 0 on its samples. The version with canonical line keys is on [Counting Geometry](../counting-geometry/).
+
+### Sorted Pairs As A DP Order: Counting Convex Polygons
+
+Here only the sorted pairs are used, not the order of the points.
+
+**Worked problem:** Codeforces [1146H *Satanic Panic*](https://codeforces.com/problemset/problem/1146/H): $n \le 300$ points, no three collinear; count the 5-point sets that form a pentagram. Five points do so exactly when they are in **convex position** (a pentagram is the set of diagonals of a convex pentagon). So count convex pentagons.
+
+**Claim.** Sort all $n(n-1)$ **directed** pairs by angle in $[0°, 360°)$. Convex polygons with $K$ corners in the set correspond one to one to closed walks $s \to \dots \to s$ of $K$ steps whose steps appear in this order.
+
+*Proof.* Walk around a convex polygon counter-clockwise. The angles of its edges increase and make one full turn, so exactly one starting corner makes them increasing inside $[0°, 360°)$: start at the edge with the smallest angle. This gives one closed walk.
+Conversely, take a closed walk with non-decreasing angles. Two consecutive steps cannot have equal angles, since that would put three points on one line; so the angles increase strictly. The steps add up to zero, so no gap between neighboring angles (around the circle) is $180°$ or more: otherwise all steps would lie in one half-plane and could not cancel (for $K \ge 3$). So the walk always turns left and makes exactly one full turn: it is the boundary of a convex polygon. ∎
+
+So process the directed pairs in order. Let $\mathrm{dp}[v][k][s]$ be the number of walks from $s$ to $v$ with $k$ steps among the pairs so far. A pair $u \to v$ does, for every $k$ and $s$,
+
+$$
+\mathrm{dp}[v][k+1][s] \mathrel{+}= \mathrm{dp}[u][k][s].
+$$
+
+Start with $\mathrm{dp}[s][0][s] = 1$; the answer is $\sum_s \mathrm{dp}[s][5][s]$.
+
+<CodeFromFile path="solutions/geometry/direction-sweep-duality/satanicpanic.cpp" mark="40-44,46-55" />
+
+Cost: $5 n^2 (n - 1) \approx 1.35 \cdot 10^8$ additions at $n = 300$ and $O(K n^2)$ memory; about 0.2 s. With `K = 3, 4, 6, …` the same code counts convex polygons with $K$ corners. Put sums of cross products in the state instead of counts, with `min` or `max`, and it finds the polygon with $K$ corners of smallest or largest area.
+The answer can exceed 32 bits: 300 points in convex position give $\binom{300}{5} = 19\,582\,837\,560$.
+
+**Pitfall:** this DP needs the **full** turn: both $u \to v$ and $v \to u$, with the half-plane test before the cross product ([Vector And Orientation](../vector-orientation/)). The $n(n-1)/2$ pairs of the direction sweep are only half of them.
+
+### Point-Line Duality
+
+**Definition.** The dual of the point $p = (a, b)$ is the line $p^*: y = ax - b$. The dual of the non-vertical line $\ell: y = mx + c$ is the point $\ell^* = (m, -c)$. Applying it twice gives back the object you started with.
+
+**Theorem.** (1) $p$ lies on $\ell$ exactly when $\ell^*$ lies on $p^*$. (2) $p$ lies above $\ell$ exactly when $\ell^*$ lies above $p^*$.
+
+*Proof.* $p$ is above $\ell$ when $b > ma + c$, which is the same as $-c > am - b$: the point $(m, -c)$ is above the line $y = ax - b$. With $=$ instead of $>$ this is (1). ∎
+
+So a statement about points becomes one about lines:
+
+| Points | Dual lines |
+| --- | --- |
+| the line through $p$ and $q$ | the crossing of $p^*$ and $q^*$; its $x$ is the slope |
+| three collinear points | three lines through one point |
+| points with equal $x$ | parallel lines |
+| points above a line $\ell$ | lines below the point $\ell^*$ |
+| points sorted by distance to direction $(1, t)$, right to left | lines from top to bottom at $x = t$ |
+| the lower convex hull | the upper envelope |
+
+The fifth row **is** the direction sweep: for $u = (1, t)$ the key of $p = (a, b)$ is $u \times p = b - ta = -p^*(t)$, so sorting by key means sorting the dual lines by height at $x = t$, highest first. When the direction turns from $-90°$ to $90°$, $t$ goes from $-\infty$ to $+\infty$: a **vertical line moves over the arrangement** of the $n$ dual lines.
+Each event is a crossing, and two lines that cross are neighbors just before. Vertical pairs are parallel dual lines: they "cross at infinity", at the very end.
+
+<GeometryFrame demo={primalDemo} lang="en" />
+
+<GeometryFrame demo={dualDemo} lang="en" />
+
+What to notice: both pictures give the same order, 2, then 0 and 3 together, then 1. Point 1 is above the line through 0 and 3, and the crossing point is above dual line 1.
+
+**Sign conventions.** This page and [Half-Plane Intersection](../half-plane-intersection/#connections-and-history) use $(a, b) \leftrightarrow y = ax - b$. [Convex Hull Trick / Li Chao Tree](../../dp/cht-li-chao/) writes the line $y = mx + b$ as the point $(m, b)$, without the minus. That flips the second coordinate, so "above" and "below" (and upper and lower hull) trade places; everything else is the same.
+
+**Pitfall:** vertical lines have no dual here. Handle them apart, or rotate the input first.
+
+### Counting Lines Above, k-Sets And Ham-Sandwich Cuts
+
+- **How many points are above a line $\ell$?** As many as there are dual lines below $\ell^*$. At the events of the sweep the position gives this number for free.
+- **k-sets.** A $k$-set is a set of $k$ points that a line separates from the rest. The first $k$ points of the order form one at every moment, and the last $k$ points form one for the opposite direction; every $k$-set appears this way. The set of the first $k$ points changes only when positions $k - 1$ and $k$ (0-based) swap, so the sweep lists all $k$-sets in $O(n^2 \log n)$.
+  In the dual, such a swap is a crossing of the $k$-th and the $(k+1)$-th highest line: a corner of the **$k$-level**, the path that follows the $k$-th highest line (its other corners are crossings with the $(k-1)$-th). Dey (1998) proved that there are only $O(n k^{1/3})$ $k$-sets.
+- **Ham-sandwich cut.** For a red and a blue set there is a line that halves both. *Proof sketch, both sizes odd, no equal $x$.* In the dual, follow the median red line and the median blue line (by height) as $x$ goes from $-\infty$ to $+\infty$. Both are continuous. At the two ends the order of the lines is reversed, and the middle of a reversed list is the same element: if the red median starts above the blue one, it ends below. So they meet, and the meeting point is the dual of a line that passes through a red and a blue point with half of the other points of each color on each side. ∎
+  The sweep finds it in $O(n^2 \log n)$; Lo, Matoušek and Steiger (1994) do it in linear time.
+
+### Slope Selection: The k-th Slope
+
+Sometimes you do not need every event, only the one with rank $k$. Then $n$ can be $10^5$.
+
+**Worked problem:** Luogu [P4479 *[BJWC2018] 第k大斜率*](https://www.luogu.com.cn/problem/P4479): $n \le 10^5$ distinct points with $|x|, |y| \le 10^8$. Among all pairs with different $x$, print the floor of the $k$-th largest slope.
+
+For a number $m$, how many pairs have slope at least $m$? In the dual, the lines of $i$ and $j$ with $x_i < x_j$ cross at $x = \mathrm{slope}(i, j)$. Far left, line $i$ is above line $j$; they have not crossed before $x = m$ exactly when the slope is at least $m$. So count the pairs with $x_i < x_j$ and $x_i m - y_i \ge x_j m - y_j$.
+With the points sorted by $x$ this is a count of **inversions** of one array, $O(n \log n)$ by merge sort ([CDQ Divide And Conquer](../../data-structures/cdq-divide-and-conquer/)) or a [Fenwick Tree](../../data-structures/fenwick-tree/).
+
+The floor of the $k$-th largest slope is the largest integer $m$ with at least $k$ slopes $\ge m$: binary search over $[-2 \cdot 10^8, 2 \cdot 10^8]$, 29 rounds.
+
+<CodeFromFile path="solutions/geometry/direction-sweep-duality/kthslope.cpp" mark="26-46,55-59" />
+
+The values stay below $2.1 \cdot 10^{16}$, the count below $5 \cdot 10^9$. Max tests run in about 0.3 s (limit 1 s).
+
+**Pitfall:** points with equal $x$ have no slope. Sort them by $y$ **descending**: then $x m - y$ increases inside the group and no such pair is counted. With ascending $y$ edge case 5 fails.
+
+**Pitfall:** equal values must count (slope exactly $m$), so the merge step takes from the left half only while it is **strictly** smaller.
+
+When the exact fraction is needed, binary search with reals until few pairs remain, list the crossings between the two borders, and select among them. Cole, Salowe, Steiger and Szemerédi (1989) gave an $O(n \log n)$ algorithm for the whole problem.
+
+**Two borders.** The pairs of lines that cross between $x = x_1$ and $x = x_2$ are the pairs whose order at $x_1$ differs from their order at $x_2$: again inversions. Codeforces [593B *Anton and Lines*](https://codeforces.com/problemset/problem/593/B) asks only whether one exists strictly inside the strip.
+
+### Variant Chooser
+
+| Situation | What to do | Cost |
+| --- | --- | --- |
+| third point with a given area | sweep, binary search at each event | $O(n^2 \log n)$ |
+| smallest triangle | sweep, look at the two neighbors | $O(n^2 \log n)$ |
+| largest triangle | sweep, look at the two ends; or hull first | $O(n^2 \log n)$; $O(n \log n + h^2)$ |
+| points on each side of every line | the position of the pair | $O(n^2 \log n)$ |
+| collinear points and questions about whole lines | `direction_sweep_blocks` | $O(n^2 \log n)$ |
+| convex polygons with $K$ corners | DP over directed pairs by angle | $O(K n^3)$ |
+| $k$-th slope, number of slopes in a range | inversions at one or two values of $t$ | $O(n \log n)$ per value |
+| memory for $n^2 / 2$ pairs is missing | keep only the neighboring pairs | $O(n^2 \log n)$, $O(n)$ memory |
+
+## Special Cases And Optimizations
+
+### One Side Is Enough
+
+Every triangle has a base with the third point on its **left**, so the search for $-2S$ can be dropped. *Proof.* Let $a < b < c$ by $(x, y)$. If $b$ is left of $a \to c$, the base $(a, c)$ works. Otherwise $b$ is right of $a \to c$, so $a, b, c$ turn counter-clockwise and $c$ is left of $a \to b$. ∎
+In the same way each triangle has a base with the third point on its right. So one end is enough for the largest triangle and one neighbor for the smallest (also tested in the template test). The page keeps both sides because that version needs no extra argument.
+
+### Memory: Only The Neighbors
+
+The next swap always happens between two current neighbors. So keep one candidate per position: the pair at positions $k, k + 1$ if it has not swapped yet. A tournament tree over the positions holds the candidate with the smallest direction at its root; a swap at $k$ changes only the candidates $k - 1$, $k$ and $k + 1$.
+With the same comparator, the smallest remaining pair of all is adjacent by the [theorem](#the-two-points-are-neighbors), so it is also the smallest candidate, and the events come in exactly the same order.
+
+<CodeFromFile path="solutions/geometry/direction-sweep-duality/variants/largetriangle.cpp" mark="37-51,64-65" />
+
+Measured at $n = 2000$: about 0.9 s instead of 0.5 s, and $O(n)$ memory instead of 16 MB. It pays off when $n^2/2$ pairs do not fit: 100 MB at $n = 5000$ and 400 MB at $n = 10\,000$ with 8 bytes per pair (half of that with two 16-bit indices).
+Edelsbrunner and Guibas (1989) sweep the arrangement with a bent "topological" line in $O(n^2)$ time and $O(n)$ memory: the crossings then come in a looser order, which is enough for many questions about neighbors.
+
+### Small Remarks
+
+- **Duplicates:** merge equal points first. For areas a duplicate only adds triangles of area 0.
+- **Input with real coordinates:** scale to integers when the number of decimals is fixed; with true reals the order of near-parallel pairs is unreliable.
+- **Larger coordinates:** above $2^{30} - 1$ use `__int128` in the comparator.
+
+## Connections And History
+
+- **The sweep around each pivot.** [Angular Sweep](../sweep-line/#angular-sweep-a-line-rotating-around-a-pivot) fixes one point and sorts the others around it. Both methods visit all $n(n-1)/2$ directions, in a different order, and that decides what is known at each moment:
+
+  | | Around each pivot | Direction sweep |
+  | --- | --- | --- |
+  | order of the events | pivot by pivot | all pairs by one global direction |
+  | known at an event | how many objects are on each side, running sums | **all** points sorted by distance to the line |
+  | memory | $O(n)$ | $O(n^2)$, or $O(n)$ with the tournament tree |
+  | typical question | best line through a point, collinear points, counts | area, nearest or farthest point from each line, DP over directions |
+
+  If a count or a sum is enough, take the pivot version. If you need the third point by distance, the pivot version does not have it.
+- **Counting by directions.** [Counting Geometry](../counting-geometry/) groups equal directions with hash or sorted keys when the order does not matter.
+- **Hulls and envelopes.** The upper envelope of the dual lines is the lower hull of the points ([Convex Hull](../convex-hull/), [Half-Plane Intersection](../half-plane-intersection/)). The [Convex Hull Trick / Li Chao Tree](../../dp/cht-li-chao/) keeps only the top line at each $x$; the direction sweep keeps the complete order from top to bottom.
+- **Linear programming duality** ([Optimization And Duality](../../advanced/optimization-and-duality/)) is a different idea with the same word: it pairs two optimization problems, not points and lines.
+- **History.** Goodman and Pollack (1980) studied the sequence of orders that this sweep produces, under the name *allowable sequences*, to classify point sets. Chazelle, Guibas and Lee (1985) used duality to find the smallest triangle in $O(n^2)$, by building the arrangement instead of sorting its crossings. Edelsbrunner and Guibas (1989) reduced the memory to $O(n)$ with the topological sweep.
+
+## Check Yourself
+
+1. The worked example has the order 1 2 4 3 0 at the event 2–4, with values −6, 0, 0, 9, 9. What are the largest and the smallest triangle with this base?
+
+<Hint title="Answer">
+Largest: doubled area 9, with point 3 or point 0 (the left end). Smallest: the neighbors of the pair are point 1 (6) and point 3 (9), so 6 ([Smallest And Largest Triangle](#smallest-and-largest-triangle)).
+</Hint>
+
+2. **Find the bug.** A contestant writes the comparator `return c != 0 ? c > 0 : p[e.first].y < p[f.first].y;` and the problem allows collinear points. What can go wrong?
+
+<Hint title="Answer">
+Pairs of one line that share their first point compare as equal, so $(0, 2)$ may come before $(0, 1)$: the two points are not neighbors ([counterexample](#counterexample-collinear-points-in-a-careless-order)). Compare `e < f`.
+</Hint>
+
+3. **Is the search still valid?** Someone swaps the two points first and asks the question afterwards. Is the binary search still correct?
+
+<Hint title="Answer">
+Yes. At the direction of the pair both points have the same key, so the order is sorted before and after the swap ([the theorem](#the-two-points-are-neighbors)). But the positions change: code that uses "`ord[k]` is the first point" must be adapted, and $k$ must be read before the swap.
+</Hint>
+
+4. The points are $(x, x^2)$ for $x = 1, \dots, n$. How many pairs have the direction of slope 7, and do they disturb each other?
+
+<Hint title="Answer">
+The slope of the pair $(x, y)$ is $x + y$, so the pairs are $1$–$6$, $2$–$5$, $3$–$4$ (for $n \ge 6$). They share no point, so their swaps touch different positions and may come in any order ([proof](#the-two-points-are-neighbors)).
+</Hint>
+
+5. (Going Deeper) Points $(1, 2)$ and $(3, 8)$. Where do their dual lines cross, and what does the crossing tell you?
+
+<Hint title="Answer">
+$y = x - 2$ and $y = 3x - 8$ cross at $(3, 1)$. It is the dual of the line $y = 3x - 1$, which passes through both points: slope 3, and $-c = 1$ ([Point-Line Duality](#point-line-duality)).
+</Hint>
+
+6. (Going Deeper) In the DP for convex pentagons, why is no polygon counted five times, once per starting corner?
+
+<Hint title="Answer">
+The steps must appear in the order of angles from $0°$ to $360°$. Only the start at the edge with the smallest angle satisfies this; any other start would have to wrap past $360°$ ([the claim](#sorted-pairs-as-a-dp-order-counting-convex-polygons)).
+</Hint>
+
+7. **Which statement fits this technique?** (a) "$n \le 1500$ points: find the triangle with the smallest area." (b) "$n \le 1500$ points: count right triangles." (c) "$n \le 10^5$ points: find the two farthest points." (d) "$n \le 2000$ points: for each line through two of them, the distance to the nearest other point." (e) "$n \le 10^5$ points: how many pairs have a slope between $A$ and $B$?" (f) "$n \le 2000$ segments: the line through a given point that hits the most."
+
+<Hint title="Answer">
+(a) this page: neighbors. (b) not this page: perpendicular direction keys at each corner ([Counting Geometry](../counting-geometry/)). (c) not this page: hull and rotating calipers ([Convex Hull](../convex-hull/)). (d) this page: neighbors at each event, divided by the length of the base. (e) this page's [slope selection](#slope-selection-the-k-th-slope): two inversion counts. (f) not this page: one [angular sweep](../sweep-line/#angular-sweep-a-line-rotating-around-a-pivot) around the given point.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. Codeforces problems carry their rating; P4479 is placed by its Luogu difficulty label (提高+/省选−), Largest Triangle by its Kattis score (6.2), and the POJ problem by feel. No VNOJ problem that needs this technique was found.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'POJ', name: '3067 - Japan', url: 'http://poj.org/problem?id=3067', verified: true, note: 'count crossings of roads between two coasts of up to 1000 cities each: the order on one side against the order on the other, inversions in 64 bits (Slope Selection, two borders)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Codeforces', name: '593B - Anton and Lines', url: 'https://codeforces.com/problemset/problem/593/B', rating: 1600, verified: true, note: 'do two of 1e5 lines cross strictly inside a vertical strip? compare the orders at both borders (Slope Selection, two borders)' },
+		{ judge: 'Codeforces', name: '1163C2 - Power Transmission (Hard Edition)', url: 'https://codeforces.com/problemset/problem/1163/C2', rating: 1900, verified: true, note: 'n ≤ 1000 with collinear points: one block per line, parallel blocks in one call (Lines Instead Of Pairs)' },
+		{ judge: 'Luogu', name: 'P4479 - [BJWC2018] 第k大斜率 (k-th largest slope, Chinese)', url: 'https://www.luogu.com.cn/problem/P4479', verified: true, note: 'n ≤ 1e5: binary search the slope, count inversions; worked through with a kit (Slope Selection)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: '1019D - Large Triangle', url: 'https://codeforces.com/problemset/problem/1019/D', rating: 2700, verified: true, note: 'the motivating problem, solved in full above' },
+		{ judge: 'Kattis', name: 'Largest Triangle', url: 'https://open.kattis.com/problems/largesttriangle', verified: true, note: 'n ≤ 5000 with duplicates and collinear points, 2 s: the two ends of the order, or hull first (Smallest And Largest Triangle)' },
+		{ judge: 'Codeforces', name: '1284E - New Year and Castle Construction', url: 'https://codeforces.com/problemset/problem/1284/E', rating: 2500, verified: true, note: 'n ≤ 2500: the position of a pair is the number of points on one side; worked through with a kit (Points On Each Side Of Every Line)' },
+		{ judge: 'Codeforces', name: '1388E - Uncle Bogdan and Projections', url: 'https://codeforces.com/problemset/problem/1388/E', rating: 2700, verified: true, note: 'n ≤ 2000 segments: pairs forbid intervals of the projection direction (Point-Line Duality)' },
+		{ judge: 'Codeforces', name: '1146H - Satanic Panic', url: 'https://codeforces.com/problemset/problem/1146/H', rating: 2900, verified: true, note: 'n ≤ 300: count convex pentagons; worked through with a kit (Sorted Pairs As A DP Order)' },
+	]}
+/>
+
+For *Largest Triangle*:
+
+<Hint n={1}>
+Remove duplicates first; with fewer than three different points the answer is 0. The sweep has 12.5 million events at $n = 5000$ and took 1.7 s (points on a parabola) to 2.6 s (random points) here: not safe with a limit of 2 s.
+</Hint>
+
+<Hint n={2}>
+Safer: build the hull. For each corner $i$, move $j$ forward and let $k$ follow while the area grows: $O(h^2)$. Print the doubled area divided by 2 with five decimals.
+</Hint>
+
+For *Uncle Bogdan and Projections*:
+
+<Hint n={1}>
+Projecting along a direction sends $(x, y)$ to $x + ty$ for one number $t$: every endpoint is a line in $t$. For two segments at different heights, the values of $t$ where their projections overlap form one open interval. Sort the ends of these $O(n^2)$ intervals and find the values of $t$ that no interval covers.
+</Hint>
+
+<Hint n={2}>
+The width to minimize is (maximum of $x_r + ty$) − (minimum of $x_l + ty$), an upper envelope minus a lower one, so it is convex in $t$. Find its minimum without the restriction, then look at the nearest allowed $t$ on each side. If all segments have the same height, no $t$ is forbidden and the width is constant.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Direction sweep: contest checklist">
+
+<MemoryHook title="Direction sweep" icon="turn-signal">The line turns; only the two points it touches change places.</MemoryHook>
+
+**Key takeaways:**
+
+- Points sorted by $(x, y)$, pairs sorted by direction; at each event the pair is adjacent and the order is sorted by distance to its line.
+- Given area: binary search. Smallest: the neighbors. Largest: the ends. Points on a side: the position.
+- Collinear points: break ties by $(i, j)$, or reverse whole blocks.
+- Dual view: point $(a, b)$ is the line $y = ax - b$; events are crossings; a count of crossings is a count of inversions.
+
+**Recognition cues:** "triangle of area $S$", "smallest triangle", "each line through two points", "convex polygons on the points", "$k$-th slope", $n \le 2000$.
+
+**Core to know by heart:**
+
+```cpp
+sort(p);  // by (x, y)
+sort(ev); // pairs i < j: cross(p[j] - p[i], ...) > 0, ties by (i, j)
+for (auto [i, j] : ev) {
+    int k = pos[i];              // pos[j] == k + 1
+    // ord is sorted by cross(p[j] - p[i], p[q] - p[i]): ask here
+    swap(ord[k], ord[k + 1]); pos[i] = k + 1; pos[j] = k;
+}
+```
+
+**Before submitting:**
+
+- points sorted by $(x, y)$ ([mistake 1](#common-mistakes));
+- $2S$, not $S$ ([mistake 2](#common-mistakes)); `long long` up to $10^9$ ([mistake 3](#common-mistakes));
+- cross product, not `atan2` ([mistake 4](#common-mistakes)); ties by $(i, j)$ ([mistake 6](#common-mistakes));
+- 8 bytes × $n^2/2$ pairs fit in memory ([numbers](#how-far-it-scales)).
+
+**Limits ↔ complexity:** $n \le 2000$–$3000$ → direction sweep, $O(n^2 \log n)$; $n \le 300$ → DP over pairs, $O(n^3)$; $n \le 10^5$ → one direction at a time, inversions.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) Sample 2 on the board: fix the base, "where can the third point be?" Two parallels.
+2. (10 min) Five points on the board and a ruler that turns: students call out when the order changes. Collect: only parallel to a pair, only neighbors.
+3. (10 min) The proof: Lemma 1 from one cross product, then the theorem.
+4. (15 min) The template line by line; the worked example's table filled in by the class.
+5. (5 min) Bounds: $8C^2$ and $4C^2$.
+
+**Homework:** Codeforces [1019D](https://codeforces.com/problemset/problem/1019/D).
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (10 min) Collinear points: why the order of the ties matters, Lemma 2.
+7. (20 min) The DP for convex pentagons: one starting corner per polygon.
+8. (15 min) Duality: draw four points and their lines; find the same order in both pictures; slope selection as inversions.
+
+**Homework:** Luogu [P4479](https://www.luogu.com.cn/problem/P4479) and Codeforces [1284E](https://codeforces.com/problemset/problem/1284/E); strong students try [1146H](https://codeforces.com/problemset/problem/1146/H).
+
+**Board example:** the five points of the worked example, then the four points of the duality figures.
+
+**Questions to ask:** "Why is the starting order the sorted order?" "Two parallel pairs: does it matter which one swaps first?" "What does the position of a pair count?" "What is the dual of three collinear points?"
+
+**Typical mistakes:** Common Mistakes 1, 2 and 6; students also try to keep the order by re-sorting, which brings back the factor $n$.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- M. de Berg, O. Cheong, M. van Kreveld, M. Overmars, *Computational Geometry: Algorithms and Applications*, 3rd ed., Chapter 8 "Arrangements and Duality" (Course); the [Utrecht course slides](https://ics-websites.science.uu.nl/docs/vakken/ga/2024/slides/slides8.pdf) use the same dual $(p_x, p_y) \leftrightarrow y = p_x x - p_y$.
+- J. E. Goodman, R. Pollack, *On the combinatorial classification of nondegenerate configurations in the plane*, Journal of Combinatorial Theory, Series A 29, 1980, pp. 220–235 (Primary): the sequence of orders.
+- B. Chazelle, L. J. Guibas, D. T. Lee, *The power of geometric duality*, BIT 25, 1985, pp. 76–90 (Primary): the smallest triangle in quadratic time.
+- H. Edelsbrunner, L. J. Guibas, [*Topologically sweeping an arrangement*](https://research-explorer.ista.ac.at/record/4082), Journal of Computer and System Sciences 38, 1989, pp. 165–194 (Primary): $O(n^2)$ time, $O(n)$ space.
+- R. Cole, J. Salowe, W. Steiger, E. Szemerédi, *An optimal-time algorithm for slope selection*, SIAM Journal on Computing 18(4), 1989, pp. 792–810 (Primary).
+- T. K. Dey, [*Improved bounds for planar k-sets and related problems*](https://link.springer.com/doi/10.1007/PL00009354), Discrete & Computational Geometry 19(3), 1998, pp. 373–382 (Primary).
+- C.-Y. Lo, J. Matoušek, W. Steiger, [*Algorithms for ham-sandwich cuts*](https://link.springer.com/doi/10.1007/BF02574017), Discrete & Computational Geometry 11, 1994, pp. 433–452 (Primary).
+
+**Repo anchors:**
+
+- Template: [direction-sweep.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/direction-sweep.cpp) (with `direction-sweep.test.cpp`)
+- Notes: [Large Triangle](../../../practice/ladders/geometry/direction-sweep-duality/largetriangle/), [Satanic Panic](../../../practice/ladders/geometry/direction-sweep-duality/satanicpanic/), [New Year and Castle Construction](../../../practice/ladders/geometry/direction-sweep-duality/castleconstruction/), [k-th Largest Slope](../../../practice/ladders/geometry/direction-sweep-duality/kthslope/), [Direction Sweep And Point-Line Duality Ladder](../../../practice/ladders/geometry/direction-sweep-duality/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Half-Plane Intersection](../half-plane-intersection/) and [Convex Hull Trick / Li Chao Tree](../../dp/cht-li-chao/) for envelopes of lines, [Counting Geometry](../counting-geometry/) for counts by direction, and [CDQ Divide And Conquer](../../data-structures/cdq-divide-and-conquer/) for harder counts of ordered pairs.

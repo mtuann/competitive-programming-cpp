@@ -1,0 +1,779 @@
+---
+title: "Planar Point Location"
+description: "Many points, one drawing of non-crossing segments: which face contains each point? An offline sweep with the active segments in an ordered set finds the segment directly below, half-edges give the faces, and the order by (x, y) makes vertical segments and ties exact. Going Deeper: online queries with a persistent treap, slabs, trapezoidal maps, and the dual graph."
+level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 55
+fullMinutes: 120
+prerequisites:
+  - topics/geometry/vector-orientation
+  - topics/geometry/polygon-area-point-location
+  - topics/geometry/sweep-line
+  - topics/data-structures/heaps-and-ordered-sets
+related:
+  - topics/graphs/planar-graphs
+  - topics/geometry/segment-intersection
+  - topics/geometry/triangulation-voronoi
+  - topics/data-structures/persistent-data-structures
+  - topics/data-structures/persistent-treap
+  - topics/data-structures/kruskal-reconstruction-tree
+  - topics/data-structures/k-d-tree
+templates:
+  - templates/geometry/planar-point-location.cpp
+  - templates/geometry/persistent-point-location.cpp
+review:
+  status: reviewed
+  date: "2027-01-01"
+  notes: "New page (Level 4, pageType technique). Core: offline vertical ray shooting with a set ordered low to high, everything ordered by (x, y) (justified by a shear), faces by half-edges, nesting of components by the edge directly below. Motivating problem UVa 12310 (statement PDF read); its sample contradicts the sentence 'the vertices will be connected', so the solution handles several components. Going Deeper: ordered partitions (POJ 2318, 2398), closed regions (Timus 1848), ray shooting chain (UVa 833), dual bottleneck (Luogu P4073), Roads (Codeforces 1402B), slabs, persistent treap with a tested template, trapezoidal map and Kirkpatrick in words. Figure plan: overview, step figures 8, counterexample, walks, slabs, trapezoids, Roads; one visualizer (PointLocationViz, geometry engine, code from the template). Kits: 7 problems, 44 edge cases. Injected bugs are on the page with the case that caught them; what was not caught is stated. All numbers asserted in figures.test.ts or measured."
+---
+
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import PlanarFigure from '~/components/viz/planar-graphs/PlanarFigure.svelte';
+import PointLocationViz from '~/components/viz/planar-point-location/PointLocationViz.svelte';
+import { sweepDemo, workedSteps, overview, walksFigure, crossFigure, slabFigure, trapFigure, roadsFigure } from '~/components/viz/planar-point-location/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+import BugBadge from '~/components/visual/bug-zoo/BugBadge.astro';
+import MemoryHook from '~/components/visual/memory-hook/MemoryHook.astro';
+import WillItPass from '~/components/visual/speedometer/WillItPass.astro';
+
+export const W = workedSteps();
+
+*Core route (55 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (120 min):* the whole page.
+
+**Planar point location** is this question: segments that do not cross cut the plane into regions, called faces; which face contains a given point? For one point, look at every segment. For $10^5$ points, sweep a vertical line over the plane,
+keep the segments that it cuts ordered from low to high, and look up the segment **directly below** each point. The face above that segment is the answer.
+
+## At A Glance
+
+- **Use when:** "roads meet only at junctions; in which region is each of $q$ points", "which segment is hit first when you go straight down", "which polygon of this map contains each point", "in which region does this separate component float".
+- **Do not use when:**
+  - there is one polygon and few queries: test each point in $O(n)$ ([Polygon Area And Point Location](../polygon-area-point-location/));
+  - the regions have a fixed order, for example walls from the floor to the ceiling of a box: [one binary search](#ordered-partitions-a-binary-search-is-enough) is enough;
+  - the segments cross: first cut them at the crossings ([Sweep Line](../sweep-line/#reporting-all-intersections-bentleyottmann));
+  - the question is "the nearest of $n$ points": a [k-d Tree](../../data-structures/k-d-tree/) is simpler than a map of regions.
+- **Key idea:** segments that do not cross never change their order from low to high while the sweep line cuts both. So an ordered set of segments stays valid, and one binary search in it finds the segment directly below a point.
+- **Complexity:** $O((m + q) \log (m + q))$ time and $O(n + m + q)$ memory for $n$ vertices, $m$ edges and $q$ queries, offline. Online: expected $O(m \log m)$ to build and $O(\log m)$ per query with a [persistent treap](#online-queries-a-persistent-treap).
+- **Template:** [planar-point-location.cpp](#the-template): `segments_below(segs, q)` and `Subdivision(p, edges)` with `.faces`, `.left`, `.area2`, `.locate(q)`; [persistent-point-location.cpp](#online-queries-a-persistent-treap): `PointLocator(segs).below(q)`.
+  - **Convention:** vertices $1..n$, edges $0..m-1$ in input order, face 0 is the outer face; integer coordinates up to $10^9$ in absolute value; a point on the drawing gets $-1$.
+- **Main trap:** sorting the events by $x$ alone. Use $(x, y)$, and at one point first remove, then insert, then query ([Common Mistakes](#common-mistakes) 1 and 2).
+- **After this page you can:**
+  1. find the segment directly below each of $q$ points with one sweep;
+  2. prove that the order in the set stays valid, also with vertical segments and shared ends;
+  3. build the faces from half-edges and place separate components into the right face;
+  4. make queries with decimals exact;
+  5. (Going Deeper) answer online, and use the faces as vertices of a dual graph.
+
+## Before You Start
+
+- **Orientation** ([Vector And Orientation](../vector-orientation/)): $\operatorname{cross}(a, b, c) = (b - a) \times (c - a)$ is positive when $c$ is to the left of $a \to b$. If $a$ is to the left of $b$, "left" means "above".
+- **Shoelace formula** ([Polygon Area And Point Location](../polygon-area-point-location/)): the signed area of a closed walk is positive when it goes counter-clockwise.
+- **Sweep line** ([Sweep Line](../sweep-line/)): events in sorted order, and a set of active objects between two events.
+- **Ordered set** ([Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)): `upper_bound`, `prev`, erasing through a stored iterator, and a comparator.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Is the point $(4, 3)$ above or below the segment from $(0, 0)$ to $(8, 4)$?
+2. A closed walk has signed area $-6$. In which direction does it go?
+3. In a set with the keys 2, 5, 9, what is `*prev(s.upper_bound(5))`?
+
+<Hint title="Answers">
+1. Above: $\operatorname{cross} = 8 \cdot 3 - 4 \cdot 4 = 8 > 0$. See [Vector And Orientation](../vector-orientation/).
+2. Clockwise. See [Polygon Area And Point Location](../polygon-area-point-location/).
+3. 5: `upper_bound(5)` points to 9, the first key greater than 5. See [Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/).
+</Hint>
+
+**Key terms**
+
+- **planar subdivision:** the plane cut by points (vertices) and straight edges that meet only at vertices.
+- **face:** one connected piece of the plane after the edges are removed. Exactly one face is unbounded: the **outer face**.
+- **active segment:** a segment that the sweep line cuts at this moment.
+- **vertical ray shooting:** from a point, go straight down until the first segment.
+- **half-edge:** one of the two directions of an edge. Each half-edge has one face on its left.
+- **walk:** the closed sequence of half-edges that you get when you follow the border of a face.
+
+## Motivating Problem: Point Location
+
+> A planar subdivision has $n$ vertices and $m$ straight edges that meet only at vertices. Every vertex has at least two edges, and the two sides of every edge belong to different faces. There are $p$ labels, numbered $1..p$: each is a point strictly inside a face, at most one per face (the outer face may have one too). For each of $q$ query points print the label in its face, or `0` if the face has no label.
+> Limits: at most 10 test cases, $n \le 10^4$, $m \le 3 \cdot 10^4$, $p \le 2 \cdot 10^4$, $q \le 10^5$; vertices are integers with absolute value at most $10^6$; labels and queries are real numbers, at least $10^{-4}$ away from the border of their face. The input ends with four zeros. Time limit 2 s.
+
+This is UVa [12310 - Point Location](https://onlinejudge.org/external/123/12310.pdf).
+
+The official sample has 14 vertices and 16 edges: a rectangle from $(0, 0)$ to $(60, 50)$; in it a triangle $(10, 10), (30, 10), (20, 40)$, a small rectangle from $(30, 0)$ to $(40, 20)$ that touches the triangle in $(30, 10)$, and a second triangle $(30, 40), (50, 40), (50, 30)$.
+
+| Labels 1 to 5 | Queries | Output |
+| --- | --- | --- |
+| `20 20`<br />`10 20`<br />`35 10`<br />`45 39`<br />`1 60` | `28 11`<br />`29 14`<br />`34 7`<br />`40 38`<br />`70 1` | `1`<br />`2`<br />`3`<br />`4`<br />`5` |
+
+By hand: $(28, 11)$ is inside the first triangle, like $(20, 20)$: label 1. $(29, 14)$ is inside the big rectangle but to the right of the triangle, like $(10, 20)$: label 2. $(70, 1)$ is outside everything, like $(1, 60)$: label 5.
+
+**Read the sample, not only the text.** The statement says that the vertices are connected, but the second triangle touches nothing. So a solution must accept several components.
+
+## From Brute Force To The Idea
+
+### Brute Force
+
+Take one point and go straight down. The first edge that you hit has your face on its upper side. To find it, look at all $m$ edges: keep those whose $x$-range contains the point and that are below it, and take the highest. With $p + q = 1.2 \cdot 10^5$ points and $m = 3 \cdot 10^4$ edges that is $3.6 \cdot 10^9$ steps per test case: too slow.
+
+<PlanarFigure frame={overview('en')} lang="en" />
+
+What to notice: each ray stops at one edge, and everything between the point and that edge is the same face. `q3` and `q4` stop at different edges, but both edges have face 2 above them. `q5` hits nothing: it is in the outer face.
+
+### The Order From Low To High
+
+Move a vertical line from left to right. At every moment it cuts some edges, and we can list them from low to high. Two edges that do not cross can never exchange their places in this list while the line cuts both. So the list changes only at vertices: an edge enters at its left end and leaves at its right end.
+
+That is an ordered set with insertions and erasures. When the line reaches a query point, one binary search finds the last edge that is not above the point.
+
+### From Edges To Faces
+
+We still need the number of the face above each edge. Split every edge into two half-edges and follow the border of each face once, with the face on the left. Each half-edge then knows its face. This costs one sort around every vertex.
+
+One case is left: a component that floats inside a face, like the second triangle of the sample. Its outside walk belongs to the face around it. Which face is that? This is again a point location question: take the leftmost vertex of the component and look at the edge directly below it.
+
+### How Far It Scales
+
+- **Sweep:** $2m + q$ events to sort, and one set operation per event: $O((m + q) \log (m + q))$.
+- **Faces:** sorting the half-edges around the vertices costs $O(m \log m)$, the walks $O(m)$, the components one more sweep.
+- **Number size:** for $|x|, |y| \le C$ a cross product is at most $8C^2$ in absolute value (two products of at most $(2C)^2$ each). At $C = 10^9$ that is $8 \cdot 10^{18}$ and fits `long long`, whose limit is $9.22 \cdot 10^{18}$.
+- **Recursion:** none.
+
+| $m = q$ | every edge for every point ($m q$) | 1 s? | sweep ($3m \log_2 3m$) | 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 10⁶ | yes | 3.5·10⁴ | yes |
+| 10⁴ | 10⁸ | yes | 4.5·10⁵ | yes |
+| 10⁵ | 10¹⁰ | no | 5.5·10⁶ | yes |
+| 10⁶ | 10¹² | no | 6.5·10⁷ | depends |
+
+<WillItPass rows={[{ ops: 3.6e10, label: 'every edge for every point' }, { ops: 3.1e7, label: 'sweep' }]} caption="10 cases, m = 3·10⁴, p + q = 1.2·10⁵ · 2 s" />
+
+Measured on a distorted grid with $m = 99\,904$ edges: the faces take 0.06 s and $10^5$ queries 0.05 s, input not counted. Looking at every edge takes 0.19 s for only 2000 of these queries, so about 9 s for all of them. At $m = q = 10^6$ the sweep takes 0.35 s on a grid and 1.7 s when all segments are long and active together: then the set is large, and every step of a search is a cache miss.
+
+## Worked Example, Step By Step
+
+Eight vertices: 1 $(-7, -3)$, 2 $(0, -6)$, 3 $(7, -2)$, 4 $(6, 6)$, 5 $(-6, 5)$, 6 $(-3, 1)$, 7 $(2, 0)$, 8 $(2, 4)$. Nine edges: a = 1–2, b = 2–3, c = 3–4, d = 4–5, e = 5–1, f = 1–3, g = 6–7, h = 7–8, i = 8–6. Queries: `q1` $(0, -4)$, `q2` $(0, 2)$, `q3` $(4, 2)$, `q4` $(1, 5)$, `q5` $(8, 3)$.
+
+The drawing has $V = 8$, $E = 9$, $C = 2$ components, and 4 faces: face 1 below f, face 3 inside the triangle, face 2 between the triangle and the pentagon, and the outer face 0. These are the numbers that the template gives.
+
+### Insert: Three Edges From One Vertex
+
+<GeometryFrame demo={sweepDemo} step={W.start} lang="en" />
+
+What to notice: a, e and f all start at vertex 1. Their heights there are equal, so the **slopes** decide: a goes down, f goes up a little, e is steep. The order is a, f, e.
+
+### One Edge Leaves, The Next One Enters
+
+<GeometryFrame demo={sweepDemo} step={W.swap} lang="en" />
+
+What to notice: at vertex 5 edge e is removed first and then d is inserted. Edge d takes the place of e at the top of the list: a, f, d.
+
+### A New Component Enters In The Middle
+
+<GeometryFrame demo={sweepDemo} step={W.triangle} lang="en" />
+
+What to notice: vertex 6 is between f and d, so g and i enter between them. The edge directly below the leftmost vertex of the triangle is f. That is exactly the information that says "the triangle floats in the face above f".
+
+### Query: The Edge Below
+
+<GeometryFrame demo={sweepDemo} step={W.q1} lang="en" />
+
+What to notice: the point `q1` is above b ($\operatorname{cross} = 14 > 0$) and below f ($\operatorname{cross} = -21 < 0$). Once one edge of the list is above the point, all later ones are too. That is why binary search works. Edge a has already been replaced by b.
+
+### Query: Above The Triangle
+
+<GeometryFrame demo={sweepDemo} step={W.q4} lang="en" />
+
+What to notice: the edge directly below `q4` is i, an edge of the triangle. The face above i is face 2, the one around the triangle, not the inside. Without the nesting step, the walk around the triangle would be treated as the outer face, and the answer would be wrong.
+
+### A Vertical Edge
+
+<GeometryFrame demo={sweepDemo} step={W.vertical} lang="en" />
+
+What to notice: edge h is vertical, and no special code runs. Its smaller end in $(x, y)$ order is vertex 7, so it enters there, takes the place of g, and leaves at vertex 8. "Above h" means "to the left of h".
+
+### Query: The Triangle Is Gone
+
+<GeometryFrame demo={sweepDemo} step={W.q3} lang="en" />
+
+What to notice: `q3` has the same face as `q4` but another edge below it: f. Both half-edges lie on the border of face 2.
+
+### Query: Nothing Below
+
+<GeometryFrame demo={sweepDemo} step={W.q5} lang="en" />
+
+What to notice: all edges have ended, the set is empty, and the answer is the outer face.
+
+## Guided Exercise
+
+The player runs the event loop of the template on your drawing. Edges are named a, b, c, … in input order.
+
+<PointLocationViz client:visible lang="en" />
+
+1. Keep the drawing and ask `2 0, 2 2, 2 4, 2 5`. Three of these points are on the drawing: how does the sweep notice each one? What is directly below the fourth?
+2. Ask `-7 -5, -7 3, 7 1, 7 -5`. Which of them have an edge below them? Why are all four still in the outer face?
+3. Add the edge `1-6`. How many faces are there now, and how many walks?
+4. Add `1-6` and `4-8`, and ask `0 5, 4 2`. Are the two points still in the same face?
+5. Enter the points `0 0, 4 0, 4 4, 0 4`, the edges `1-2 2-3 3-4 4-1` and the queries `2 2, 2 -1, 2 5`. In which order do the edges enter and leave?
+
+<Hint title="Check 1">
+$(2, 0)$ and $(2, 2)$ are on the active edge h: the cross product is 0. At $(2, 4)$ the edges h and i have just been removed, so no active edge contains the point; the code sees that the last removed edge ended exactly there. Below $(2, 5)$ is edge f: vertex 8 at $(2, 4)$ comes earlier in $(x, y)$ order, and its edges are gone. The face is 2, as it should be.
+</Hint>
+
+<Hint title="Check 2">
+Only $(-7, 3)$: edge e starts at $(-7, -3)$, goes up steeply, and lies below and to the right of the point. The face above e is the outer face. The other three have nothing below them.
+</Hint>
+
+<Hint title="Check 3">
+Still 4 faces, but 4 walks instead of 5. The new edge joins the two components and closes no cycle, so the outside walk of the triangle and the border of face 2 become one walk.
+</Hint>
+
+<Hint title="Check 4">
+No. Now there are 5 faces: the path 1–6–8–4 (with the edge 6–8) cuts face 2 into a part above and a part below.
+</Hint>
+
+<Hint title="Check 5">
+At $(0, 0)$: a and d enter. At $(0, 4)$: d leaves, c enters. At $(4, 0)$: a leaves, b enters. At $(4, 4)$: b and c leave. The vertical edges d and b are in the set while the sweep is on their line. The answers are the inside, the outer face, the outer face.
+</Hint>
+
+## Why It Works
+
+### One Order For Everything
+
+Write $p < q$ for points when $x_p < x_q$, or $x_p = x_q$ and $y_p < y_q$. Every segment goes from its smaller end $a$ to its larger end $b$.
+
+Why may we treat $(x, y)$ like a single coordinate? Replace every point $(x, y)$ by $(x + \varepsilon y, y)$ with a very small $\varepsilon > 0$. This map is linear and invertible and keeps orientation: the sign of every cross product stays the same, and so do "on the segment" and "in the same face". There are finitely many points in the input, so for small enough $\varepsilon$ the new $x$-coordinates of different points are all different and sorted exactly as the pairs $(x, y)$. In the new picture no segment is vertical and no two events are at the same $x$, except at the same point. We never compute $\varepsilon$: the code compares pairs, and the cross products do not depend on it.
+
+From here on, "above", "below" and "sweep line" mean the new picture.
+
+### Invariant Of The Set
+
+**Claim.** After all events at a point $p$ the set contains exactly the segments with $a \le p < b$, and it is ordered from low to high just to the right of $p$.
+
+*Proof.* The first half is clear: a segment enters at $a$ and leaves at $b$.
+
+For the order, take two active segments $s$ and $t$. Both cover an interval $(x', x' + \delta)$ just to the right of the sweep line. On every interval that both cover, the height of $t$ minus the height of $s$ is a linear function. It is never 0 inside the interval, because the two segments meet only at ends. So it keeps one sign: one of the two is above the other for as long as both are active.
+
+*The comparator finds this sign.* Let $t$ be the one that starts later (or at the same point), at $a_t$. Then $s$ is active at $a_t$. If $\operatorname{cross}(a_s, b_s, a_t) \ne 0$, its sign says whether $t$ starts above or below $s$. If it is 0, then $t$ starts on $s$, and the other end $b_t$ says on which side $t$ leaves. The second value cannot be 0, because then $s$ and $t$ would overlap.
+
+So the comparator is the order of real heights just to the right of the sweep line: it is a strict order, and it gives the same answer for a pair at any time at which both are active. That is what `std::set` needs. ∎
+
+Removing before inserting at the same point is part of this proof. If a segment that ends at $p$ and one that starts at $p$ were in the set together, they would have no common interval, and "above" would have no meaning for them. Two segments that end at $p$ can even put a third one into a cycle: $s_1$ below $s_2$, $s_2$ below $t$, $t$ below $s_1$.
+
+### The Query
+
+**Claim.** If $q$ is not on the drawing, the last segment $e$ of the set with $\operatorname{cross}(a_e, b_e, q) > 0$ is the first segment hit by the ray straight down from $q$, and $q$ lies in the face above $e$.
+
+*Proof.* All active segments cover the $x$ of $q$. They are ordered by height there, so those below $q$ form a prefix of the set, and the last one of the prefix is the highest below $q$. No segment meets the ray between $q$ and $e$. So the points of the ray between $q$ and $e$ are in the same face as $q$, and the last ones before $e$ are on the upper side of $e$. If the prefix is empty, the ray goes to infinity without meeting anything: outer face. ∎
+
+If $q$ is on the drawing, it lies on an active segment (then the last segment of the prefix $\operatorname{cross} \ge 0$ gives 0), or it is the larger end of a segment that was just removed. The template checks both.
+
+### The Faces
+
+After arriving at a vertex along a half-edge, leave along the next edge in **clockwise** order, counted from the edge you came on. No edge lies between the two, so the face on your left stays the same. Each half-edge has one successor and one predecessor, so the half-edges form closed walks, and each walk has one face on its left.
+
+*Sketch.* In one connected component, the border of each face is connected, so each face has exactly one walk. A bounded face is walked counter-clockwise: positive area. The outside of the component is walked clockwise: negative area, or 0 if the component is a tree. Now draw all components together. A face of the whole drawing is a bounded face of one component (or the whole plane), minus the components that float in it. So it has at most one walk with positive area, plus the outside walk of each component directly inside it. [Planar Graphs](../../graphs/planar-graphs/#faces-from-coordinates) has more on walks and Euler's formula.
+
+### Nesting
+
+**Claim.** Let $v$ be the smallest vertex of a component, and $e$ the segment strictly below $v$. The outside walk of the component belongs to the face above $e$; if there is no such segment, to the outer face.
+
+*Proof.* Every point of the component is at least $v$ in $(x, y)$ order, and every point of the ray below $v$ is smaller than $v$. So the ray never meets the component itself, and it runs outside of it. Going down from there, the first segment is $e$. So the region just outside the component at $v$ is the face above $e$. ∎
+
+The face above $e$ may itself belong to an outside walk, the one of the component of $e$. Segment $e$ is active at $v$ and does not start there, so the smallest vertex of its component is smaller than $v$. Hence if we go through the components sorted by their smallest vertex, the walk that we need is always finished.
+
+### Counterexample: Segments That Cross
+
+<PlanarFigure frame={crossFigure('en')} lang="en" />
+
+What to notice: at the left side s is below t, and the set keeps that order. They cross, and at `q` the heights are $5.25$ for s and $2.25$ for t. The search asks s first, sees that it is above `q`, and concludes that everything after it is above too. It returns "nothing below", but t is directly below. The whole method rests on "no two segments cross". Crossings must become vertices first.
+
+## Implementation
+
+| Function | Cost | Precondition |
+| --- | --- | --- |
+| `segments_below(segs, q)` | $O((m + q) \log (m + q))$ | no two segments cross or overlap; they may touch; no segment of length 0 |
+| `Subdivision(p, edges)` | $O(n + m \log m)$ | edges meet only at vertices; no repeated edge; several components and isolated vertices are fine |
+| `.locate(q)` | $O((m + q) \log (m + q))$ | none: a point on the drawing gets $-1$ |
+
+### The Template
+
+<CodeFromFile path="templates/geometry/planar-point-location.cpp" mark="48-62,65,73,80-90,108,114-119,134-145,152" />
+
+- **Lines 48–62 (`LowToHigh`):** the order of two segments, and two more comparisons between a segment and a point. `is_transparent` allows the set to be searched with a point.
+- **Line 65 and 73 (events):** the tuple order is point, then REMOVE, INSERT, QUERY. There is no comparator for events.
+- **Lines 80–90 (one event):** erase through the stored iterator; insert and store the iterator; or search. `upper_bound(p)` is the first segment above the point, and the one before it is on or below it. The last line finds points that are only right ends.
+- **Line 108 (direction):** half-edge $2i$ goes from the smaller to the larger end, so the face on its left is the face **above** edge $i$.
+- **Lines 114–119 (around a vertex):** even half-edges leave to larger points and come first; inside each group a cross product decides. The successor of a half-edge is the one just before its twin in this order.
+- **Lines 134–145 (nesting):** one outside walk per component, sorted by the smallest vertex, one sweep with `strict = true`.
+- **Line 152:** the face above the segment below.
+
+**The sum of the area is in `__int128`.** The area of a face is small enough for `long long`, but the partial sums along a long spiral are not.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/geometry/planar-point-location/pointlocation.cpp" mark="25-26,37,130-134" />
+
+**Queries with decimals.** Multiply **all** coordinates by $10^5$ and round. This moves a point by less than $10^{-5}$, and every label and query is at least $10^{-4}$ away from the border, so no point changes its face. After that everything is an integer, up to $10^{11}$, and the cross products go up to $8 \cdot 10^{22}$: too big for `long long`, fine for `__int128`.
+
+**Would `double` be enough?** In this problem yes, but only because of two promises of the statement. Keep the original coordinates, without scaling:
+
+- *Two edges.* The vertices are integers up to $10^6$, so every product is an integer of at most $4 \cdot 10^{12} < 2^{53}$: the comparator is exact.
+- *A query $q$ and an active edge.* The edge is not vertical, because then $q$ would be on it. Its cross product is $\Delta x \cdot h$, where $\Delta x$ is the width of the edge and $h$ is the vertical distance from $q$ to it, at least $10^{-4}$. The rounding errors change $h$ by less than $10^{-8}$, and reading the decimals moves $q$ by less than $10^{-9}$. So the sign is right, and no test can break it.
+
+For integer points without such a gap it is wrong. Take the segment from $(0, 0)$ to $(10^9, 10^9 - 1)$ and $q = (10^9 - 1, 10^9 - 2)$: the cross product is $-1$, but both products round to the same `double`, and the result is 0, "on the segment". The integer version needs no such proof, and it is fast enough: at most 0.94 s on the max tests, with 10 full cases each.
+
+**Labels.** Locate labels and queries in one call. `label[face]` is filled by the labels and read by the queries.
+
+## Common Mistakes
+
+1. **Events sorted by $x$ alone.** <BugBadge bug="tie" /> At equal $x$ the removals, insertions and queries of different points mix.
+
+   ```cpp
+   return a.x < b.x || (a.x == b.x && a.type < b.type);   // y is missing
+   ```
+
+   Tiny test: the sample fails; all 7 edge cases of the kit do.
+
+2. **Insert before remove at one point.** Two segments that end at $p$ and one that starts there are in the set together. The comparator can then contain a cycle, and the set breaks.
+
+   ```cpp
+   enum { INSERT, REMOVE, QUERY };   // wrong order
+   ```
+
+   Tiny test: kit edge case 1, the sample. It can also crash.
+
+3. **No second test at a shared left end.** Two segments from one vertex have cross product 0, and the comparator says "equal": the set refuses the second segment.
+
+   ```cpp
+   return cross(e.a, e.b, f.a) > 0;   // and nothing for == 0
+   ```
+
+   Tiny test: any vertex with two edges to the right, for example the left corner of a square with a diagonal.
+
+4. **The heights of the left ends are compared.** The left ends have different $x$. A long rising segment can start low and be high above a segment that starts later.
+
+   ```cpp
+   return e.a.y < f.a.y;
+   ```
+
+   Tiny test: kit edge case 4, a small triangle below the long slanted side of a big one. As written, the line also loses every shared left end, like mistake 3.
+
+5. **Floating components are ignored.** The outside walk of every component gets face 0. The sample **passes**, because its queries are never just above the floating triangle.
+
+   Tiny test: kit edge case 2, a square in a square with a query directly above the inner one.
+
+6. **Components in input order.** The face below is asked for before it is known.
+
+   Tiny test: kit edge case 3, two squares one above the other in a big square, where the upper one comes first in the input. Random small tests did not find this bug.
+
+7. **The wrong neighbor around a vertex.** With counter-clockwise instead of clockwise the walks jump over edges, and the areas have no meaning.
+
+   ```cpp
+   nxt[twin] = out[v][(k + 1) % d];   // should be k - 1
+   ```
+
+   Tiny test: the sample. Two edges per vertex are not enough to see it: with $d = 2$ both choices are the same.
+
+8. **Decimals cut off, or `long long` after scaling.** <BugBadge bug="overflow" /> With a factor 1000 a query moves onto the edge; with factor $10^5$ and `long long` the products overflow.
+
+   Tiny test: kit edge case 4 (queries $0.0001$ away from an edge) and edge case 7 (corners of the box, and a query 600 above its lower side).
+
+**Not a mistake here:** the place of QUERY among the events of one point. It matters only for queries that are vertices of the drawing, and this problem has none. In the template it matters, so keep the order remove, insert, query.
+
+## Generate Tests And Compare
+
+The workflow (kit layout, generator modes, `stress.sh`, shrinking) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to drawings in the plane.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Point Location (UVa 12310, motivating) | cut the plane into vertical strips, join open gaps with a DSU | 7 |
+| 平面图 (Luogu P4073) | cells of vertical strips, then a search for the smallest possible bound | 8 |
+| Roads (Codeforces 1402B) | try every pair of ends; a checker tests any valid answer | 7 |
+| Fly Hunt (Timus 1848) | every fly against every polygon | 6 |
+| Water Falls (UVa 833) | follow every drop, look at all segments | 5 |
+| TOYS, Toy Storage (POJ 2318, 2398) | count the walls to the left / compare toys in pairs | 5 and 6 |
+
+**How to generate a drawing.** Random segments cross almost always. Take random points, build some triangulation of them, and delete edges. For a problem that wants different faces on both sides of every edge, delete an edge only if that stays true. Put several such drawings into boxes, and put a box into a face of another drawing: this gives nested components.
+
+<CodeFromFile path="solutions/geometry/planar-point-location/pointlocation.gen.cpp" mark="9-17" />
+
+The marked lines are the edge list. The max shapes are a distorted grid with diagonals, a zigzag of long edges that are all active at the same time, and 2500 squares, each inside the one before.
+
+<CodeFromFile path="solutions/geometry/planar-point-location/pointlocation.brute.cpp" />
+
+The brute force uses neither half-edges nor a sweep: it cuts the plane at every vertex and joins neighboring cells where no edge separates them.
+
+Run it: `bash ../../../scripts/stress.sh pointlocation 500` in `solutions/geometry/planar-point-location` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/geometry/planar-point-location.cpp templates/geometry/planar-point-location.test.cpp solutions/geometry/planar-point-location --max 3` from the repo root.
+
+**What the kit caught.** Bugs injected on purpose into the solution: mistake 1 (all 7 edge cases), mistake 2 (case 1), mistake 3 (all), mistake 4 (all; only case 4 when the shared ends are repaired), mistake 5 (cases 2, 3, 4), mistake 6 (case 3 only), mistake 7 (cases 1, 5, 6), factor 1000 (cases 4, 5, 7), `long long` (case 7). `double` for the cross products passes all tests, and it must: see the proof [above](#full-solution-of-the-motivating-problem).
+
+**When a test fails,** print $V - E + F$ and $C + 1$ first. If they differ, the faces are wrong: look at the order around the vertices. If they agree, print the set after every event of a small case and compare it with the picture.
+
+**Edge-case checklist for point location:**
+
+- vertical edges; a query with the same $x$ as a vertex, above it and below it;
+- several edges that start or end at one vertex;
+- a query on an edge, on a vertex, on a vertex where all edges end;
+- a query left and right of everything, and above everything;
+- two components, a component in a component, two components above each other in one face;
+- an edge with the same face on both sides, a tree (one face);
+- the largest coordinates, and decimals close to an edge.
+
+The kits of this page together cover every item.
+
+## Going Deeper
+
+This layer starts with an easier task (ordered walls), then uses the same sweep for closed regions, falling water, and for building roads. It then turns faces into a graph, and ends with online queries: slabs, a persistent treap with a tested template, and two classic structures in words.
+
+## Variants
+
+### Ordered Partitions: A Binary Search Is Enough
+
+POJ [2318 TOYS](http://poj.org/problem?id=2318): a box is divided by $n \le 5000$ walls from the top side to the bottom side. They do not cross and are given from left to right. For each of $m \le 5000$ toys, find its bin.
+
+"The toy is to the right of wall $i$" is true for a prefix of the walls, because the walls never change their order. So binary search for the length of the prefix, with one cross product per step. No events, no set.
+
+<CodeFromFile path="solutions/geometry/planar-point-location/toys.cpp" mark="28-36" />
+
+In POJ [2398 Toy Storage](http://poj.org/problem?id=2398) the walls are not sorted. Sort them by their upper ends: they do not cross, so the lower ends are then sorted too.
+
+**Pitfall:** the sign. The upper left corner has the **larger** $y$ in these two problems. Fix a direction (here from the lower to the upper end), and check the sign by hand with one toy.
+
+**Cost.** $O((n + m) \log n)$ per box.
+
+### Closed Regions: The Border Counts
+
+Timus [1848 Fly Hunt](https://acm.timus.ru/problem.aspx?space=1&num=1848&locale=en): simple polygons without common points, counter-clockwise, $10^5$ vertices in total, and $10^5$ flies. How many flies are inside or on the border of each polygon?
+
+The polygons have no common points, so no face tracing is needed. Give every edge its owner and one bit: is the interior above it? For a counter-clockwise polygon that is true exactly for the edges given from the smaller to the larger end. For each fly:
+
+- it is on a vertex or an edge: it counts for the owner;
+- otherwise look at the edge directly below: it counts for the owner if the interior is above that edge.
+
+Here the queries **are** on the drawing, so the order remove, insert, query matters, and so does the check for a point where edges only end (the rightmost vertex of a polygon).
+
+<CodeFromFile path="solutions/geometry/planar-point-location/flyhunt.cpp" mark="64-65,80-84" />
+
+**Cost.** $O((n + v) \log (n + v))$ for $v$ vertices; at most 0.41 s on the kit's max tests.
+
+### Ray Shooting: Where Does The Water Fall
+
+UVa [833 Water Falls](https://onlinejudge.org/external/8/833.pdf): slanted segments in the air. Water from a source falls straight down; on a segment it runs to the lower end and falls again. At which $x$ does it reach the ground?
+
+Ask "which segment is directly below" once for every source, and once for the lower end of every segment. That end lies on its own segment, so search **strictly** below (`lower_bound` instead of `upper_bound`). The answers form a forest: segment $i$ points to the segment below its lower end. Water always goes down, so if we handle the segments by increasing height of their lower ends, the next one is always finished.
+
+**Cost.** $O((NP + NS) \log (NP + NS))$ per case for $NP$ segments and $NS$ sources.
+
+### The Dual Graph: Smallest Largest Wall
+
+Luogu [P4073 平面图](https://www.luogu.com.cn/problem/P4073): a connected drawing with $n, m \le 10^5$, and a weight on every edge. For each of $q \le 10^5$ pairs of points $(A, B)$: draw a curve from $A$ to $B$ that never enters the outer face and passes through no vertex. Make the largest weight that it crosses as small as possible.
+
+1. Find the faces and the face of every $A$ and $B$. The query coordinates are multiples of $0.5$: double everything.
+2. Build the **dual graph**: one vertex per bounded face, and for every edge of the drawing one dual edge between the faces on its two sides. Skip edges next to the outer face.
+3. The answer is the minimum bottleneck between two vertices of the dual graph: the largest weight on the path in a [Minimum Spanning Tree](../../graphs/mst/).
+
+For step 3 run Kruskal with a DSU that uses union by size and **no path compression**, and store on each link the weight at which it was made. Links higher up are made later, so their weights are not smaller. To answer a query, climb from the two vertices, always along the smaller weight, until they meet. The last weight used is the answer. The depth is $O(\log F)$. This is a light version of the [Kruskal Reconstruction Tree](../../data-structures/kruskal-reconstruction-tree/).
+
+In the sample four unit squares meet in $(2, 2)$, and the inner edges have weights 1, 2, 3, 4:
+
+| Kruskal step | Joins | Groups of squares |
+| --- | --- | --- |
+| weight 1 | lower left, lower right | (lower left, lower right), (upper left), (upper right) |
+| weight 2 | lower right, upper right | (lower left, lower right, upper right), (upper left) |
+| weight 3 | lower left, upper left | all four |
+
+From lower left to upper right: 2. From upper left to lower right: 3. The third query starts in the outer face: $-1$.
+
+<CodeFromFile path="solutions/geometry/planar-point-location/planegraph.cpp" mark="125-147,168-178" />
+
+**Cost.** $O((n + m + q) \log (n + m + q))$; at most 0.58 s on the kit's max tests.
+
+**Pitfall:** two bounded faces can be separated although both are bounded: two triangles that share only a vertex. The curve may not pass through the vertex, and the way around is the outer face: $-1$ (kit edge case 4).
+
+### Roads: Join The Segments Without Crossing
+
+Codeforces [1402B - Roads](https://codeforces.com/problemset/problem/1402/B): $N \le 10^5$ segments without common points. Add $N - 1$ segments between their ends, so that everything is connected and two segments meet only at ends.
+
+Sweep as before. Between two neighbors in the set there is an empty region. For each region, remember `last`: the latest end point seen on its border. When a new segment starts at $p$, it starts inside one region: join $p$ with the `last` of that region.
+
+<PlanarFigure frame={roadsFigure('en')} lang="en" />
+
+What to notice: the dashed roads are numbered in the order in which the sweep makes them. Each goes back to the last point of the region in which a new segment starts. Road 4 starts at $(5, 1)$ and goes back to the right end of e, the segment from $(2, 3)$ to $(4, 2)$.
+
+*Why nothing crosses.* Let $e$ and $f$ be the segments below and above the region. Since `last` was set, no segment started or ended in this region and its two borders stayed the same. So the part of the region between `last` and $p$ is a trapezoid, cut out by $e$, $f$ and two vertical lines (one of $e$, $f$ may be missing). It is convex, and it contains both points, so it contains the new road. Point $p$ is strictly between $e$ and $f$, so the road touches them at most at `last`. After that, `last` is $p$ for the regions on both sides of the new segment, so later roads in these regions are to the right of $p$. Every segment after the first is joined to an earlier one: connected, with $N - 1$ roads.
+
+<CodeFromFile path="solutions/geometry/planar-point-location/roads.cpp" mark="56-69" />
+
+**Pitfall:** when a segment ends, the regions below and above it become one, and its end is the new `last` of that region. Without this update the next road can cross the segment that just ended (kit edge cases 1, 3, 4, 5).
+
+**Cost.** $O(N \log N)$; at most 0.36 s on the kit's max tests, limit 1.5 s.
+
+### Separate Components: The Walks In Detail
+
+<PlanarFigure frame={walksFigure('en')} lang="en" />
+
+What to notice: face 2 of the worked example has two walks. The outer one is counter-clockwise, twice its area is 208. The walk around the triangle is clockwise, twice its area is $-20$. Together: 188, twice the real area of the face. The dashed ray from vertex 6 stops at edge f, and the face above f is the face of the outer walk.
+
+The template returns these values in `area2`. To check a drawing, use Euler's formula with $C$ components that have an edge, and $V$ counted without isolated vertices: $V - E + F = C + 1$. Here $8 - 9 + 4 = 3$.
+
+### Online Queries: Slabs
+
+Now each query must be answered before the next one is known. Draw a vertical line through every vertex. Inside one **slab** between two neighboring lines the edges do not change, and they have a fixed order.
+
+<PlanarFigure frame={slabFigure('en')} lang="en" />
+
+What to notice: eight vertices give seven different $x$, and the point `q4` is in the slab between $x = 0$ and $x = 2$. In that slab the edges are b, f, g, i, d from low to high.
+
+Store one sorted array per slab. A query does two binary searches: the slab, then the place in the slab. That is $O(\log m)$, and very simple code. Vertical edges are in no slab, and a query with the $x$ of a vertex needs care; one list per vertex in $(x, y)$ order, as in the next section, solves both.
+
+The problem is memory: an edge is stored in every slab that it crosses. With $m$ nested edges, each starting before and ending after the next one, the arrays have $m^2$ entries in total. At $m = 10^5$ and 4 bytes each that is 40 GB. Slabs are good up to a few thousand edges.
+
+### Online Queries: A Persistent Treap
+
+Neighboring slabs differ in very few edges. So store the sorted list as a balanced tree and keep **all versions** of it: this is the [persistent](../../data-structures/persistent-data-structures/) form of the sweep. Sarnak and Tarjan introduced it in 1986 for exactly this problem.
+
+- **Build:** run the sweep without queries on a [Persistent Treap](../../data-structures/persistent-treap/). Inserting or erasing copies only the nodes on the search path and on the paths of the split or merge, expected $O(\log m)$. After the events of each vertex, store the root.
+- **Query:** binary search for the last vertex $\le q$ in $(x, y)$ order, take its root, and walk down: if the segment of the node is on or below $q$, remember it and go right, otherwise go left.
+
+<CodeFromFile path="templates/geometry/persistent-point-location.cpp" mark="58-61,81-98,104-116,118-130" />
+
+- **Lines 58–61 (`copy`):** nodes are never changed after they are made.
+- **Lines 81–98:** insertion splits only the subtree below the new node; erasing merges two children.
+- **Lines 104–116:** one version per vertex, with the same event order as before.
+- **Lines 118–130:** the query, with both checks for points on the drawing.
+
+**Cost.** Expected $O(m \log m)$ time and memory to build, expected $O(\log m)$ per query. Measured with $m = 10^5$: for long segments that are all active together, 4.0 million nodes of 16 bytes (64 MB, 20 nodes per update), 0.17 s to build and 1.5 s for $10^6$ queries; for a distorted grid, 2.1 million nodes, 0.06 s and 0.4 s. The array of nodes grows by doubling, so for a moment the old and the new copy exist together: the test program for the long segments peaks at about 150 MB.
+
+Sarnak and Tarjan need only $O(m)$ memory, with a cleverer tree that changes few pointers per update. Path copying is enough for contests.
+
+**The face.** Build `Subdivision` from the same edges in the same order. For a query with result `seg`, the face is `left[2 * seg]`.
+
+### Trapezoidal Map
+
+Another online structure, often used in practice. Draw from every end point a vertical wall up and down to the next segment.
+
+<PlanarFigure frame={trapFigure('en')} lang="en" />
+
+What to notice: the three segments and their walls cut the box into 10 trapezoids. (Where segments share an end, some of them are triangles.) In general there are at most $3n + 1$ for $n$ segments. Each trapezoid begins at its left wall. One begins at the left side of the box, at most two at each left end, and at most one at each right end.
+
+**Build.** Insert the segments in **random order**. Keep the trapezoids and a search graph: a question is "left or right of this end point?" or "above or below this segment?", and a leaf is a trapezoid. A new segment replaces the trapezoids that it crosses by new ones, and their leaves by small trees with new questions.
+
+**Expected cost** (*sketch*, backward analysis). Look at step $i$ backwards: remove a random one of the $i$ segments. A trapezoid disappears only if one of the at most 4 segments that bound it is removed, which has probability at most $4 / i$. There are at most $3i + 1$ trapezoids, so $O(1)$ change on average: expected $O(n)$ memory. For a fixed query point, its trapezoid changes in step $i$ with probability at most $4 / i$, and each change adds at most 3 questions. The sum is at most $12 (1 + \frac12 + \dots + \frac1n) = O(\log n)$. Building needs one location per segment: expected $O(n \log n)$.
+
+The expectation is over the order of insertion, not over the input. In a contest the persistent treap is shorter: it has no neighbor pointers.
+
+### Kirkpatrick's Hierarchy
+
+A third idea gives worst-case bounds: $O(\log n)$ per query with $O(n)$ memory (Kirkpatrick, 1983).
+
+Start with a triangulation of a big triangle. Remove a set of vertices of small degree, no two of them neighbors, and triangulate the holes again. Repeat until only the big triangle is left. Each new triangle overlaps only a few triangles of the level before: store these links. A query starts in the big triangle and goes down, one level at a time.
+
+*Why a constant part can be removed* (*sketch*). A triangulation with $n$ vertices has fewer than $3n$ edges, so the degrees sum to less than $6n$, and every degree is at least 3. If half of the vertices had degree at least 9, the sum would be at least $\frac n2 \cdot 9 + \frac n2 \cdot 3 = 6n$, a contradiction. So more than $n / 2$ vertices have degree at most 8. Choose them greedily: each choice forbids at most 8 others, so at least $n / 18$ can be chosen (the three corners of the big triangle stay, which changes little). The number of levels is $O(\log n)$, and a query looks at no more than 8 triangles per level.
+
+The constants are large, so this is a result to know, not to code.
+
+### Variant Chooser
+
+| Situation | Tool |
+| --- | --- |
+| walls in a fixed order | [binary search](#ordered-partitions-a-binary-search-is-enough) |
+| all queries known | the sweep of this page |
+| answer needed before the next query, $m$ up to a few thousand | [slabs](#online-queries-slabs) |
+| answer needed before the next query, $m$ up to $10^5$ | [persistent treap](#online-queries-a-persistent-treap) |
+| disjoint closed polygons | [owner and one bit per edge](#closed-regions-the-border-counts), no faces |
+| path between regions, walls with costs | faces, then the [dual graph](#the-dual-graph-smallest-largest-wall) |
+| nearest of $n$ fixed points | [k-d Tree](../../data-structures/k-d-tree/); [Voronoi regions](#connections-and-history) in theory |
+
+## Special Cases And Optimizations
+
+- **Half-integer queries.** Multiply everything by 2. In general multiply vertices **and** queries by the same factor, and compute the new bound $8C^2$.
+- **A fast set.** With $10^5$ segments the set is fast enough. Short segments (a grid) keep it small: about $\sqrt m$ active edges instead of $m$.
+- **Only inside or outside.** If you need only "inside or outside of one polygon", you do not need faces: keep one bit per edge as in Fly Hunt, or count the edges below.
+- **Edges that touch.** `segments_below` allows an end inside another segment. `Subdivision` does not: there the touching point must be a vertex, and the edge must be split.
+- **Repeated edges** make a face of area 0 between the two copies, and the comparator cannot order them. Remove duplicates first.
+- **Boxes.** If all edges are horizontal or vertical, the same sweep works without cross products: the height of a horizontal edge is its key.
+
+## Connections And History
+
+**Connections.** The set ordered by height is the one that [Sweep Line](../sweep-line/#any-intersection-among-general-segments-shamoshoey) uses to detect an intersection; here we know that there is none. Counting faces without coordinates is [Planar Graphs And Euler's Formula](../../graphs/planar-graphs/). Testing one polygon is [Polygon Area And Point Location](../polygon-area-point-location/).
+
+**Nearest site.** In a [Voronoi diagram](../triangulation-voronoi/) the face that contains $q$ belongs to the nearest site, so point location answers nearest-neighbor questions in $O(\log n)$. The Voronoi vertices are fractions, which makes exact code heavy. The Delaunay triangulation has the original integer points, but the nearest site need not be a corner of the triangle that contains $q$. What is true: if you stand at a site that is not the nearest to $q$, one of its Delaunay neighbors is closer to $q$. So walking to closer neighbors ends at the nearest site.
+
+**History.** Dobkin and Lipton gave the slab method with $O(\log n)$ search and $O(n^2)$ memory, and asked whether $O(\log n)$ search is possible with $O(n)$ memory. Lipton and Tarjan reached both bounds with a complicated method. Kirkpatrick (1983) got the same bounds with his simple hierarchy, and Sarnak and Tarjan (1986) with persistent search trees. The randomized trapezoidal map has become the standard textbook method.
+
+## Check Yourself
+
+1. The set contains, from low to high, segments u, v, w. At a query point the cross products are $5$, $0$ and $-3$. What do `upper_bound` and `lower_bound` return, and what does each search answer?
+
+<Hint title="Answer">
+`upper_bound` returns w, and the one before it is v, with cross product 0: the point is on v. `lower_bound` returns v, the first one that is not strictly below, and the one before it is u: the first segment strictly below the point.
+</Hint>
+
+2. A connected drawing has 7 vertices and 10 edges. How many faces does it have, and how many walks?
+
+<Hint title="Answer">
+$F = E - V + C + 1 = 10 - 7 + 2 = 5$. One component: one walk per face, so 5 walks, 4 of them with positive area.
+</Hint>
+
+3. **Find the bug.** A contestant shifts the queries instead of ordering by $(x, y)$: `q.x += 1e-9`, and uses `double`. Coordinates go up to $10^9$. What happens?
+
+<Hint title="Answer">
+Nothing: near $10^9$ two neighboring `double` values are about $10^{-7}$ apart, so the addition is lost. Queries below and above a vertex with the same $x$ are then decided by the order of equal keys. The pair $(x, y)$ needs no small number.
+</Hint>
+
+4. **Is the method still right?** Two segments may now cross, but every query is to the left of all crossings.
+
+<Hint title="Answer">
+Yes, if you stop the sweep after the last query. The proof uses only that two active segments do not change their order up to now. But the comparator must not run on pairs beyond a crossing, so segments that start later must not be inserted either.
+</Hint>
+
+5. All $m$ edges are in one path from left to right. How large is the set at most, and how many faces are there?
+
+<Hint title="Answer">
+If $x$ grows along the path, the set has one edge at a time. There is one face, the outer one: a path closes no cycle, and its only walk has area 0.
+</Hint>
+
+6. **Which statement fits this technique?** (a) "Given a map of countries with straight borders and $10^5$ cities, print the country of each city." (b) "Given a convex polygon and $10^5$ points, which are inside?" (c) "Given $10^5$ shops, find the nearest one for each customer." (d) "Islands are polygons, and islands may contain lakes with islands. Count the cities on each island." (e) "Count the crossings of $10^5$ horizontal and vertical segments." (f) "Each query point is encrypted with the last answer; print the field that contains it."
+
+<Hint title="Answer">
+(a) yes, the sweep with faces. (b) not this page: binary search in a convex polygon ([Polygon Area And Point Location](../polygon-area-point-location/#point-in-a-convex-polygon-in-olog-n)). (c) better a [k-d Tree](../../data-structures/k-d-tree/). (d) yes, with nested components. (e) not this page: [Sweep Line](../sweep-line/) with a Fenwick tree. (f) yes, [online](#online-queries-a-persistent-treap).
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. The Codeforces problem carries its rating, the Luogu problems are placed by their difficulty label; the others are placed by feel.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'POJ', name: '2318 TOYS', url: 'http://poj.org/problem?id=2318', note: 'sorted walls in a box: one binary search with a cross product per toy, solved above (Ordered Partitions)' },
+		{ judge: 'POJ', name: '2398 Toy Storage', url: 'http://poj.org/problem?id=2398', note: 'the same box with unsorted walls, then count the bins by their number of toys (Ordered Partitions)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'Timus', name: '1848 Fly Hunt', url: 'https://acm.timus.ru/problem.aspx?space=1&num=1848&locale=en', note: 'disjoint polygons whose border counts: owner and one bit per edge, queries on edges and vertices, solved above (Closed Regions)' },
+		{ judge: 'UVa', name: '833 Water Falls', url: 'https://onlinejudge.org/external/8/833.pdf', note: 'the segment strictly below each point, then follow the falls from low to high (Ray Shooting)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'UVa', name: '12310 Point Location', url: 'https://onlinejudge.org/external/123/12310.pdf', note: 'the motivating problem, solved in full above: faces, nested components, decimals' },
+		{ judge: 'Luogu', name: 'P4073 平面图 (Chinese)', url: 'https://www.luogu.com.cn/problem/P4073', note: 'faces, point location and the minimum bottleneck in the dual graph, solved above (The Dual Graph)', verified: true },
+		{ judge: 'Luogu', name: 'P3249 矿区 (Chinese)', url: 'https://www.luogu.com.cn/problem/P3249', note: 'sum over all faces inside a polygon made of edges: a spanning tree of the dual graph and subtree sums, hints below (The Faces)', verified: true },
+		{ judge: 'Codeforces', name: '1402B - Roads', url: 'https://codeforces.com/problemset/problem/1402/B', rating: 2900, note: 'join non-crossing segments with the same ordered set: remember the last end point of every region, solved above (Roads)' },
+	]}
+/>
+
+For *矿区* (P3249):
+
+<Hint n={1}>
+Trace the faces; the drawing is connected, so there is no nesting. Take any spanning tree of the dual graph with the outer face as its root. For every face compute the sum of the areas and of the squared areas in its subtree.
+</Hint>
+
+<Hint n={2}>
+Walk around the query polygon counter-clockwise, and look only at edges whose dual edge is in the tree. If the face on the left is the child, add its subtree; if the face on the right is the child, subtract the subtree of the right one. Everything outside the polygon cancels.
+</Hint>
+
+<Hint n={3}>
+Work with twice the area: the answer is $\sum (2s)^2$ divided by $2 \sum 2s$. The statement bounds $\sum s^2$ by $2^{63} - 1$, so $\sum (2s)^2$ needs a wider type.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Planar point location: contest checklist">
+
+<MemoryHook title="Planar point location" icon="pin">Drop a stone from the point. The first wall it hits knows which room is above it.</MemoryHook>
+
+**Key takeaways:**
+
+- Non-crossing segments keep their order from low to high: one ordered set, one sweep.
+- Everything is ordered by $(x, y)$; at one point remove, insert, query.
+- Half-edge $2i$ goes to the larger end: its left face is the face above edge $i$.
+- Walks with area $> 0$ are faces; the others go around a component: find the edge below its smallest vertex.
+
+**Recognition cues:** "regions of a map, many points", "first segment straight down", "segments do not cross", "draw a curve that crosses walls".
+
+**Core to know by heart:**
+
+```cpp
+bool operator()(int i, int j) const {  // segment i is below segment j; every segment has a < b
+    const Seg &e = (*s)[i], &f = (*s)[j];
+    if (f.a < e.a) {
+        ll c = cross(f.a, f.b, e.a);
+        return (c != 0 ? c : cross(f.a, f.b, e.b)) < 0;
+    }
+    ll c = cross(e.a, e.b, f.a);
+    return (c != 0 ? c : cross(e.a, e.b, f.b)) > 0;
+}
+// events {point, REMOVE < INSERT < QUERY, id}, sorted
+auto it = active.upper_bound(p);              // the first segment above p
+int below = it == active.begin() ? -1 : *prev(it);
+```
+
+**Before submitting:**
+
+- events by $(x, y)$, then remove, insert, query ([mistakes 1, 2](#common-mistakes));
+- the second cross product at a shared end ([mistake 3](#common-mistakes));
+- is the drawing really connected? If not sure, nest the components, sorted ([mistakes 5, 6](#common-mistakes));
+- scale the decimals, recompute the bound $8C^2$ ([mistake 8](#common-mistakes));
+- can a query lie on the drawing? What should the answer be?
+
+**Limits ↔ complexity:** $m, q$ up to several $10^5$ offline → sweep; $m \le 10^5$ online → persistent treap; $m \le 2000$ online → slabs; $mq \le 10^8$ → look at every edge.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The worked example on the board without the sweep: where does a stone fall?
+2. (5 min) TOYS: a fixed order, one binary search.
+3. (10 min) The moving line: who enters, who leaves, and why two segments never swap.
+4. (10 min) The comparator, first without ties, then two segments from one vertex.
+5. (10 min) Equal $x$: the shear as a picture (lean the board a little), remove before insert.
+6. (5 min) Code of the event loop.
+
+**Homework:** POJ [2318](http://poj.org/problem?id=2318), then Timus [1848](https://acm.timus.ru/problem.aspx?space=1&num=1848&locale=en).
+
+**90-minute lesson.** The 45 minutes above, then:
+
+7. (20 min) Half-edges: walk around the faces of the worked example with a finger; signed areas.
+8. (10 min) The floating triangle: one more "what is below".
+9. (15 min) The dual graph with the sample of P4073.
+
+**Homework:** UVa [12310](https://onlinejudge.org/external/123/12310.pdf); strong students try Codeforces [1402B](https://codeforces.com/problemset/problem/1402/B).
+
+**Board example:** the eight vertices of the worked example: it has a shared left end, a vertical edge, a floating component and a query outside.
+
+**Questions to ask:** "When exactly can two segments change their order?" "What does the set look like just before and just after a vertex?" "Why does the sample of 12310 not show a missing nesting step?"
+
+**Typical mistakes:** Common Mistakes 1, 2 and 5. Students also try to store $y$ values in the set; the heights change all the time, only the order does not.
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- N. Sarnak, R. E. Tarjan, [*Planar point location using persistent search trees*](https://www.cs.princeton.edu/research/techreps/533), Communications of the ACM 29(7), pp. 669–679, 1986 (Primary): $O(\log n)$ per query, $O(n)$ memory.
+- D. G. Kirkpatrick, [*Optimal search in planar subdivisions*](https://www.cs.ubc.ca/sites/default/files/tr/1981/TR-81-13.pdf), SIAM Journal on Computing 12(1), pp. 28–35, 1983 (Primary, the link is the technical report): the hierarchy, and the earlier results used in the history above.
+- D. Mount, [*Trapezoidal Maps*](https://www.cs.umd.edu/class/spring2026/cmsc754/Lects/lect08-trap-map.pdf), lecture notes of CMSC 754, University of Maryland (Reference): size and expected cost of the trapezoidal map.
+- M. de Berg, O. Cheong, M. van Kreveld, M. Overmars, *Computational Geometry: Algorithms and Applications*, chapter 6 (Reference): the trapezoidal map, and the order by $(x, y)$ for degenerate input.
+- [MIT 6.854, lecture notes on persistent data structures](https://courses.csail.mit.edu/6.854/13/Notes/n2-persistent.html) (Reference): point location as the main application.
+- [CP-Algorithms: Point location in O(log n)](https://cp-algorithms.com/geometry/point-location.html) (Reference): an offline sweep that keeps vertical edges in a separate set; compare it with the single order of this page.
+
+**Repo anchors:**
+
+- Templates: [planar-point-location.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/planar-point-location.cpp), [persistent-point-location.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/persistent-point-location.cpp) (each with a `.test.cpp`)
+- Notes: [Point Location](../../../practice/ladders/geometry/planar-point-location/pointlocation/), [平面图](../../../practice/ladders/geometry/planar-point-location/planegraph/), [Roads](../../../practice/ladders/geometry/planar-point-location/roads/), [Fly Hunt](../../../practice/ladders/geometry/planar-point-location/flyhunt/), [Water Falls](../../../practice/ladders/geometry/planar-point-location/waterfalls/), [TOYS](../../../practice/ladders/geometry/planar-point-location/toys/), [Toy Storage](../../../practice/ladders/geometry/planar-point-location/toystorage/)
+- [Planar Point Location Hot Sheet](../../../notebook/planar-point-location-hot-sheet/), [Geometry Cheatsheet](../../../notebook/geometry-cheatsheet/), [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Planar Graphs And Euler's Formula](../../graphs/planar-graphs/) for minimum cuts in the dual graph, [Triangulation And Voronoi](../triangulation-voronoi/) for drawings made from points, and [Persistent Treap](../../data-structures/persistent-treap/) for more versions of a tree.

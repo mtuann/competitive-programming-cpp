@@ -1,0 +1,735 @@
+---
+title: "Dynamic Convex Hull"
+description: "A convex hull that changes: insertions into two ordered chains with amortized O(log n) cost and exact point-in-hull queries, perimeter and area on the fly, deletions replayed backwards, the extreme point in a direction, several static hulls with the logarithmic method, and a fully dynamic hull (Overmars and van Leeuwen) with a proved bridge search."
+level: 3
+difficulty: advanced
+pageType: data-structure
+estimatedMinutes: 50
+fullMinutes: 110
+prerequisites:
+  - topics/geometry/convex-hull
+  - topics/data-structures/heaps-and-ordered-sets
+  - topics/foundations/amortized-analysis
+related:
+  - topics/dp/cht-li-chao
+  - topics/data-structures/segment-tree
+  - topics/data-structures/offline-tricks
+  - topics/data-structures/dsu-rollback
+  - topics/geometry/polygon-area-point-location
+  - topics/geometry/half-plane-intersection
+templates:
+  - templates/geometry/insert-only-hull.cpp
+  - templates/geometry/fully-dynamic-hull.cpp
+review:
+  status: reviewed
+  date: "2027-01-01"
+  notes: "New page (Level 3, pageType data-structure). Core: two chains in std::map, insertion proved (result strictly concave and above every point), amortized O(log n), exact rule for equal x / border / duplicates. Motivating problem Codeforces 70D (saved statement). Going Deeper: area and perimeter, deletions offline (Luogu P2521, kit), extreme point (ABC244 Ex, kit, two approaches), logarithmic method and segment tree over time (only for decomposable queries, with the counterexample), fully dynamic tree of bridges with a six-case search, each case proved with its ties and every node's bridge asserted in the stress test. Figure plan: overview yes, step figures 7, counterexample figure yes, bridge figures 2, visualizers 2 (InsertHullViz, BridgeViz; geometry engine). Kits: 70D 10 edge cases + 5 max shapes, P2521 7 + 4 (checker, 2 decimals), ABC244 Ex 8 + 4. Injected bugs and the cases that caught them are on the page; pop '> 0' is NOT caught by 70D because flat corners do not change any answer (stated on the page), the template test catches it. History checked against Jacob and Brodal, arXiv 1902.11169, section 1.1. Statements of all 8 ladder problems read from statements/."
+---
+
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import InsertHullViz from '~/components/viz/dynamic-convex-hull/InsertHullViz.svelte';
+import BridgeViz from '~/components/viz/dynamic-convex-hull/BridgeViz.svelte';
+import { insertDemo, bridgeDemo, counterDemo, workedSteps, bridgeSteps } from '~/components/viz/dynamic-convex-hull/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+import BugBadge from '~/components/visual/bug-zoo/BugBadge.astro';
+import MemoryHook from '~/components/visual/memory-hook/MemoryHook.astro';
+import WillItPass from '~/components/visual/speedometer/WillItPass.astro';
+
+export const W = workedSteps();
+export const B = bridgeSteps();
+
+*Core route (50 min):* read from here down to [Going Deeper](#going-deeper), then jump to [Check Yourself](#check-yourself), the Easy tier of the [Practice Ladder](#practice-ladder) and the [Summary](#summary-and-contest-checklist). *Full route (110 min):* the whole page.
+
+A **dynamic convex hull** is a convex hull of a set of points that changes between the questions. If points are only **added**, two ordered maps are enough:
+the upper chain and the lower chain, sorted by $x$. A new point erases the neighbors that stop being corners, and each point can be erased only once per chain.
+If points are only **removed** and the input is known in advance, read the operations backwards. If both happen online, a segment tree that stores one bridge per node does it in $O(\log^2 n)$ per update.
+
+## At A Glance
+
+- **Use when:** "add a point, then ask whether $q$ is inside the convex hull (border included)", "print the perimeter / the area of the hull after each insertion",
+  "remove points one by one, print the length of the fence", "add a point, then find the maximum of $Ax + By$ over the set".
+- **Do not use when:**
+  - all points are known before the first question: build the hull once with [Convex Hull](../convex-hull/) and binary search on it;
+  - the objects are lines and the question is a minimum or maximum at $x$: that is the dual problem, and [Convex Hull Trick / Li Chao Tree](../../dp/cht-li-chao/) has shorter code;
+  - you only need the largest or smallest $x$, $y$ or $x \pm y$: the directions are fixed, so one number per direction is enough;
+  - the points lie in 3D: the two chains have no analogue there.
+- **Key idea:** keep each chain as a map from $x$ to $y$. A point on or below the upper chain changes nothing; a point above it becomes a corner, and then its neighbors are erased, to the right and to the left, while they do not make a strict right turn.
+- **Complexity:** amortized $O(\log n)$ time per insertion, $O(\log n)$ per point-in-hull query, $O(n)$ memory (at most two map nodes per point, under 10 MB at $n = 10^5$; [numbers](#how-far-it-scales)).
+- **Template:** [insert-only-hull.cpp](#the-template): `InsertHull` with `add(x, y)`, `contains(x, y)`, `twice_area()`, `perimeter()`; [fully-dynamic-hull.cpp](#fully-dynamic-a-tree-of-bridges): `DynamicHull` with `insert`, `erase`, `contains`, `max_dot`.
+  - **Convention:** the chains are keyed by the coordinate $x$ itself, so there are no indices; integer coordinates up to $10^9$ in absolute value; the border counts as inside.
+- **Main trap:** two points with the same $x$: a map keeps one $y$ per $x$, so the higher one must replace the lower one in the upper chain, and the opposite in the lower chain ([Common Mistakes](#common-mistakes) 1).
+- **After this page you can:**
+  1. maintain a hull under insertions and answer point-in-hull queries exactly;
+  2. prove that the local repair gives the right hull and costs amortized $O(\log n)$;
+  3. handle equal $x$, border points and duplicates without special branches;
+  4. (Going Deeper) keep the area and the perimeter, and turn offline deletions into insertions;
+  5. (Going Deeper) find extreme points, and choose between a tree of bridges, several static hulls and offline methods.
+
+## Before You Start
+
+- **Orientation** ([Vector And Orientation](../vector-orientation/)): $\operatorname{cross}(b - a, c - a) > 0$ means a left turn $a \to b \to c$, $< 0$ a right turn, $= 0$ collinear points.
+- **Upper and lower chain** ([Convex Hull](../convex-hull/)): walking from left to right, the upper chain turns only right and the lower chain turns only left. Together they are the border of the hull.
+- **Ordered map** ([Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/)): `lower_bound(x)` returns the first key $\ge x$; `prev` and `next` move to the neighbors; `erase(it)` keeps all other iterators valid.
+- **Amortized cost** ([Amortized Analysis](../../foundations/amortized-analysis/)): one operation may be slow if the total over all operations is small.
+
+**Can you start?** If one of these is hard, read the linked page first.
+
+1. Is the turn $(0, 0) \to (2, 4) \to (4, 8)$ left, right or straight? And $(0, 0) \to (2, 4) \to (4, 5)$?
+2. A map has the keys 0, 2, 4, 8. What does `lower_bound(5)` return, and what is its `prev`?
+3. Each of $n$ operations pushes one item on a stack and then pops as many as it likes. What is the total number of pops?
+
+<Hint title="Answers">
+1. Straight ($\operatorname{cross} = 2 \cdot 8 - 4 \cdot 4 = 0$); right ($2 \cdot 5 - 4 \cdot 4 = -6$). See [Vector And Orientation](../vector-orientation/).
+2. The key 8; `prev` is the key 4. See [Heaps And Ordered Sets](../../data-structures/heaps-and-ordered-sets/).
+3. At most $n$: each item is popped at most once. See [Amortized Analysis](../../foundations/amortized-analysis/).
+</Hint>
+
+**Key terms**
+
+- **upper chain / lower chain:** the part of the hull border seen from above / from below, as a list of corners sorted by $x$.
+- **corner:** a point of the chain where the border really turns; points in the middle of an edge are not corners.
+- **insert-only (incremental):** points are added, never removed.
+- **offline:** all operations can be read before the first answer is printed.
+- **bridge:** the edge of the hull that connects a left group of points with a right group.
+- **decomposable query:** a question whose answer for a union of sets follows from the answers for the parts, such as a maximum.
+
+## Motivating Problem: Professor's Task
+
+> A set $S$ of points in the plane is empty at first. Process $q$ queries: `1 x y` adds the point $(x, y)$ to $S$; `2 x y` asks whether the point $(x, y)$ lies in the convex hull of $S$, border included: print `YES` or `NO`.
+> The first three queries add three points that form a real triangle. All added points are different.
+> Limits: $4 \le q \le 10^5$, integer coordinates with $|x|, |y| \le 10^6$. Time limit 1 s, memory limit 256 MB.
+
+This is Codeforces [70D - Professor's task](https://codeforces.com/problemset/problem/70/D).
+
+| Sample input | Sample output |
+| --- | --- |
+| `8`<br />`1 0 0`<br />`1 2 0`<br />`1 2 2`<br />`2 1 0`<br />`1 0 2`<br />`2 1 1`<br />`2 2 1`<br />`2 20 -1` | `YES`<br />`YES`<br />`YES`<br />`NO` |
+
+By hand: after three insertions the hull is the triangle $(0, 0), (2, 0), (2, 2)$, and $(1, 0)$ is on its lower edge: `YES`. After $(0, 2)$ the hull is a square: $(1, 1)$ is inside, $(2, 1)$ is on its right side (two corners with the same $x$), $(20, -1)$ is far outside.
+
+## From Brute Force To The Idea
+
+### Brute Force
+
+Keep the points sorted by $x$. After each insertion run the two passes of [Andrew's algorithm](../convex-hull/) again. With $q / 2$ insertions and $q / 4$ points on average, the two passes look at about $q^2 / 4 = 2.5 \cdot 10^9$ points at $q = 10^5$: too slow for 1 second.
+
+### One Point Changes Only Its Neighborhood
+
+Look at the upper chain only; the lower chain is the same thing upside down. A new point $p$ is in one of two situations:
+
+- $p$ is **on or below** the chain: nothing changes;
+- $p$ is **above** the chain, or to the left or right of it: $p$ becomes a corner. The corners that are no longer needed form one block directly to the right of $p$ and one block directly to the left. So look at the right neighbor, erase it if it is not a strict right turn any more, look at the next one, and stop at the first corner that stays. Then do the same on the left.
+
+To find the neighbors of $p$ quickly we need the corners in an ordered map with key $x$. Erasing looks expensive, but a point that was erased never returns, so the total number of erasures is at most the number of insertions.
+
+<GeometryFrame demo={insertDemo} step={W.insert8} lang="en" />
+
+What to notice: point 8 was inserted above the upper chain 1, 4, 5, 6, 2 and already replaced point 5, which has the same $x$. Only its neighbors can be wrong now: 6 on the right and 4 on the left. The lower chain 1, 3, 2 does not notice anything.
+
+### The Lower Chain For Free
+
+Mirror the plane: replace every point $(x, y)$ by $(x, -y)$. The lower chain becomes an upper chain. So we write the code once and keep a second copy of the structure that receives $(x, -y)$.
+
+### How Far It Scales
+
+- **Insertion:** one `lower_bound`, at most one new map node per chain, and at most two failed turn tests per chain; every other turn test erases a corner. Total $O(n \log n)$ for $n$ insertions.
+- **Query:** one `lower_bound` and one cross product per chain.
+- **Memory:** at most one map node per point and chain. A node holds two `long long` and the tree links, 48 bytes with GCC: at most $2 \cdot 10^5 \cdot 48 = 9.6$ MB at $n = 10^5$, plus the allocator's overhead. No recursion.
+- **Number size:** both products of a cross product are at most $(2C)^2 = 4C^2$ for $|x|, |y| \le C$, and the difference is twice the area of a triangle in a square of side $2C$, so it is also at most $4C^2$: $4 \cdot 10^{12}$ at $C = 10^6$ (too big for `int`) and $4 \cdot 10^{18}$ at $C = 10^9$ (fits `long long`, whose limit is $9.22 \cdot 10^{18}$).
+
+| q | rebuild each time ($q^2 / 4$) | 1 s? | two chains (about $2 q \log_2 q$) | 1 s? |
+| --- | --- | --- | --- | --- |
+| 10³ | 2.5·10⁵ | yes | 2.0·10⁴ | yes |
+| 10⁴ | 2.5·10⁷ | yes | 2.7·10⁵ | yes |
+| 10⁵ | 2.5·10⁹ | no | 3.3·10⁶ | yes |
+| 10⁶ | 2.5·10¹¹ | no | 4.0·10⁷ | yes |
+
+<WillItPass rows={[{ ops: 2.5e9, label: 'rebuild after each insertion' }, { ops: 3.3e6, label: 'two chains' }]} caption="q = 10⁵ queries · 1 s" />
+
+Measured: the solution of the motivating problem needs at most 0.04 s on the kit's five max tests ($q = 10^5$), and the template handles $10^6$ insertions followed by $10^6$ queries in less than 0.1 s when the points are random in a square (the chains stay short), and in about 1.2 s when they lie on a circle (hundreds of thousands of corners, many cache misses), input not counted.
+
+## Worked Example, Step By Step
+
+Nine insertions, numbered in this order: 1 $(0, 0)$, 2 $(8, 0)$, 3 $(4, -3)$, 4 $(2, 4)$, 5 $(4, 5)$, 6 $(6, 3)$, 7 $(4, 1)$, 8 $(4, 8)$, 9 $(-2, 5)$. Then the query $(0, 6)$.
+
+### Insert: A Triangle
+
+<GeometryFrame demo={insertDemo} step={W.triangle} lang="en" />
+
+What to notice: the two chains share their end corners 1 and 2. Point 3 is below the upper chain, so it changes only the lower one.
+
+### Insert: The Upper Chain Grows
+
+<GeometryFrame demo={insertDemo} step={W.six} lang="en" />
+
+What to notice: points 4, 5 and 6 are all above the chain when they arrive, and every turn stays a strict right turn: nothing is erased. The upper chain is 1, 4, 5, 6, 2.
+
+### Insert: A Point Inside Changes Nothing
+
+<GeometryFrame demo={insertDemo} step={W.covered} lang="en" />
+
+What to notice: point 7 has the same $x$ as corner 5 and is lower. It is covered by the upper chain and by the lower chain, so neither map changes.
+
+### Insert: Erase To The Right
+
+<GeometryFrame demo={insertDemo} step={W.pop6} lang="en" />
+
+What to notice: point 8 has replaced point 5. The turn 8 → 6 → 2 has cross product $4 > 0$, a left turn: corner 6 is below the segment 8–2 and is erased. After that, 2 is the end of the chain, so the right side is finished.
+
+### Insert: Erase To The Left, With A Tie
+
+<GeometryFrame demo={insertDemo} step={W.flat4} lang="en" />
+
+What to notice: 1, 4 and 8 are collinear, cross product 0. Point 4 is still on the border, but it is no longer a corner, so it is erased too. The chain is now 1, 8, 2.
+
+### Insert: A New End
+
+<GeometryFrame demo={insertDemo} step={W.end9} lang="en" />
+
+What to notice: point 9 lies to the left of all others. It becomes the new left end of both chains, and it erases corner 1 from the upper chain (cross product $36 > 0$). In the lower chain corner 1 stays: each chain decides for itself.
+
+### Query: Between The Chains
+
+<GeometryFrame demo={insertDemo} step={W.query} lang="en" />
+
+What to notice: the query $(0, 6)$ lies exactly on the edge 9–8, the cross product is 0, and the border counts: `YES`. Four corners were erased from the upper chain in total (5, 6, 4 and 1), fewer than the nine insertions.
+
+## Guided Exercise
+
+The player runs the template's `add` on your points in the order you type them, then asks one query.
+
+<InsertHullViz client:visible lang="en" />
+
+1. Keep the nine points and change the query to `-1 2`. Which of the two chains says no?
+2. Enter `0 0, 4 4, 2 2, 3 3` and the query `1 1`. How many corners does the upper chain have at the end? How many were erased?
+3. Enter `0 0, 3 -3, 3 0, 3 3, 3 1` and the query `3 2`. What does the upper chain do with the four points at $x = 3$?
+4. Enter `-4 0, -3 3, -1 5, 1 5, 3 3, 4 0, 0 9` and the query `-2 5`. Which corners does the last point erase, and where is the query?
+
+<Hint title="Check 1">
+The lower chain. At $x = -1$ the lower chain is on the edge 9–1, at height $2.5$, and the query is below it. The upper chain says yes. Answer `NO`.
+</Hint>
+
+<Hint title="Check 2">
+Two corners, $(0, 0)$ and $(4, 4)$, and nothing was erased: the later points are on the chain (cross product 0), so they are covered and never enter. The hull is a segment, and $(1, 1)$ is on it: `YES`.
+</Hint>
+
+<Hint title="Check 3">
+It keeps only the highest one: $(3, 0)$ replaces $(3, -3)$, $(3, 3)$ replaces $(3, 0)$, and $(3, 1)$ is covered. Two erasures. The lower chain keeps $(3, -3)$ all the time. The query is on the vertical side: `YES`.
+</Hint>
+
+<Hint title="Check 4">
+Only $(1, 5)$ and $(-1, 5)$: the turns at $(3, 3)$ and $(-3, 3)$ are still right turns, and the loop stops there. The query is exactly on the new edge from $(-3, 3)$ to $(0, 9)$: `YES`.
+</Hint>
+
+## Why It Works
+
+Let $U(x)$ be the height of the upper border of the hull at abscissa $x$, for $x$ between the smallest and the largest $x$ of the set. It is the smallest **concave** function that is at least as high as every point. The upper chain is the list of its corners: a polyline is the upper chain exactly when it goes from the smallest to the largest $x$ of the set, its vertices are points of the set, it turns strictly right at every inner vertex, and no point of the set is above it.
+
+### Invariant For The Query
+
+The hull is the set of points $(x, y)$ with $L(x) \le y \le U(x)$, where $L$ is the lower border. `covers` checks "$x$ is in the range and $y \le U(x)$" on the upper chain: if $x$ is the key of a corner, $U(x)$ is its $y$; otherwise $x$ is strictly between two neighbors $l$ and $r$, and $y \le U(x)$ means that $(x, y)$ is on or to the right of the directed line $l \to r$, so $\operatorname{cross} \le 0$. The second structure checks $-y \le -L(x)$ in the same way. Both tests are exact.
+
+### Invariant For The Insertion
+
+**Claim.** After `add(p)` the map holds the upper chain of $S \cup \{p\}$.
+
+*Proof.* If $p$ is covered, $U$ is still concave and above all points, so nothing changes. Otherwise $p$ is strictly above the old chain or outside its $x$-range. A corner with the same $x$ is lower than $p$, so it is not on the new border, and erasing it is right.
+
+*Every point stays on or below the chain.* Putting $p$ in raises the chain or makes it longer, because $p$ is above it or outside its range. When the loop erases the right neighbor $b$ of $p$, with the next corner $c$, we have $\operatorname{cross}(b - p, c - p) \ge 0$: $b$ is on or below the segment $pc$. So replacing the edges $pb$ and $bc$ by $pc$ only raises the chain. Every later change raises it again. The left side is symmetric. Points that were below the old chain are therefore below the new one.
+
+*The turns are strict right turns.* The corners that the loops did not touch keep their old neighbors, hence their old strict turns. The first corner that survives on each side was just tested. At $p$ itself, let $l$ and $r$ be its final neighbors, if it has both. They are corners of the old chain, and the old chain is concave, so the segment $lr$ is on or below it at the abscissa of $p$; $p$ is strictly above the old chain, so $l \to p \to r$ is a strict right turn.
+
+The loops never erase an end of the chain, so it still covers the whole $x$-range. The new polyline turns strictly right, its vertices are input points and no point is above it: it is the upper chain. ∎
+
+The loop on the right looks only at $p$ and the corners to its right, so it does not matter which side is repaired first.
+
+### Amortized Cost
+
+One `add` inserts at most one corner into each chain. Every erasure removes one corner, and an erased point never comes back. So $n$ insertions make at most $n$ erasures per chain. Besides the tests that erase, each `add` makes at most two tests that fail per chain. With $O(\log n)$ for each map operation the total is $O(n \log n)$: amortized $O(\log n)$ per insertion. In the language of [potential functions](../../foundations/amortized-analysis/), the potential is the number of corners.
+
+A **single** insertion can still erase $n - 2$ corners. That is fine for a sequence of insertions, and it is exactly what breaks when insertions can be undone ([below](#offline-insertions-and-deletions)).
+
+### Counterexample: Deleting A Corner
+
+<GeometryFrame demo={counterDemo} lang="en" />
+
+What to notice: take the final chain 9, 8, 2 of the worked example and delete point 8. Joining its two neighbors gives the edge 9–2, but points 4, 5 and 6 are above it, and the right chain is 9, 5, 6, 2. All three were thrown away when 8 arrived. The maps forget exactly the information that a deletion needs, so insert-only code cannot be patched into code with deletions.
+
+## Implementation
+
+| Operation | Cost | Precondition |
+| --- | --- | --- |
+| `add(x, y)` | amortized $O(\log n)$, one call at most $O(n)$ | none: duplicates, inner points and collinear points are fine |
+| `contains(x, y)` | $O(\log n)$ | none; an empty set contains nothing; one point and a segment work too |
+| `twice_area()`, `perimeter()` | $O(1)$ | see [Area And Perimeter](#area-and-perimeter) |
+
+### The Template
+
+<CodeFromFile path="templates/geometry/insert-only-hull.cpp" mark="36-43,62-66,70-73,78-79,88" />
+
+- **Lines 36–43 (`covers`):** find the first corner with key $\ge x$. Four situations: no such corner (outside on the right), same $x$ (compare heights), the first corner of the chain (outside on the left), or strictly between two corners (one cross product).
+- **Lines 62–66 (`useless`):** the test for one corner with two neighbors. The ends of the chain are never useless: they are the leftmost and the rightmost point.
+- **Lines 70–73 (enter the chain):** covered points leave at once; a lower point with the same $x$ is erased, then $p$ is inserted.
+- **Lines 78–79 (repair):** two loops, right then left. Each stops at the first corner that stays.
+- **Line 88 (both chains):** the lower chain gets $(x, -y)$.
+
+The other lines (`edge`, and the sums in `erase` and `add`) keep the area and the length; delete them when the task needs only `contains`.
+
+**The exact rule for special positions.** Equal $x$: the upper chain keeps the highest point, the lower chain the lowest one, so a vertical side of the hull is not an edge of any chain; it is the gap between the two end corners, and `contains` handles it with the "same $x$" line of `covers`. On the border: covered, for insertions and for queries. Duplicates: the second copy is on the chain or below it, so it is covered.
+
+### Full Solution Of The Motivating Problem
+
+<CodeFromFile path="solutions/geometry/dynamic-convex-hull/professorstask.cpp" />
+
+Notes: this is the template without the sums. `h[x] = y` inserts a new corner or overwrites the lower one with the same $x$ in one statement. The statement guarantees a real triangle at the start, but the code does not need it: with fewer points the hull is a point or a segment and the same tests are right.
+
+## Common Mistakes
+
+1. **The same $x$ is ignored.** `map::insert` and `emplace` do nothing when the key exists, so the higher point is lost.
+
+   ```cpp
+   h.emplace(x, y);   // keeps the old, lower y
+   ```
+
+   Tiny test: the sample (kit edge case 1). The point $(2, 2)$ has the same $x$ as $(2, 0)$ and never enters the upper chain.
+
+2. **A point is inserted before asking whether it is covered.** An inner point becomes a "corner" with a left turn at itself; the loops only test its neighbors, so the chain stays broken.
+
+   ```cpp
+   h[x] = y;          // no covers(x, y) check before it
+   ```
+
+   Tiny test: the sample again; the lower chain gets the point $(0, 2)$ instead of $(0, 0)$.
+
+3. **Only one step, or only one side.** One insertion can erase many corners on both sides.
+
+   ```cpp
+   if (next(it) != h.end() && useless(next(it))) h.erase(next(it));   // should be while
+   ```
+
+   Tiny test: kit edge case 6, where one high point must erase every inner corner.
+
+4. **The border counts as outside.** The statement says "including the border", so the test in `covers` is `<= 0`.
+
+   ```cpp
+   return cross(...) < 0;
+   ```
+
+   Tiny test: the first query of the sample, $(1, 0)$, is on the lower edge.
+
+5. **No check of the $x$-range.** When `lower_bound` returns the first corner and its key is not $x$, the point is to the left of the chain. Calling `prev(h.begin())` is undefined behavior, and answering `true` is wrong.
+
+   Tiny test: kit edge case 2, the query $(-1, 2)$.
+
+6. **`int` in the cross product.** <BugBadge bug="overflow" /> At $|x|, |y| \le 10^6$ a product reaches $4 \cdot 10^{12}$.
+
+   ```cpp
+   int c = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+   ```
+
+   Tiny test: kit edge case 8, the corners of the box.
+
+**Not a mistake in this problem:** popping with `> 0` instead of `>= 0`. Flat points then stay in the map as false corners. `contains`, the area and the perimeter do not change, and the kit cannot see a difference. It is wrong as soon as you count or print corners, and it makes the chains longer than necessary.
+
+## Generate Tests And Compare
+
+The workflow (kit layout, generator modes, `stress.sh`, shrinking) is on [Stress Testing Workflow](../../../notebook/stress-testing-workflow/). This section keeps what is specific to a hull that changes.
+
+| Problem | Brute force | Edge cases |
+| --- | --- | --- |
+| Professor's task (motivating) | for each query, look for a line through $q$ with all points on one side, $O(n^2)$ | 10 |
+| 防线修建 (Luogu P2521) | gift wrapping from scratch for each query | 7 |
+| Linear Maximization (ABC244 Ex) | try every point | 8 |
+
+<CodeFromFile path="solutions/geometry/dynamic-convex-hull/professorstask.gen.cpp" mark="9-19" />
+
+The marked lines are the edge list. Small inputs use a grid with coordinates at most 5, so collinear points, equal $x$ and border queries are common. The max shapes are uniform points, a parabola where every point is a corner (in random order and from left to right), a dense grid, and a growing diamond where every new point is outside.
+
+<CodeFromFile path="solutions/geometry/dynamic-convex-hull/professorstask.brute.cpp" />
+
+The brute force never builds a hull: $q$ is outside exactly when some input point $a$ has all points to the left of the ray from $q$ through $a$, or on that ray.
+
+Run it: `bash ../../../scripts/stress.sh professorstask 500` in `solutions/geometry/dynamic-convex-hull` (Windows: `stress.bat`), or
+`python3 scripts/run_cpp_tests.py templates/geometry/insert-only-hull.cpp templates/geometry/insert-only-hull.test.cpp solutions/geometry/dynamic-convex-hull --max 5` from the repo root.
+
+**What the kit caught.** With bugs injected on purpose: `emplace` for an existing $x$ (mistake 1) and a missing `covers` check (mistake 2) failed on edge case 1; `if` instead of `while` and repairing only the right side (mistake 3) on edge case 6; `< 0` in `covers` (mistake 4) on edge case 1; no range check (mistake 5) on edge case 2; `int` (mistake 6) on edge case 8 with an overflow report. Popping with `> 0` passed this kit, as explained above; the template test, which compares the chains corner by corner with a static hull, rejects it.
+
+**When a test fails,** print both chains after every insertion and compare them with a static hull. The first insertion after which they differ shows the bug: a missing corner means a wrong `covers` or a lost equal $x$, an extra corner means that a loop stopped too early.
+
+**Edge-case checklist for a dynamic hull:**
+
+- several points with the same $x$, at the ends and in the middle of a chain;
+- collinear points on an edge, a new point that makes an old corner flat;
+- a query on a corner, on an edge, on a vertical side, one unit outside;
+- a point that erases all inner corners; a point that erases on one side only;
+- a new leftmost or rightmost point;
+- one point, two points, all points collinear (the template test covers them; the problem excludes them);
+- the largest coordinates.
+
+The generator covers every item except the one marked.
+
+## Going Deeper
+
+This layer keeps more information on the chains (area, perimeter, extreme points) and then adds deletions: offline by reversing time, offline or insert-only with many static hulls, and fully online with a tree of bridges.
+It ends with what is known in theory and with the relation to the convex hull trick.
+
+## Variants
+
+### Area And Perimeter
+
+Every change of a chain removes at most two edges and adds at most two. So keep two sums and update them in the same places:
+
+- **length:** the sum of the edge lengths. The perimeter is the length of both chains plus the two vertical gaps at the smallest and the largest $x$.
+- **twice the area:** each edge from $(x_1, y_1)$ to $(x_2, y_2)$ contributes $(x_2 - x_1)(y_1 + y_2)$, twice the signed area between the edge and the line $y = 0$. The upper chain gives the area under the upper border; the mirrored chain gives minus the area under the lower border. Their sum is twice the area of the hull, exactly.
+
+In the template `edge(l, r, sign)` does both updates, `erase` removes two edges and adds one, and inserting a corner removes one edge and adds two (fewer at an end of the chain). Twice the area is at most $8C^2 = 8 \cdot 10^{18}$ at $C = 10^9$, close to the limit of `long long`, so the template keeps the sum in `__int128` and no intermediate value can overflow.
+
+**Cost.** $O(1)$ more per change, so still amortized $O(\log n)$ per insertion.
+
+**Pitfall:** the length is a floating-point sum with additions and subtractions. Every change rounds once, so the error grows with the number of changes, not with the number of corners ([an estimate](#deletions-offline-reverse-time)). Never decide anything with it. The perimeter of a segment counts the segment twice; check what the statement wants.
+
+### Deletions Offline: Reverse Time
+
+If points are only deleted and all operations can be read first, go through them **backwards**. The last state contains the points that are never deleted; build its hull with insertions. Walking back in time, a deletion becomes an insertion, and each query copies the current answer into its place.
+
+Luogu [P2521 防线修建](https://www.luogu.com.cn/problem/P2521) is this idea in its pure form. Two cities are at $(0, 0)$ and $(n, 0)$ on a river, the capital is somewhere above, and $m \le 10^5$ other cities have $0 < x < n$ and $y > 0$. There are up to $2 \cdot 10^5$ operations: `1 u` stops protecting city $u$, `2` asks for the length of the shortest fence around the protected cities. The river side needs no fence, so the answer is the length of the **upper chain**. Coordinates are at most $10^4$, and the answer has 2 decimals.
+
+In the sample the capital is $(2, 1)$, $n = 4$, and the cities are $(1, 2)$ and $(3, 2)$:
+
+| Backwards | Operation | Upper chain | Length |
+| --- | --- | --- | --- |
+| start | both cities are gone | $(0, 0), (2, 1), (4, 0)$ | $2\sqrt5 \approx 4.47$ |
+| 5 | query | the same | `4.47` |
+| 4 | `1 2` becomes "add $(3, 2)$" | $(0, 0), (3, 2), (4, 0)$ | $\sqrt{13} + \sqrt5 \approx 5.84$ |
+| 3 | query | the same | `5.84` |
+| 2 | `1 1` becomes "add $(1, 2)$" | $(0, 0), (1, 2), (3, 2), (4, 0)$ | $2\sqrt5 + 2 \approx 6.47$ |
+| 1 | query | the same | `6.47` |
+
+<CodeFromFile path="solutions/geometry/dynamic-convex-hull/defenseline.cpp" mark="75-83,87-88,91-94" />
+
+The marked lines read and mark the deletions, insert the cities that stay, and walk backwards.
+
+**Cost.** $O((m + q) \log m)$; at most 0.06 s on the kit's four max tests.
+
+**Precision.** The chain is at most $3 \cdot 10^4$ long (it is concave, so at most the width plus twice the height). One addition in `double` rounds by at most about $4 \cdot 10^{-12}$, and each of the $10^5$ cities causes at most 6 changes: the total error is about $2 \cdot 10^{-6}$, far below the second decimal.
+
+**Pitfall:** the first state must contain only the points that are **never** deleted. Starting with all points gives the hull of everything for every query (injected into the kit: caught by edge case 1). If the same city could be deleted twice, only the first deletion counts when you walk backwards; the solution marks it.
+
+### The Extreme Point In A Direction
+
+**Task.** Find the largest $Ax + By$ over the current points. The maximum of a linear function over a set is reached at a corner of its hull: on the upper chain if $B \ge 0$, on the lower chain if $B < 0$ (mirror: $(x, -y)$ and $(A, -B)$).
+
+Walk along the upper chain from left to right. Moving along an edge $(dx, dy)$ changes the value by $A\,dx + B\,dy = dx\,(A + B k)$, where $k$ is the slope of the edge. The slopes decrease and $B \ge 0$, so this change is positive on a prefix of the edges and then never again. The answer is the corner where the prefix ends: a binary search.
+
+A `std::map` cannot search by slope, because its order compares only $x$. Two ways out:
+
+- store in each corner a pointer to its **right neighbor**, and give the set a second comparison "the edge to my right neighbor increases $Ax + By$". It is true for a prefix, so `lower_bound` with a direction is a legal search. This is the solution below;
+- use the [tree of bridges](#fully-dynamic-a-tree-of-bridges), where the search is a walk down the tree.
+
+The example is AtCoder [ABC244 Ex - Linear Maximization](https://atcoder.jp/contests/abc244/tasks/abc244_h): $Q \le 2 \cdot 10^5$ times, add a point and then print $\max(A_i x + B_i y)$; all values are at most $10^9$ in absolute value.
+
+<CodeFromFile path="solutions/geometry/dynamic-convex-hull/linearmaximization.cpp" mark="26-28,47-49,53-54" />
+
+- **Lines 26–28:** the second comparison. The pointer is `mutable`, because the elements of a `std::set` are constant; changing it does not change the order by $x$.
+- **Lines 47–49:** after the erasures, link the new corner to its right neighbor and its left neighbor to the new corner.
+- **Lines 53–54:** the first corner whose right edge does not increase the value.
+
+**Cost.** amortized $O(\log Q)$ per pair of insertion and query; at most 0.24 s on the kit's max tests. Every sum is at most $4 \cdot 10^{18}$, so `long long` is enough.
+
+**Pitfall:** forgetting the link of the **left** neighbor. The pointer then shows an erased corner, and the search reads freed memory (injected: wrong answer on edge case 2, crash on edge case 6).
+
+**Relation to the line container.** For $B > 0$, $Ax + By = B\,(x \cdot t + y)$ with $t = A / B$. So the point $(x, y)$ acts as the line with slope $x$ and intercept $y$, evaluated at $t$. The upper chain of the points and the upper envelope of the lines are the same structure: corners are the useful lines, and "this corner is useless" is the test that removes a line in the [LineContainer](../../dp/cht-li-chao/). That container stores the crossing with the next line, rounded to an integer, so it answers only integer $t$ (for example $B = 1$). Here $t$ is a fraction, and the comparison with $A\,dx + B\,dy$ avoids the division.
+
+### The Logarithmic Method
+
+A maximum over a union is the maximum of the maxima. For such **decomposable** questions, several static hulls are as good as one dynamic hull (Bentley and Saxe, 1980).
+
+Keep blocks of $1, 2, 4, 8, \dots$ points, at most one of each size, each with its own static chains. A new point is a block of size 1; while two blocks have the same size, merge them. If every block stores its points sorted by $x$, merging and rebuilding the chains is linear. Every point takes part in at most $\log_2 n$ merges, so an insertion costs amortized $O(\log n)$. A query binary searches every block: $O(\log^2 n)$.
+
+The [second solution of Linear Maximization](../../../practice/ladders/geometry/dynamic-convex-hull/linearmaximization/) does this with plain vectors. On the kit's max tests it is about as fast as the linked chain (both need at most 0.24 s) although its queries have one more logarithm, because it only reads arrays. It needs no iterators and no pointers, and it works for every structure that is easy to build once.
+
+**Pitfall:** "is $q$ inside the hull?" is **not** decomposable. The point $(1, 0)$ is in the hull of $\{(0, 0), (2, 0)\}$ but in the hull of neither $\{(0, 0)\}$ nor $\{(2, 0)\}$. For the same reason, the height of the hull at $x$ is not the maximum of the heights of the parts.
+
+### Offline Insertions And Deletions
+
+Suppose points are inserted and deleted, everything is known in advance, and the question is a maximum of $Ax + By$. Each point is alive during an interval of time. Build a [segment tree over time](../../data-structures/dsu-rollback/): put each point into the $O(\log q)$ nodes that cover its interval. A query at time $i$ must look at the nodes on the path from the root to leaf $i$, and together these nodes hold exactly the points that are alive.
+
+- Sort the points by $x$ once and insert them into the nodes in that order. Then each node builds its static chains in linear time: $O(n \log n + n \log q)$ in total.
+- Each query does a binary search in $O(\log q)$ nodes: $O(\log q \cdot \log n)$. If the queries are sorted by direction first, a moving pointer in each node replaces the binary search.
+
+This works because the query is decomposable, and it needs no deletion and no undo.
+
+**Pitfall:** do not walk the tree with one insert-only hull and **undo** the insertions on the way back. An undo brings the erased corners back, so the potential argument is lost. Example: $n$ corners on a parabola are alive all the time, and at each of $q$ moments one very high point is alive for a single moment. Each of them erases about $n$ corners and the undo inserts them again: $\Theta(nq)$. The same warning holds for every amortized structure; [DSU Rollback](../../data-structures/dsu-rollback/) gives up path compression for the same reason.
+
+### Fully Dynamic: A Tree Of Bridges
+
+Now points are inserted and deleted online. The maps fail because they forget. Overmars and van Leeuwen (1981) keep **all** points in a balanced tree over $x$ and store the hulls of the subtrees in an implicit way.
+
+**The structure.** Take a segment tree over the sorted distinct $x$-coordinates. A leaf is one $x$; for the upper chain its point is the highest one with this $x$ (a multiset keeps all of them, so duplicates and deletions are easy). The upper chain of an inner node consists of a left part of the chain of its left child, one new edge, and a right part of the chain of its right child. The new edge is the **bridge** $pq$. Store **only the bridge** in each node:
+
+- the chain of a node is the chain of the left child up to $p$, then the chain of the right child from $q$ on. So every chain can be read from the bridges;
+- a change of one point changes one leaf, and only the bridges of its ancestors must be computed again;
+- a node where only one child has points is a **copy** of that child. Then every inner node that the search meets has points on both sides.
+
+**The bridge search.** Node $u$ has all points with $x \le m$, node $v$ has all points with $x > m$. Both already know their own bridges: $ab$ in $u$ and $cd$ in $v$. We want the bridge $pq$ with $p$ in $u$ and $q$ in $v$: the line on or below which all points lie. If more than two points are on that line, $p$ is the leftmost and $q$ the rightmost of them. Every step replaces $u$ or $v$ by one of its children and keeps $p$ in $u$ and $q$ in $v$:
+
+| Case | Condition (the first one that holds) | Move |
+| --- | --- | --- |
+| 1 | $u$ is not a leaf, $c$ is on or above the line $ab$ | $u \leftarrow$ left child |
+| 2 | $v$ is not a leaf, $b$ is on or above the line $cd$ | $v \leftarrow$ right child |
+| 3 | $u$ is a leaf | $v \leftarrow$ left child |
+| 4 | $v$ is a leaf | $u \leftarrow$ right child |
+| 5 | at $x = m$ the line $cd$ is at least as high as $ab$ | $v \leftarrow$ left child |
+| 6 | otherwise | $u \leftarrow$ right child |
+
+When both are leaves, they are $p$ and $q$.
+
+<GeometryFrame demo={bridgeDemo} step={B.case5} lang="en" />
+
+What to notice: $c$ is below the line $ab$ and $b$ is below the line $cd$, so neither tangent test decides. The two dashed lines meet to the right of the border $m$ (case 5). So no point on the left is above the line $cd$, and $q$ cannot be $d$ or a point to its right.
+
+<GeometryFrame demo={bridgeDemo} step={B.last} lang="en" />
+
+What to notice: after 4 moves (cases 2, 5, 4, 4) the bridge goes from $(-2, 4)$ to $(5, 3)$. The chains of the two halves were never listed.
+
+Try your own points; the player splits them in the middle and runs the template's loop.
+
+<BridgeViz client:visible lang="en" />
+
+**Why every move is right.** Write $f$ for the line $ab$, $g$ for the line $cd$ and $\ell$ for the line $pq$. Three facts: all points of $u$ are on or below $f$; all points of $v$ are on or below $g$; all points of both are on or below $\ell$. The stored bridges follow the same rule for ties: $a$ is the leftmost and $b$ the rightmost point of $u$ on $f$, and the same holds for $c$, $d$ and $g$.
+
+- **Case 1.** Suppose $p$ is in the right child of $u$, so $a$ is to the left of $p$. At $p$ we have $\ell \le f$, because $p$ is on $\ell$ and on or below $f$. At $c$, which is to the right of $p$, we have $\ell \ge c \ge f$. So $\ell - f$ does not decrease from left to right, and at $a$ we get $\ell \le f = a$. But $a$ is on or below $\ell$, so $a$ is on $\ell$ and to the left of $p$: $p$ is not the leftmost. Contradiction.
+- **Case 2** is case 1 in the mirror.
+- **Case 3.** $u$ is the single point $p = b$, and case 2 did not hold: $p$ is strictly below $g$. Suppose $q$ is in the right child of $v$, so $c$ is strictly between $p$ and $q$. At $p$, $\ell < g$; at $q$, $\ell \le g$; so at $c$, $\ell < g = c$. Then $c$ is above $\ell$. Contradiction.
+- **Case 4** is case 3 in the mirror.
+- **Cases 5 and 6.** Now $c$ is strictly below $f$ and $b$ strictly below $g$. So $g - f$ is positive at $b$ and negative at $c$: it decreases, and the lines cross between $b$ and $c$.
+  - **Case 5,** $g \ge f$ at $m$: then $g \ge f$ for all $x \le m$, and $g > f$ for $x < m$. Suppose $q$ is in the right child of $v$. At $p$: $\ell = p \le f \le g$. At $q$: $\ell \le g$. If one of them is strict, then $\ell < g = c$ at $c$: contradiction. If both are equalities, then $f = g$ at $p$, so $p$ has $x = m$ and lies on $f$. But $b$ is strictly below $g$, so $b$ is to the left of $m$, and $p$ would be a point of $u$ on $f$ to the right of $b$: contradiction with the tie rule.
+  - **Case 6,** $g < f$ at $m$: then $g < f$ for all $x \ge m$, so every point of $v$ is strictly below $f$. Suppose $p$ is in the left child of $u$, so $b$ is strictly between $p$ and $q$. At $p$, $\ell \le f$; at $q$, $\ell < f$; so at $b$, $\ell < f = b$: contradiction. ∎
+
+The ties in cases 1 and 2 matter: with `>` instead of `>=` the stress test fails. In cases 5 and 6 a tie could go either way, and any vertical line between the two halves could be used instead of $x = m$.
+
+**Cost.** Every move goes down one level in $u$ or $v$: at most $2 \lceil \log_2 n \rceil$ moves for one bridge, and an update computes at most $\lceil \log_2 n \rceil$ bridges. Total $O(\log^2 n)$ per insertion or deletion, in the worst case, not only amortized. Queries walk down one path:
+
+- **point in hull:** compare $x$ with the bridge of the node. To the left of $p$ go to the left child, to the right of $q$ go to the right child, in between one cross product decides;
+- **extreme point:** compare the values at $p$ and $q$ and go to the side of the larger one. If $p$ is at least as good as $q$, the best corner of this chain is $p$ or to its left, so it is in the left child.
+
+<CodeFromFile path="templates/geometry/fully-dynamic-hull.cpp" mark="36-41,63-74,76-84,116-126,129-134" />
+
+**Measured** (random coordinates up to $10^9$): $10^5$ insertions in 0.35 s, $10^5$ deletions in 0.34 s, and 65 MB for both trees; $2 \cdot 10^5$ insertions in 1.2 s and 120 MB. Queries are fast: $2 \cdot 10^5$ of them took 0.01–0.03 s. For insertions only, the two maps are much shorter and much faster: about 7 times at $n = 10^5$ when all points lie on a circle, far more on random points.
+
+**Number size.** The cross products are as before. To compare heights at $m$ without division, the code multiplies by both widths: at most $12C^3 = 1.2 \cdot 10^{28}$ at $C = 10^9$, which needs `__int128`.
+
+**Pitfall:** the template wants every future $x$ in its constructor. If the judge forces online answers, make the tree dynamic over the range of coordinates (create nodes when they are needed, as in a [dynamic segment tree](../../data-structures/segment-tree-dynamic-merging/)) or use a balanced search tree with the points in the leaves. The bridge search does not change.
+
+**How it was tested.** After every operation the stress test compares both chains with a static hull and also checks the bridge of **every** node against its definition, ties included, on small grids with many collinear points and duplicates, on lines, on parabolas and with coordinates of $10^9$.
+
+### Variant Chooser
+
+| Situation | Tool | Cost per operation |
+| --- | --- | --- |
+| insertions, point in hull, area, perimeter | two maps (`insert-only-hull.cpp`) | amortized $O(\log n)$ |
+| deletions only, input known | the same, backwards in time | amortized $O(\log n)$ |
+| insertions, $\max(Ax + By)$ | chain with neighbor links, or the logarithmic method | $O(\log n)$, or $O(\log^2 n)$ per query |
+| insertions and deletions, $\max(Ax + By)$, input known | segment tree over time with static hulls | $O(\log q \cdot \log n)$ |
+| insertions and deletions online, or point in hull with deletions | tree of bridges (`fully-dynamic-hull.cpp`) | $O(\log^2 n)$ per update, $O(\log n)$ per query |
+| $\max(Ax + By)$ over points $l..r$ of a list | segment tree with a static hull in each node | $O(\log^2 n)$ |
+
+## Special Cases And Optimizations
+
+- **Start with an interior point?** Another known solution sorts the corners by angle around a fixed point inside the hull (for 70D, the center of the first triangle; multiply all coordinates by 3 to stay in integers). It needs one cyclic structure instead of two chains, but it fails when there is no real triangle yet, and the angle comparison needs care. The two chains need neither.
+- **List the corners.** Counter-clockwise: the lower chain from left to right, then the upper chain from right to left. Skip the first or last corner of the upper chain when it is equal to the one of the lower chain (no vertical side there).
+- **Sorted insertions.** If the points arrive with increasing $x$, a `vector` used as a stack is enough: this is one pass of [Andrew's algorithm](../convex-hull/).
+- **Rebuild in batches.** Collect new points in a buffer of size $k$ and rebuild the static hull when it is full; a maximum query looks at the hull and at the buffer ([Sqrt Decomposition](../../data-structures/sqrt-decomposition/) of time).
+- **Strictly inside.** Make both comparisons of `covers` strict (`y < r->second` and `< 0`) in both chains, and treat the two ends and vertical sides as border: a point whose $x$ is the smallest or the largest key is never strictly inside.
+
+## Connections And History
+
+**Connections.** The chains, the turn test and the proof "a polyline that turns right and is above all points is the upper hull" come from the static [Convex Hull](../convex-hull/). Point in a fixed convex polygon is on [Polygon Area And Point Location](../polygon-area-point-location/). By duality (point $(x, y)$ ↔ line with slope $x$ and intercept $y$), an insert-only hull with extreme-point queries is the line container of [Convex Hull Trick / Li Chao Tree](../../dp/cht-li-chao/). A Li Chao tree solves the same task with lines if all $t = A / B$ are known or come from a small range; it has no erasures at all, which makes it easy to undo. An intersection of half-planes that grows by adding constraints is the dual picture of a hull that grows ([Half-Plane Intersection](../half-plane-intersection/)).
+
+**History.** Preparata (1979) gave an insertion-only hull with $O(\log n)$ **worst-case** time per point; the two maps on this page reach the same bound only amortized. Overmars and van Leeuwen (1981, first presented at STOC 1980) gave the first fully dynamic hull, with $O(\log^2 n)$ per update. Their structure also stores pieces of the chains in balanced trees; the version here stores only the bridges, like the simplified version of Gæde, Gørtz, van der Hoog, Krogh and Rotenberg (2023), who reduce the 11 cases of the original bridge search to 3. Hershberger and Suri solved the deletion-only problem ($n$ points and up to $n$ deletions in $O(n \log n)$ total, 1992) and the offline problem with insertions and deletions in $O(n \log n)$ total (1996). Chan (2001) broke the $\log^2$ barrier with amortized $O(\log^{1 + \varepsilon} n)$ updates for any constant $\varepsilon > 0$ and $O(\log n)$ extreme-point queries, starting from the logarithmic method of Bentley and Saxe. Brodal and Jacob (2002) reached amortized $O(\log n)$ updates with $O(\log n)$ queries and linear space, and proved a matching lower bound. These later structures are results of theory; in a contest the three tools of this page are enough.
+
+## Check Yourself
+
+1. The upper chain is $(0, 0), (3, 6), (7, 6), (10, 0)$. Insert $(5, 9)$. Which corners are erased?
+
+<Hint title="Answer">
+None. Right side: $(5, 9) \to (7, 6) \to (10, 0)$ has cross product $2 \cdot (-9) - (-3) \cdot 5 = -3 < 0$, a right turn. Left side: $(0, 0) \to (3, 6) \to (5, 9)$ has $3 \cdot 9 - 6 \cdot 5 = -3 < 0$, also a right turn. With $(5, 12)$ both would be erased.
+</Hint>
+
+2. **Find the bug.** A contestant wants to save code and writes `bool contains(x, y) { return up.covers(x, y) && !up.covers(x, y + 1); }`, without a lower chain. What goes wrong?
+
+<Hint title="Answer">
+This says "just below the upper border", not "inside the hull". The upper chain knows nothing about the lower border. For the square of the sample it answers `NO` for $(1, 1)$: the point $(1, 2)$ is also covered. A lower chain is needed.
+</Hint>
+
+3. **Is the bound still valid?** The judge adds an operation "undo the last insertion". Is the cost of the two maps still amortized $O(\log n)$ if you store the erased corners and put them back?
+
+<Hint title="Answer">
+No. Insert a point that erases $n$ corners, undo it, and repeat: every round costs $\Theta(n)$ ([Offline Insertions And Deletions](#offline-insertions-and-deletions)). The amortized proof uses that an erased corner never comes back.
+</Hint>
+
+4. In the tree of bridges, both the left and the right half have 8 leaves. At most how many moves does one bridge search need?
+
+<Hint title="Answer">
+6: each move goes down one level, and both subtrees have 3 levels below their roots.
+</Hint>
+
+5. All points have $y = x^2$ and arrive in random order. How many corners does each chain have at the end, and how many erasures happen in the lower chain?
+
+<Hint title="Answer">
+The lower chain has all $n$ points and never erases anything: every point of a strictly convex curve is a corner. The upper chain has only the two end points, so its erasures come from new leftmost or rightmost points only.
+</Hint>
+
+6. **Which statement fits this technique?** (a) "Trees are planted one by one; after each, print the length of the fence." (b) "Given $10^5$ points, answer $10^5$ questions: is $q$ inside the hull?" (c) "Points are added and deleted, and each answer is needed to decode the next operation; print the largest $Ax + By$." (d) "Add a line $y = ax + b$; find the minimum at $x = p$." (e) "Points are added; after each, print the distance of the closest pair." (f) "All shops are open; they close one by one, in a known order. Print the area of the hull after each closing."
+
+<Hint title="Answer">
+(a) the two maps with the perimeter. (b) not this page: one static [Convex Hull](../convex-hull/), then binary search. (c) the [tree of bridges](#fully-dynamic-a-tree-of-bridges), made dynamic over $x$. (d) not this page: [Convex Hull Trick / Li Chao Tree](../../dp/cht-li-chao/). (e) not this page: the closest pair is not about the border; with insertions only the distance can only shrink, see [Nearest Pair Of Points](../nearest-pair/). (f) [reverse time](#deletions-offline-reverse-time), with the area.
+</Hint>
+
+## Practice Ladder
+
+Each note names the section the problem trains. The Codeforces problem carries its rating; ABC244 Ex is tiered by its AtCoder Problems difficulty (2878) and the Luogu problems by their difficulty label; the others are placed by feel.
+
+<ProblemList
+	title="Easy"
+	problems={[
+		{ judge: 'Kattis', name: 'Convex Hull', url: 'https://open.kattis.com/problems/convexhull', note: 'a static warm-up for the chains: insert all points, then print the corners counter-clockwise; one point, duplicates and collinear sets (Special Cases: list the corners)' },
+	]}
+/>
+
+<ProblemList
+	title="Medium"
+	problems={[
+		{ judge: 'VNOJ', name: 'KMIX', url: 'https://oj.vnoi.info/problem/kmix', note: 'up to 10⁵ points, then up to 10⁵ questions whether a point is in their hull, coordinates up to 10⁹: add and contains exactly as in the template, and the hull may be a point or a segment (The Template)' },
+		{ judge: 'Library Checker', name: 'Line Add Get Min', url: 'https://judge.yosupo.jp/problem/line_add_get_min', note: 'the dual task: lines are added, minimum at x = p; solve it with a line container, then see the lines as points (The Extreme Point In A Direction)' },
+	]}
+/>
+
+<ProblemList
+	title="Hard"
+	problems={[
+		{ judge: 'Codeforces', name: "70D - Professor's task", url: 'https://codeforces.com/problemset/problem/70/D', rating: 2700, note: 'the motivating problem, solved in full above' },
+		{ judge: 'Luogu', name: 'P2521 防线修建 (Chinese)', url: 'https://www.luogu.com.cn/problem/P2521', note: 'cities are removed, print the length of the upper chain: reverse time, solved above (Deletions Offline: Reverse Time)', verified: true },
+		{ judge: 'AtCoder', name: 'ABC244 Ex - Linear Maximization', url: 'https://atcoder.jp/contests/abc244/tasks/abc244_h', note: 'add a point, then the largest Ax + By: solved above with a linked chain, and in the note with the logarithmic method (The Extreme Point In A Direction)', verified: true },
+		{ judge: 'Luogu', name: 'P4027 货币兑换 (Chinese)', url: 'https://www.luogu.com.cn/problem/P4027', note: 'a DP over N ≤ 10⁵ days where each day adds a point with real coordinates and asks for the largest Ax + By (The Extreme Point In A Direction)', verified: true },
+		{ judge: 'Luogu', name: 'P3309 向量集 (Chinese)', url: 'https://www.luogu.com.cn/problem/P3309', note: 'vectors are appended online, the largest dot product over the l-th to the r-th vector: a segment tree whose nodes build a static hull when they are full (The Logarithmic Method, Variant Chooser)', verified: true },
+	]}
+/>
+
+For *货币兑换* (P4027):
+
+<Hint n={1}>
+The statement says that some optimal plan always spends all the money or sells everything. Let $f_i$ be the most money on day $i$. If you buy with all of $f_j$ on day $j$, you get $y_j = \frac{f_j}{A_j \cdot \mathrm{Rate}_j + B_j}$ units of B and $x_j = \mathrm{Rate}_j \cdot y_j$ units of A.
+</Hint>
+
+<Hint n={2}>
+$f_i = \max(f_{i-1}, \max_{j < i} (A_i x_j + B_i y_j))$: an extreme-point query in the direction $(A_i, B_i)$ with positive components, so only the upper chain matters. The points $(x_j, y_j)$ arrive in any order of $x$. Use a linked chain with `double` and a small tolerance, or a Li Chao tree over the known values $A_i / B_i$.
+</Hint>
+
+For *向量集* (P3309):
+
+<Hint n={1}>
+Build a segment tree over the positions $1..N$ of the vectors. The question is a maximum, so it is decomposable: a range $l..r$ splits into $O(\log N)$ nodes.
+</Hint>
+
+<Hint n={2}>
+A node is asked only when its whole range is inside $l..r$, so all its vectors exist already. Build its chains once, at the moment when its last vector arrives. Every vector is in $O(\log N)$ nodes.
+</Hint>
+
+## Summary And Contest Checklist
+
+<Aside type="tip" title="Dynamic convex hull: contest checklist">
+
+<MemoryHook title="Dynamic convex hull" icon="umbrellas">A new pole lifts the tent: the poles next to it that no longer touch the cloth fall, and they never stand up again.</MemoryHook>
+
+**Key takeaways:**
+
+- Two maps $x \to y$: the upper chain, and the upper chain of $(x, -y)$.
+- Covered: do nothing. Otherwise insert and erase neighbors on both sides.
+- Each point is erased at most once per chain: amortized $O(\log n)$.
+- Deletions only: [reverse time](#deletions-offline-reverse-time). Both online: a [tree of bridges](#fully-dynamic-a-tree-of-bridges).
+
+**Recognition cues:** "add a point, is $q$ in the hull", "fence after each change", "add a point, maximize $Ax + By$".
+
+**Core to know by heart:**
+
+```cpp
+bool covers(ll x, ll y) {                     // on or below the upper chain
+    auto r = h.lower_bound(x);
+    if (r == h.end()) return false;
+    if (r->first == x) return y <= r->second;
+    if (r == h.begin()) return false;
+    return cross(*prev(r), *r, {x, y}) <= 0;
+}
+void add(ll x, ll y) {
+    if (covers(x, y)) return;
+    h[x] = y;
+    auto it = h.find(x);
+    // useless(b): b has two neighbors and is not a strict right turn
+    while (next(it) != h.end() && useless(next(it))) h.erase(next(it));
+    while (it != h.begin() && useless(prev(it))) h.erase(prev(it));
+}
+```
+
+**Before submitting:**
+
+- same $x$: the higher point replaces the lower one ([mistake 1](#common-mistakes));
+- `covers` comes before the insertion ([mistake 2](#common-mistakes));
+- `while`, on both sides ([mistake 3](#common-mistakes));
+- border and $x$-range as the statement says ([mistakes 4, 5](#common-mistakes));
+- `long long` in the cross product ([mistake 6](#common-mistakes)).
+
+**Limits ↔ complexity:** $n \le 10^6$ insertions → two maps; $n \le 10^5$ with online deletions → tree of bridges; $q \le 10^4$ → rebuild after each change.
+
+</Aside>
+
+<TeacherNote>
+**45-minute lesson.**
+
+1. (5 min) The sample of 70D by hand; why rebuilding is too slow.
+2. (10 min) One insertion on the board: covered or not, then the right and the left loop.
+3. (10 min) The proof: the chain only rises, the turns are strict, and $p$ itself is a strict right turn.
+4. (5 min) Amortized cost: each point is erased once.
+5. (15 min) Write `covers` and `add`; test equal $x$ and border queries.
+
+**Homework:** VNOJ [KMIX](https://oj.vnoi.info/problem/kmix), then Codeforces [70D](https://codeforces.com/problemset/problem/70/D).
+
+**90-minute lesson.** The 45 minutes above, then:
+
+6. (15 min) Reverse time with the table of P2521.
+7. (15 min) Extreme point: slopes decrease, so binary search; the link to the line container.
+8. (15 min) The tree of bridges: the picture and cases 1 and 5; leave the other cases as reading.
+
+**Homework:** Luogu [P2521](https://www.luogu.com.cn/problem/P2521); strong students try AtCoder [ABC244 Ex](https://atcoder.jp/contests/abc244/tasks/abc244_h).
+
+**Board example:** the nine points of the worked example; point 8 shows an equal $x$, an erasure and a tie in one insertion.
+
+**Questions to ask:** "Why can the loop stop at the first corner that stays?" "What exactly is lost when a corner is erased?" "Is 'inside the hull' decomposable?"
+
+**Typical mistakes:** Common Mistakes 1, 2 and 3; students also try to support deletions by joining the two neighbors ([counterexample](#counterexample-deleting-a-corner)).
+</TeacherNote>
+
+## References And Next Steps
+
+**References (cross-checked):**
+
+- F. P. Preparata, *An optimal real-time algorithm for planar convex hulls*, Communications of the ACM 22(7), pp. 402–405, 1979 (Primary): insertion-only, $O(\log n)$ per point.
+- M. H. Overmars, J. van Leeuwen, *Maintenance of configurations in the plane*, Journal of Computer and System Sciences 23(2), pp. 166–204, 1981 (Primary): the fully dynamic hull with bridges.
+- R. Jacob, G. S. Brodal, [*Dynamic Planar Convex Hull*](https://arxiv.org/abs/1902.11169), 2019, full version of the FOCS 2002 paper (Primary): the amortized $O(\log n)$ structure, the lower bound, and a survey of earlier results, used for the history above.
+- T. M. Chan, *Dynamic planar convex hull operations in near-logarithmic amortized time*, Journal of the ACM 48(1), pp. 1–12, 2001 (Primary).
+- E. T. Gæde, I. L. Gørtz, I. van der Hoog, C. Krogh, E. Rotenberg, [*Simple and Robust Dynamic Two-Dimensional Convex Hull*](https://arxiv.org/abs/2310.18068), 2023 (Primary): a simpler bridge search.
+- J. L. Bentley, J. B. Saxe, *Decomposable searching problems I: Static-to-dynamic transformation*, Journal of Algorithms 1(4), pp. 301–358, 1980 (Primary): the logarithmic method.
+- [KACTL: LineContainer](https://github.com/kth-competitive-programming/kactl/blob/main/content/data-structures/LineContainer.h) (Reference): a set with a second comparison, the trick behind the linked chain.
+- [Wikipedia: Dynamic convex hull](https://en.wikipedia.org/wiki/Dynamic_convex_hull) (Reference): overview.
+
+**Repo anchors:**
+
+- Templates: [insert-only-hull.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/insert-only-hull.cpp), [fully-dynamic-hull.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/fully-dynamic-hull.cpp) (each with a `.test.cpp`)
+- Notes: [Professor's task](../../../practice/ladders/geometry/dynamic-convex-hull/professorstask/), [防线修建](../../../practice/ladders/geometry/dynamic-convex-hull/defenseline/), [Linear Maximization](../../../practice/ladders/geometry/dynamic-convex-hull/linearmaximization/)
+- [Stress Testing Workflow](../../../notebook/stress-testing-workflow/)
+
+**What to learn next:** [Convex Hull Trick / Li Chao Tree](../../dp/cht-li-chao/) for the dual problem with lines, [Half-Plane Intersection](../half-plane-intersection/) for regions given by constraints, and [DSU Rollback / Offline Dynamic Connectivity](../../data-structures/dsu-rollback/) for the segment tree over time.

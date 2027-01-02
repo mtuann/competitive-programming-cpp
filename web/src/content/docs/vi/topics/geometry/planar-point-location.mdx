@@ -1,0 +1,780 @@
+---
+title: "Định vị điểm trong phân hoạch phẳng"
+description: "Nhiều điểm, một hình vẽ gồm các đoạn thẳng không cắt nhau: mỗi điểm nằm trong mặt nào? Một lượt quét offline giữ các đoạn đang hoạt động trong một tập có thứ tự để tìm đoạn ngay bên dưới, nửa cạnh cho các mặt, và thứ tự theo (x, y) xử lý chính xác đoạn thẳng đứng và các trường hợp bằng nhau. Đi sâu hơn: truy vấn online với treap bền vững, dải đứng, bản đồ hình thang và đồ thị đối ngẫu."
+level: 4
+difficulty: advanced
+pageType: technique
+estimatedMinutes: 55
+fullMinutes: 120
+prerequisites:
+  - topics/geometry/vector-orientation
+  - topics/geometry/polygon-area-point-location
+  - topics/geometry/sweep-line
+  - topics/data-structures/heaps-and-ordered-sets
+related:
+  - topics/graphs/planar-graphs
+  - topics/geometry/segment-intersection
+  - topics/geometry/triangulation-voronoi
+  - topics/data-structures/persistent-data-structures
+  - topics/data-structures/persistent-treap
+  - topics/data-structures/kruskal-reconstruction-tree
+  - topics/data-structures/k-d-tree
+templates:
+  - templates/geometry/planar-point-location.cpp
+  - templates/geometry/persistent-point-location.cpp
+translation:
+  sourceHash: "947602ad4c6c"
+  status: checked
+---
+
+import GeometryFrame from '~/components/viz/engines/geometry/GeometryFrame.svelte';
+import PlanarFigure from '~/components/viz/planar-graphs/PlanarFigure.svelte';
+import PointLocationViz from '~/components/viz/planar-point-location/PointLocationViz.svelte';
+import { sweepDemo, workedSteps, overview, walksFigure, crossFigure, slabFigure, trapFigure, roadsFigure } from '~/components/viz/planar-point-location/figures';
+import CodeFromFile from '~/components/teaching/CodeFromFile.astro';
+import Hint from '~/components/teaching/Hint.astro';
+import ProblemList from '~/components/teaching/ProblemList.astro';
+import TeacherNote from '~/components/teaching/TeacherNote.astro';
+import { Aside } from '@astrojs/starlight/components';
+import BugBadge from '~/components/visual/bug-zoo/BugBadge.astro';
+import MemoryHook from '~/components/visual/memory-hook/MemoryHook.astro';
+import WillItPass from '~/components/visual/speedometer/WillItPass.astro';
+
+export const W = workedSteps();
+
+*Lộ trình cốt lõi (55 phút):* đọc từ đây đến mục [Đi sâu hơn](#đi-sâu-hơn), rồi chuyển tới [Tự kiểm tra](#tự-kiểm-tra), mức Dễ của [Thang bài](#thang-bài) và phần [Tóm tắt](#tóm-tắt-và-ghi-nhớ-khi-thi). *Lộ trình đầy đủ (120 phút):* cả trang.
+
+**Định vị điểm trong phân hoạch phẳng (planar point location)** là câu hỏi sau: các đoạn thẳng không cắt nhau chia mặt phẳng thành các vùng, gọi là các mặt; một điểm cho trước nằm trong mặt nào? Với một điểm, hãy xét mọi đoạn. Với $10^5$ điểm, hãy quét một đường thẳng đứng qua mặt phẳng,
+giữ các đoạn bị nó cắt theo thứ tự từ thấp đến cao, và tìm đoạn **ngay bên dưới** mỗi điểm. Mặt nằm phía trên đoạn đó là đáp án.
+
+## Nhìn nhanh
+
+- **Dùng khi:** "các con đường chỉ gặp nhau tại ngã rẽ; mỗi điểm trong $q$ điểm nằm trong vùng nào", "đi thẳng xuống thì gặp đoạn nào trước", "đa giác nào của bản đồ này chứa mỗi điểm", "thành phần tách rời này nằm trong vùng nào".
+- **Không dùng khi:**
+  - có một đa giác và ít truy vấn: kiểm tra mỗi điểm trong $O(n)$ ([Diện tích đa giác và vị trí điểm](../polygon-area-point-location/));
+  - các vùng có thứ tự cố định, ví dụ các bức tường từ sàn tới trần của một cái hộp: chỉ cần [một lần tìm kiếm nhị phân](#các-phần-có-thứ-tự-chỉ-cần-tìm-kiếm-nhị-phân);
+  - các đoạn thẳng cắt nhau: trước hết hãy tách chúng tại các giao điểm ([Đường quét](../sweep-line/#liệt-kê-mọi-giao-điểm-bentleyottmann));
+  - câu hỏi là "điểm gần nhất trong $n$ điểm": [Cây k-d](../../data-structures/k-d-tree/) đơn giản hơn một bản đồ các vùng.
+- **Ý tưởng chính:** các đoạn không cắt nhau không bao giờ đổi thứ tự từ thấp đến cao chừng nào đường quét còn cắt cả hai. Vì thế một tập có thứ tự chứa các đoạn luôn hợp lệ, và một lần tìm kiếm nhị phân trong đó cho đoạn ngay bên dưới một điểm.
+- **Độ phức tạp:** thời gian $O((m + q) \log (m + q))$ và bộ nhớ $O(n + m + q)$ với $n$ đỉnh, $m$ cạnh và $q$ truy vấn, offline. Online: thời gian kỳ vọng $O(m \log m)$ để dựng và $O(\log m)$ mỗi truy vấn với một [treap bền vững](#truy-vấn-online-treap-bền-vững).
+- **Template:** [planar-point-location.cpp](#template): `segments_below(segs, q)` và `Subdivision(p, edges)` với `.faces`, `.left`, `.area2`, `.locate(q)`; [persistent-point-location.cpp](#truy-vấn-online-treap-bền-vững): `PointLocator(segs).below(q)`.
+  - **Quy ước:** đỉnh $1..n$, cạnh $0..m-1$ theo thứ tự trong dữ liệu vào, mặt 0 là mặt ngoài; tọa độ nguyên có trị tuyệt đối tới $10^9$; một điểm nằm trên hình vẽ nhận $-1$.
+- **Bẫy chính:** chỉ sắp xếp sự kiện theo $x$. Hãy dùng $(x, y)$, và tại cùng một điểm thì xóa trước, rồi thêm, rồi hỏi ([Lỗi thường gặp](#lỗi-thường-gặp) 1 và 2).
+- **Học xong bạn có thể:**
+  1. tìm đoạn ngay bên dưới mỗi điểm trong $q$ điểm bằng một lượt quét;
+  2. chứng minh thứ tự trong tập luôn hợp lệ, kể cả với đoạn thẳng đứng và đầu mút chung;
+  3. dựng các mặt từ các nửa cạnh và đặt các thành phần tách rời vào đúng mặt;
+  4. xử lý chính xác các truy vấn có số thập phân;
+  5. (Đi sâu hơn) trả lời online, và dùng các mặt làm đỉnh của một đồ thị đối ngẫu.
+
+## Trước khi bắt đầu
+
+- **Hướng** ([Vectơ và hướng](../vector-orientation/)): $\operatorname{cross}(a, b, c) = (b - a) \times (c - a)$ dương khi $c$ nằm bên trái $a \to b$. Nếu $a$ ở bên trái $b$ thì "bên trái" nghĩa là "phía trên".
+- **Công thức shoelace** ([Diện tích đa giác và vị trí điểm](../polygon-area-point-location/)): diện tích có dấu của một vòng đi khép kín dương khi vòng đó ngược chiều kim đồng hồ.
+- **Đường quét** ([Đường quét](../sweep-line/)): các sự kiện theo thứ tự, và một tập các đối tượng đang hoạt động giữa hai sự kiện.
+- **Tập có thứ tự** ([Heap và tập có thứ tự](../../data-structures/heaps-and-ordered-sets/)): `upper_bound`, `prev`, xóa qua một iterator đã lưu, và hàm so sánh.
+
+**Bạn đã sẵn sàng chưa?** Nếu câu nào khó, hãy đọc trang được liên kết trước.
+
+1. Điểm $(4, 3)$ nằm phía trên hay phía dưới đoạn từ $(0, 0)$ tới $(8, 4)$?
+2. Một vòng đi khép kín có diện tích có dấu $-6$. Nó đi theo chiều nào?
+3. Trong một tập có các khóa 2, 5, 9, `*prev(s.upper_bound(5))` là gì?
+
+<Hint title="Đáp án">
+1. Phía trên: $\operatorname{cross} = 8 \cdot 3 - 4 \cdot 4 = 8 > 0$. Xem [Vectơ và hướng](../vector-orientation/).
+2. Cùng chiều kim đồng hồ. Xem [Diện tích đa giác và vị trí điểm](../polygon-area-point-location/).
+3. 5: `upper_bound(5)` trỏ tới 9, khóa đầu tiên lớn hơn 5. Xem [Heap và tập có thứ tự](../../data-structures/heaps-and-ordered-sets/).
+</Hint>
+
+**Thuật ngữ chính**
+
+| Tiếng Anh | Tiếng Việt | Nghĩa |
+| --- | --- | --- |
+| planar subdivision | phân hoạch phẳng | mặt phẳng bị chia bởi các điểm (đỉnh) và các cạnh thẳng chỉ gặp nhau tại đỉnh |
+| face | mặt | một mảnh liên thông của mặt phẳng sau khi bỏ các cạnh đi; có đúng một mặt không bị chặn, gọi là **mặt ngoài (outer face)** |
+| active segment | đoạn đang hoạt động | đoạn mà đường quét đang cắt tại thời điểm này |
+| vertical ray shooting | bắn tia thẳng đứng | từ một điểm, đi thẳng xuống cho tới đoạn đầu tiên |
+| half-edge | nửa cạnh (half-edge) | một trong hai hướng của một cạnh; mỗi nửa cạnh có một mặt ở bên trái |
+| walk | vòng đi | dãy khép kín các nửa cạnh khi bạn đi dọc theo biên của một mặt |
+
+## Bài toán mở đầu: Point Location
+
+> Một phân hoạch phẳng có $n$ đỉnh và $m$ cạnh thẳng chỉ gặp nhau tại đỉnh. Mỗi đỉnh có ít nhất hai cạnh, và hai phía của mỗi cạnh thuộc hai mặt khác nhau. Có $p$ nhãn, đánh số $1..p$: mỗi nhãn là một điểm nằm hẳn bên trong một mặt, mỗi mặt có nhiều nhất một nhãn (mặt ngoài cũng có thể có). Với mỗi điểm trong $q$ điểm hỏi, in nhãn nằm cùng mặt với nó, hoặc `0` nếu mặt đó không có nhãn.
+> Giới hạn: nhiều nhất 10 bộ test, $n \le 10^4$, $m \le 3 \cdot 10^4$, $p \le 2 \cdot 10^4$, $q \le 10^5$; các đỉnh nguyên, có trị tuyệt đối không quá $10^6$; nhãn và điểm hỏi là số thực, cách biên của mặt chứa chúng ít nhất $10^{-4}$. Dữ liệu kết thúc bằng bốn số 0. Giới hạn thời gian 2 giây.
+
+Đây là bài UVa [12310 - Point Location](https://onlinejudge.org/external/123/12310.pdf).
+
+Test mẫu chính thức có 14 đỉnh và 16 cạnh: một hình chữ nhật từ $(0, 0)$ tới $(60, 50)$; bên trong có tam giác $(10, 10), (30, 10), (20, 40)$, một hình chữ nhật nhỏ từ $(30, 0)$ tới $(40, 20)$ chạm tam giác tại $(30, 10)$, và một tam giác thứ hai $(30, 40), (50, 40), (50, 30)$.
+
+| Nhãn 1 đến 5 | Điểm hỏi | Kết quả |
+| --- | --- | --- |
+| `20 20`<br />`10 20`<br />`35 10`<br />`45 39`<br />`1 60` | `28 11`<br />`29 14`<br />`34 7`<br />`40 38`<br />`70 1` | `1`<br />`2`<br />`3`<br />`4`<br />`5` |
+
+Làm bằng tay: $(28, 11)$ nằm trong tam giác thứ nhất, giống $(20, 20)$: nhãn 1. $(29, 14)$ nằm trong hình chữ nhật lớn nhưng ở bên phải tam giác, giống $(10, 20)$: nhãn 2. $(70, 1)$ nằm ngoài tất cả, giống $(1, 60)$: nhãn 5.
+
+**Hãy đọc cả test mẫu, không chỉ lời văn.** Đề nói rằng các đỉnh liên thông, nhưng tam giác thứ hai không chạm vào gì cả. Vì vậy lời giải phải chấp nhận nhiều thành phần.
+
+## Từ vét cạn đến ý tưởng
+
+### Vét cạn
+
+Lấy một điểm và đi thẳng xuống. Cạnh đầu tiên bạn gặp có mặt của bạn ở phía trên nó. Để tìm cạnh đó, xét cả $m$ cạnh: giữ những cạnh có khoảng $x$ chứa điểm và nằm dưới nó, rồi lấy cạnh cao nhất. Với $p + q = 1{,}2 \cdot 10^5$ điểm và $m = 3 \cdot 10^4$ cạnh, đó là $3{,}6 \cdot 10^9$ bước mỗi bộ test: quá chậm.
+
+<PlanarFigure frame={overview('vi')} lang="vi" />
+
+Điều cần để ý: mỗi tia dừng ở một cạnh, và mọi thứ nằm giữa điểm và cạnh đó thuộc cùng một mặt. `q3` và `q4` dừng ở hai cạnh khác nhau, nhưng cả hai cạnh đều có mặt 2 ở phía trên. `q5` không gặp gì: nó ở mặt ngoài.
+
+### Thứ tự từ thấp đến cao
+
+Di chuyển một đường thẳng đứng từ trái sang phải. Tại mỗi thời điểm nó cắt một số cạnh, và bạn liệt kê được chúng từ thấp đến cao. Hai cạnh không cắt nhau không thể đổi chỗ trong danh sách này chừng nào đường thẳng còn cắt cả hai. Vậy danh sách chỉ thay đổi tại các đỉnh: một cạnh vào ở đầu trái và ra ở đầu phải của nó.
+
+Đó là một tập có thứ tự với các phép thêm và xóa. Khi đường quét tới một điểm hỏi, một lần tìm kiếm nhị phân cho cạnh cuối cùng không nằm phía trên điểm đó.
+
+### Từ cạnh tới mặt
+
+Bạn còn cần số thứ tự của mặt phía trên mỗi cạnh. Tách mỗi cạnh thành hai nửa cạnh và đi dọc biên của mỗi mặt một lần, giữ mặt đó ở bên trái. Khi đó mỗi nửa cạnh biết mặt của nó. Việc này tốn một lần sắp xếp quanh mỗi đỉnh.
+
+Còn một trường hợp: một thành phần nằm rời bên trong một mặt, như tam giác thứ hai của test mẫu. Vòng đi quanh phía ngoài của nó thuộc mặt bao quanh nó. Đó là mặt nào? Đây lại là một câu hỏi định vị điểm: lấy đỉnh trái nhất của thành phần và nhìn cạnh ngay bên dưới đỉnh đó.
+
+### Chạy được tới đâu
+
+- **Lượt quét:** sắp xếp $2m + q$ sự kiện, và mỗi sự kiện một thao tác trên tập: $O((m + q) \log (m + q))$.
+- **Các mặt:** sắp xếp các nửa cạnh quanh các đỉnh tốn $O(m \log m)$, các vòng đi tốn $O(m)$, các thành phần cần thêm một lượt quét.
+- **Độ lớn của số:** với $|x|, |y| \le C$, một tích có hướng có trị tuyệt đối không quá $8C^2$ (hai tích, mỗi tích không quá $(2C)^2$). Với $C = 10^9$ đó là $8 \cdot 10^{18}$, vừa `long long`, kiểu có giới hạn $9{,}22 \cdot 10^{18}$.
+- **Đệ quy:** không có.
+
+| $m = q$ | mọi cạnh cho mọi điểm ($m q$) | 1 giây? | quét ($3m \log_2 3m$) | 1 giây? |
+| --- | --- | --- | --- | --- |
+| 10³ | 10⁶ | được | 3,5·10⁴ | được |
+| 10⁴ | 10⁸ | được | 4,5·10⁵ | được |
+| 10⁵ | 10¹⁰ | không | 5,5·10⁶ | được |
+| 10⁶ | 10¹² | không | 6,5·10⁷ | còn tùy |
+
+<WillItPass rows={[{ ops: 3.6e10, label: 'mọi cạnh cho mọi điểm' }, { ops: 3.1e7, label: 'quét' }]} caption="10 bộ, m = 3·10⁴, p + q = 1,2·10⁵ · 2 giây" />
+
+Đo được trên một lưới bị bóp méo có $m = 99\,904$ cạnh: tìm các mặt mất 0,06 giây và $10^5$ truy vấn mất 0,05 giây, không tính thời gian đọc dữ liệu. Xét mọi cạnh mất 0,19 giây chỉ cho 2000 truy vấn trong số đó, tức khoảng 9 giây cho tất cả. Với $m = q = 10^6$, lượt quét mất 0,35 giây trên lưới và 1,7 giây khi mọi đoạn đều dài và cùng hoạt động: lúc đó tập rất lớn, và mỗi bước tìm kiếm là một lần trượt bộ nhớ đệm.
+
+## Ví dụ minh họa từng bước
+
+Tám đỉnh: 1 $(-7, -3)$, 2 $(0, -6)$, 3 $(7, -2)$, 4 $(6, 6)$, 5 $(-6, 5)$, 6 $(-3, 1)$, 7 $(2, 0)$, 8 $(2, 4)$. Chín cạnh: a = 1–2, b = 2–3, c = 3–4, d = 4–5, e = 5–1, f = 1–3, g = 6–7, h = 7–8, i = 8–6. Các điểm hỏi: `q1` $(0, -4)$, `q2` $(0, 2)$, `q3` $(4, 2)$, `q4` $(1, 5)$, `q5` $(8, 3)$.
+
+Hình vẽ có $V = 8$, $E = 9$, $C = 2$ thành phần và 4 mặt: mặt 1 ở dưới f, mặt 3 bên trong tam giác, mặt 2 nằm giữa tam giác và ngũ giác, và mặt ngoài 0. Đây là các số mà template cho ra.
+
+### Thêm: ba cạnh từ một đỉnh
+
+<GeometryFrame demo={sweepDemo} step={W.start} lang="vi" />
+
+Điều cần để ý: a, e và f đều bắt đầu ở đỉnh 1. Tại đó độ cao của chúng bằng nhau, nên **độ dốc** quyết định: a đi xuống, f đi lên một chút, e rất dốc. Thứ tự là a, f, e.
+
+### Một cạnh ra, cạnh tiếp theo vào
+
+<GeometryFrame demo={sweepDemo} step={W.swap} lang="vi" />
+
+Điều cần để ý: tại đỉnh 5, cạnh e bị xóa trước rồi d mới được thêm. Cạnh d thế chỗ e ở đầu cao nhất của danh sách: a, f, d.
+
+### Một thành phần mới vào ở giữa
+
+<GeometryFrame demo={sweepDemo} step={W.triangle} lang="vi" />
+
+Điều cần để ý: đỉnh 6 nằm giữa f và d, nên g và i vào giữa hai cạnh đó. Cạnh ngay bên dưới đỉnh trái nhất của tam giác là f. Đó chính là thông tin nói rằng "tam giác nằm trong mặt phía trên f".
+
+### Truy vấn: cạnh bên dưới
+
+<GeometryFrame demo={sweepDemo} step={W.q1} lang="vi" />
+
+Điều cần để ý: điểm `q1` nằm phía trên b ($\operatorname{cross} = 14 > 0$) và phía dưới f ($\operatorname{cross} = -21 < 0$). Một khi có một cạnh của danh sách nằm phía trên điểm thì mọi cạnh sau nó cũng vậy. Vì thế tìm kiếm nhị phân dùng được. Cạnh a đã được b thay thế.
+
+### Truy vấn: phía trên tam giác
+
+<GeometryFrame demo={sweepDemo} step={W.q4} lang="vi" />
+
+Điều cần để ý: cạnh ngay bên dưới `q4` là i, một cạnh của tam giác. Mặt phía trên i là mặt 2, mặt bao quanh tam giác, không phải phần bên trong. Nếu thiếu bước xử lý lồng nhau, vòng đi quanh tam giác sẽ bị coi là mặt ngoài, và đáp án sẽ sai.
+
+### Một cạnh thẳng đứng
+
+<GeometryFrame demo={sweepDemo} step={W.vertical} lang="vi" />
+
+Điều cần để ý: cạnh h thẳng đứng, và không có đoạn code riêng nào chạy. Đầu nhỏ hơn của nó theo thứ tự $(x, y)$ là đỉnh 7, nên nó vào ở đó, thế chỗ g, và ra ở đỉnh 8. "Phía trên h" nghĩa là "bên trái h".
+
+### Truy vấn: tam giác đã đi qua
+
+<GeometryFrame demo={sweepDemo} step={W.q3} lang="vi" />
+
+Điều cần để ý: `q3` có cùng mặt với `q4` nhưng cạnh bên dưới nó là cạnh khác: f. Cả hai nửa cạnh đều nằm trên biên của mặt 2.
+
+### Truy vấn: không có gì bên dưới
+
+<GeometryFrame demo={sweepDemo} step={W.q5} lang="vi" />
+
+Điều cần để ý: mọi cạnh đã kết thúc, tập rỗng, và đáp án là mặt ngoài.
+
+## Bài tập có hướng dẫn
+
+Trình chạy thực hiện vòng lặp sự kiện của template trên hình vẽ của bạn. Các cạnh được đặt tên a, b, c, … theo thứ tự nhập.
+
+<PointLocationViz client:visible lang="vi" />
+
+1. Giữ hình vẽ và hỏi `2 0, 2 2, 2 4, 2 5`. Ba trong số các điểm này nằm trên hình vẽ: lượt quét nhận ra từng điểm bằng cách nào? Cái gì ở ngay bên dưới điểm thứ tư?
+2. Hỏi `-7 -5, -7 3, 7 1, 7 -5`. Những điểm nào có một cạnh bên dưới? Vì sao cả bốn điểm vẫn ở mặt ngoài?
+3. Thêm cạnh `1-6`. Bây giờ có bao nhiêu mặt, và bao nhiêu vòng đi?
+4. Thêm `1-6` và `4-8`, rồi hỏi `0 5, 4 2`. Hai điểm có còn ở cùng một mặt không?
+5. Nhập các điểm `0 0, 4 0, 4 4, 0 4`, các cạnh `1-2 2-3 3-4 4-1` và các điểm hỏi `2 2, 2 -1, 2 5`. Các cạnh vào và ra theo thứ tự nào?
+
+<Hint title="Đáp án 1">
+$(2, 0)$ và $(2, 2)$ nằm trên cạnh h đang hoạt động: tích có hướng bằng 0. Tại $(2, 4)$, các cạnh h và i vừa bị xóa, nên không cạnh đang hoạt động nào chứa điểm; code nhận ra rằng cạnh bị xóa gần nhất kết thúc đúng ở đó. Bên dưới $(2, 5)$ là cạnh f: đỉnh 8 tại $(2, 4)$ đứng trước theo thứ tự $(x, y)$, và các cạnh của nó đã ra. Mặt là mặt 2, đúng như phải có.
+</Hint>
+
+<Hint title="Đáp án 2">
+Chỉ $(-7, 3)$: cạnh e bắt đầu ở $(-7, -3)$, đi lên rất dốc, và nằm ở phía dưới bên phải điểm này. Mặt phía trên e là mặt ngoài. Ba điểm còn lại không có gì bên dưới.
+</Hint>
+
+<Hint title="Đáp án 3">
+Vẫn 4 mặt, nhưng 4 vòng đi thay vì 5. Cạnh mới nối hai thành phần và không khép kín chu trình nào, nên vòng đi quanh tam giác và biên của mặt 2 nhập thành một vòng.
+</Hint>
+
+<Hint title="Đáp án 4">
+Không. Bây giờ có 5 mặt: đường 1–6–8–4 (đi qua cạnh 6–8) cắt mặt 2 thành một phần phía trên và một phần phía dưới.
+</Hint>
+
+<Hint title="Đáp án 5">
+Tại $(0, 0)$: a và d vào. Tại $(0, 4)$: d ra, c vào. Tại $(4, 0)$: a ra, b vào. Tại $(4, 4)$: b và c ra. Các cạnh thẳng đứng d và b ở trong tập khi đường quét đang đứng trên chúng. Các đáp án là bên trong, mặt ngoài, mặt ngoài.
+</Hint>
+
+## Vì sao đúng
+
+### Một thứ tự cho mọi thứ
+
+Với các điểm, viết $p < q$ khi $x_p < x_q$, hoặc $x_p = x_q$ và $y_p < y_q$. Mỗi đoạn đi từ đầu nhỏ $a$ tới đầu lớn $b$.
+
+Vì sao được phép coi $(x, y)$ như một tọa độ duy nhất? Thay mỗi điểm $(x, y)$ bằng $(x + \varepsilon y, y)$ với $\varepsilon > 0$ rất nhỏ. Phép biến đổi này tuyến tính, khả nghịch và giữ hướng: dấu của mọi tích có hướng không đổi, và các quan hệ "nằm trên đoạn", "cùng một mặt" cũng vậy. Dữ liệu chỉ có hữu hạn điểm, nên với $\varepsilon$ đủ nhỏ, các hoành độ mới của những điểm khác nhau đều khác nhau và có thứ tự đúng như các cặp $(x, y)$. Trong hình mới không có đoạn nào thẳng đứng và không có hai sự kiện nào ở cùng $x$, trừ khi chúng ở cùng một điểm. Bạn không bao giờ phải tính $\varepsilon$: code so sánh các cặp, và các tích có hướng không phụ thuộc vào nó.
+
+Từ đây trở đi, "phía trên", "phía dưới" và "đường quét" đều hiểu theo hình mới.
+
+### Bất biến của tập
+
+**Khẳng định.** Sau mọi sự kiện tại một điểm $p$, tập chứa đúng các đoạn có $a \le p < b$, và được xếp từ thấp đến cao theo vị trí ngay bên phải $p$.
+
+*Chứng minh.* Nửa đầu là rõ ràng: một đoạn vào ở $a$ và ra ở $b$.
+
+Về thứ tự, lấy hai đoạn đang hoạt động $s$ và $t$. Cả hai đều phủ một khoảng $(x', x' + \delta)$ ngay bên phải đường quét. Trên mọi khoảng mà cả hai cùng phủ, độ cao của $t$ trừ độ cao của $s$ là một hàm bậc nhất. Hàm này không bao giờ bằng 0 ở bên trong khoảng, vì hai đoạn chỉ gặp nhau tại đầu mút. Vậy nó giữ nguyên một dấu: một trong hai đoạn nằm phía trên đoạn kia chừng nào cả hai còn hoạt động.
+
+*Hàm so sánh tìm đúng dấu này.* Gọi $t$ là đoạn bắt đầu sau (hoặc cùng điểm), tại $a_t$. Khi đó $s$ đang hoạt động tại $a_t$. Nếu $\operatorname{cross}(a_s, b_s, a_t) \ne 0$ thì dấu của nó cho biết $t$ bắt đầu phía trên hay phía dưới $s$. Nếu bằng 0 thì $t$ bắt đầu ngay trên $s$, và đầu kia $b_t$ cho biết $t$ rời đi về phía nào. Giá trị thứ hai không thể bằng 0, vì khi đó $s$ và $t$ chồng lên nhau.
+
+Vậy hàm so sánh chính là thứ tự độ cao thật ngay bên phải đường quét: nó là một thứ tự chặt, và với một cặp, nó cho cùng một kết quả ở mọi thời điểm mà cả hai còn hoạt động. Đó là điều `std::set` cần. ∎
+
+Việc xóa trước khi thêm tại cùng một điểm là một phần của chứng minh này. Nếu một đoạn kết thúc ở $p$ và một đoạn bắt đầu ở $p$ cùng nằm trong tập, chúng không có khoảng chung nào, và "phía trên" không có nghĩa với chúng. Hai đoạn kết thúc ở $p$ thậm chí có thể đưa đoạn thứ ba vào một chu trình: $s_1$ dưới $s_2$, $s_2$ dưới $t$, $t$ dưới $s_1$.
+
+### Truy vấn
+
+**Khẳng định.** Nếu $q$ không nằm trên hình vẽ, đoạn cuối cùng $e$ của tập có $\operatorname{cross}(a_e, b_e, q) > 0$ là đoạn đầu tiên mà tia đi thẳng xuống từ $q$ gặp, và $q$ nằm trong mặt phía trên $e$.
+
+*Chứng minh.* Mọi đoạn đang hoạt động đều phủ hoành độ của $q$. Chúng được xếp theo độ cao ở đó, nên các đoạn nằm dưới $q$ tạo thành một đoạn đầu của tập, và phần tử cuối của đoạn đầu này là đoạn cao nhất nằm dưới $q$. Không có đoạn nào gặp tia ở giữa $q$ và $e$. Vì thế các điểm của tia nằm giữa $q$ và $e$ thuộc cùng mặt với $q$, và những điểm sát $e$ nằm ở phía trên của $e$. Nếu đoạn đầu rỗng, tia đi ra vô tận mà không gặp gì: mặt ngoài. ∎
+
+Nếu $q$ nằm trên hình vẽ, nó nằm trên một đoạn đang hoạt động (khi đó phần tử cuối của đoạn đầu $\operatorname{cross} \ge 0$ cho giá trị 0), hoặc nó là đầu lớn của một đoạn vừa bị xóa. Template kiểm tra cả hai.
+
+### Các mặt
+
+Khi tới một đỉnh theo một nửa cạnh, hãy rời đi theo cạnh kế tiếp **cùng chiều kim đồng hồ**, tính từ cạnh bạn vừa đi. Không có cạnh nào nằm giữa hai cạnh đó, nên mặt ở bên trái bạn không đổi. Mỗi nửa cạnh có một nửa cạnh liền sau và một nửa cạnh liền trước, nên các nửa cạnh tạo thành những vòng đi khép kín, và mỗi vòng có một mặt ở bên trái.
+
+*Ý chứng minh.* Trong một thành phần liên thông, biên của mỗi mặt là liên thông, nên mỗi mặt có đúng một vòng đi. Một mặt bị chặn được đi ngược chiều kim đồng hồ: diện tích dương. Phía ngoài của thành phần được đi cùng chiều kim đồng hồ: diện tích âm, hoặc bằng 0 nếu thành phần là một cây. Bây giờ vẽ mọi thành phần cùng nhau. Một mặt của cả hình vẽ là một mặt bị chặn của một thành phần (hoặc cả mặt phẳng), bỏ đi các thành phần nằm trong nó. Vậy nó có nhiều nhất một vòng đi với diện tích dương, cộng với vòng ngoài của mỗi thành phần nằm trực tiếp bên trong. [Đồ thị phẳng](../../graphs/planar-graphs/#tìm-các-mặt-từ-tọa-độ) nói thêm về các vòng đi và công thức Euler.
+
+### Lồng nhau
+
+**Khẳng định.** Gọi $v$ là đỉnh nhỏ nhất của một thành phần, và $e$ là đoạn nằm hẳn bên dưới $v$ và gần nhất. Vòng ngoài của thành phần thuộc mặt phía trên $e$; nếu không có đoạn nào như vậy thì thuộc mặt ngoài.
+
+*Chứng minh.* Theo thứ tự $(x, y)$, mọi điểm của thành phần đều không nhỏ hơn $v$, còn mọi điểm của tia nằm dưới $v$ đều nhỏ hơn $v$. Vì thế tia không bao giờ gặp chính thành phần này, và chạy ở phía ngoài nó. Đi xuống từ đó, đoạn đầu tiên là $e$. Vậy vùng nằm sát phía ngoài thành phần tại $v$ là mặt phía trên $e$. ∎
+
+Bản thân mặt phía trên $e$ có thể thuộc một vòng ngoài, vòng của thành phần chứa $e$. Đoạn $e$ đang hoạt động tại $v$ và không bắt đầu ở đó, nên đỉnh nhỏ nhất của thành phần chứa nó nhỏ hơn $v$. Vì vậy nếu bạn đi qua các thành phần theo thứ tự đỉnh nhỏ nhất, vòng đi cần dùng luôn đã được xử lý xong.
+
+### Phản ví dụ: các đoạn cắt nhau
+
+<PlanarFigure frame={crossFigure('vi')} lang="vi" />
+
+Điều cần để ý: ở bên trái, s nằm dưới t, và tập giữ thứ tự đó. Chúng cắt nhau, và tại `q` độ cao là $5{,}25$ với s và $2{,}25$ với t. Phép tìm hỏi s trước, thấy nó nằm phía trên `q`, và kết luận mọi thứ sau nó cũng nằm phía trên. Nó trả về "không có gì bên dưới", nhưng t ở ngay bên dưới. Cả phương pháp dựa trên việc "không có hai đoạn nào cắt nhau". Trước hết phải biến các giao điểm thành đỉnh.
+
+## Cài đặt
+
+| Hàm | Chi phí | Điều kiện |
+| --- | --- | --- |
+| `segments_below(segs, q)` | $O((m + q) \log (m + q))$ | không có hai đoạn nào cắt hay chồng lên nhau; chúng được phép chạm nhau; không có đoạn độ dài 0 |
+| `Subdivision(p, edges)` | $O(n + m \log m)$ | các cạnh chỉ gặp nhau tại đỉnh; không có cạnh lặp; nhiều thành phần và đỉnh cô lập đều được |
+| `.locate(q)` | $O((m + q) \log (m + q))$ | không có: điểm nằm trên hình vẽ nhận $-1$ |
+
+### Template
+
+<CodeFromFile path="templates/geometry/planar-point-location.cpp" mark="48-62,65,73,80-90,108,114-119,134-145,152" />
+
+- **Dòng 48–62 (`LowToHigh`):** thứ tự của hai đoạn, và thêm hai phép so sánh giữa một đoạn và một điểm. `is_transparent` cho phép tìm trong tập bằng một điểm.
+- **Dòng 65 và 73 (sự kiện):** thứ tự của tuple là điểm, rồi REMOVE, INSERT, QUERY. Không cần hàm so sánh cho sự kiện.
+- **Dòng 80–90 (một sự kiện):** xóa qua iterator đã lưu; thêm và lưu iterator; hoặc tìm. `upper_bound(p)` là đoạn đầu tiên nằm phía trên điểm, và đoạn đứng trước nó đi qua điểm hoặc nằm dưới điểm. Dòng cuối tìm những điểm chỉ là đầu phải của các đoạn.
+- **Dòng 108 (hướng):** nửa cạnh $2i$ đi từ đầu nhỏ tới đầu lớn, nên mặt bên trái nó là mặt **phía trên** cạnh $i$.
+- **Dòng 114–119 (quanh một đỉnh):** các nửa cạnh chẵn đi tới điểm lớn hơn và đứng trước; trong mỗi nhóm, một tích có hướng quyết định. Nửa cạnh liền sau của một nửa cạnh là nửa cạnh đứng ngay trước nửa cạnh ngược của nó trong thứ tự này.
+- **Dòng 134–145 (lồng nhau):** mỗi thành phần một vòng ngoài, xếp theo đỉnh nhỏ nhất, một lượt quét với `strict = true`.
+- **Dòng 152:** mặt phía trên đoạn bên dưới.
+
+**Tổng của diện tích dùng `__int128`.** Diện tích của một mặt đủ nhỏ cho `long long`, nhưng các tổng riêng phần dọc theo một đường xoắn ốc dài thì không.
+
+### Lời giải đầy đủ của bài toán mở đầu
+
+<CodeFromFile path="solutions/geometry/planar-point-location/pointlocation.cpp" mark="25-26,37,130-134" />
+
+**Truy vấn có số thập phân.** Nhân **mọi** tọa độ với $10^5$ rồi làm tròn. Việc này dời một điểm đi ít hơn $10^{-5}$, mà mỗi nhãn và mỗi điểm hỏi cách biên ít nhất $10^{-4}$, nên không điểm nào đổi mặt. Sau đó mọi thứ là số nguyên, tới $10^{11}$, và tích có hướng đạt tới $8 \cdot 10^{22}$: quá lớn cho `long long`, vừa với `__int128`.
+
+**Dùng `double` có đủ không?** Với bài này thì đủ, nhưng chỉ nhờ hai điều đề bài bảo đảm. Giữ nguyên tọa độ gốc, không nhân:
+
+- *Hai cạnh.* Các đỉnh là số nguyên tới $10^6$, nên mỗi tích là một số nguyên không quá $4 \cdot 10^{12} < 2^{53}$: hàm so sánh cho kết quả chính xác.
+- *Một điểm hỏi $q$ và một cạnh đang hoạt động.* Cạnh này không thẳng đứng, vì nếu thẳng đứng thì $q$ nằm trên nó. Tích có hướng bằng $\Delta x \cdot h$, với $\Delta x$ là bề rộng của cạnh và $h$ là khoảng cách theo phương thẳng đứng từ $q$ tới cạnh, ít nhất $10^{-4}$. Sai số làm tròn chỉ làm $h$ thay đổi ít hơn $10^{-8}$, và việc đọc số thập phân chỉ dời $q$ đi ít hơn $10^{-9}$. Vậy dấu luôn đúng, và không test nào làm nó sai được.
+
+Với các điểm nguyên không có khoảng cách tối thiểu như vậy thì `double` sai. Lấy đoạn từ $(0, 0)$ tới $(10^9, 10^9 - 1)$ và $q = (10^9 - 1, 10^9 - 2)$: tích có hướng là $-1$, nhưng hai tích làm tròn về cùng một giá trị `double`, và kết quả là 0, tức "nằm trên đoạn". Bản số nguyên không cần chứng minh nào như thế, và cũng đủ nhanh: nhiều nhất 0,94 giây trên các test lớn, mỗi test có 10 bộ đầy đủ.
+
+**Nhãn.** Định vị nhãn và điểm hỏi trong một lần gọi. Các nhãn điền `label[face]`, còn các điểm hỏi đọc nó.
+
+## Lỗi thường gặp
+
+1. **Chỉ sắp xếp sự kiện theo $x$.** <BugBadge bug="tie" /> Với cùng $x$, các phép xóa, thêm và hỏi của những điểm khác nhau bị trộn lẫn.
+
+   ```cpp
+   return a.x < b.x || (a.x == b.x && a.type < b.type);   // y is missing
+   ```
+
+   Test nhỏ: test mẫu sai; cả 7 trường hợp biên của bộ kiểm thử đều sai.
+
+2. **Thêm trước khi xóa tại cùng một điểm.** Hai đoạn kết thúc ở $p$ và một đoạn bắt đầu ở đó cùng nằm trong tập. Khi đó hàm so sánh có thể chứa một chu trình, và tập bị hỏng.
+
+   ```cpp
+   enum { INSERT, REMOVE, QUERY };   // wrong order
+   ```
+
+   Test nhỏ: trường hợp biên 1 của bộ kiểm thử, tức test mẫu. Chương trình cũng có thể bị lỗi khi chạy.
+
+3. **Thiếu phép thử thứ hai ở đầu trái chung.** Hai đoạn từ cùng một đỉnh có tích có hướng bằng 0, và hàm so sánh nói "bằng nhau": tập từ chối đoạn thứ hai.
+
+   ```cpp
+   return cross(e.a, e.b, f.a) > 0;   // and nothing for == 0
+   ```
+
+   Test nhỏ: bất kỳ đỉnh nào có hai cạnh đi sang phải, ví dụ góc trái của một hình vuông có đường chéo.
+
+4. **So độ cao của hai đầu trái.** Hai đầu trái có $x$ khác nhau. Một đoạn dài đi lên có thể bắt đầu thấp mà nằm rất cao phía trên một đoạn bắt đầu sau.
+
+   ```cpp
+   return e.a.y < f.a.y;
+   ```
+
+   Test nhỏ: trường hợp biên 4 của bộ kiểm thử, một tam giác nhỏ nằm dưới cạnh xiên dài của một tam giác lớn. Viết đúng như dòng trên thì còn mất mọi đầu trái chung, giống lỗi 3.
+
+5. **Bỏ qua các thành phần nằm rời.** Vòng ngoài của mọi thành phần đều nhận mặt 0. Test mẫu **vẫn qua**, vì không có điểm hỏi nào của nó nằm ngay phía trên tam giác rời.
+
+   Test nhỏ: trường hợp biên 2 của bộ kiểm thử, một hình vuông trong một hình vuông với một điểm hỏi ngay phía trên hình vuông bên trong.
+
+6. **Xử lý các thành phần theo thứ tự trong dữ liệu vào.** Mặt bên dưới bị hỏi trước khi nó được biết.
+
+   Test nhỏ: trường hợp biên 3 của bộ kiểm thử, hai hình vuông cái này ở trên cái kia trong một hình vuông lớn, và hình phía trên đứng trước trong dữ liệu vào. Các test nhỏ ngẫu nhiên không tìm ra lỗi này.
+
+7. **Chọn sai láng giềng quanh một đỉnh.** Nếu đi ngược chiều kim đồng hồ thay vì cùng chiều, các vòng đi nhảy qua cạnh, và các diện tích không còn ý nghĩa.
+
+   ```cpp
+   nxt[twin] = out[v][(k + 1) % d];   // should be k - 1
+   ```
+
+   Test nhỏ: test mẫu. Nếu mỗi đỉnh chỉ có hai cạnh thì không thấy được lỗi: với $d = 2$ hai lựa chọn là như nhau.
+
+8. **Cắt bỏ phần lẻ, hoặc dùng `long long` sau khi nhân.** <BugBadge bug="overflow" /> Với hệ số 1000, một điểm hỏi rơi đúng vào cạnh; với hệ số $10^5$ và `long long`, các tích bị tràn số.
+
+   Test nhỏ: trường hợp biên 4 của bộ kiểm thử (điểm hỏi cách cạnh $0{,}0001$) và trường hợp biên 7 (các góc của hộp tọa độ, và một điểm hỏi cách cạnh dưới của hộp 600 đơn vị).
+
+**Ở đây không phải là lỗi:** vị trí của QUERY giữa các sự kiện tại cùng một điểm. Nó chỉ quan trọng với những điểm hỏi là đỉnh của hình vẽ, và bài này không có điểm nào như vậy. Trong template thì nó quan trọng, nên hãy giữ thứ tự xóa, thêm, hỏi.
+
+## Sinh test và so sánh
+
+Quy trình chung (cách tổ chức bộ kiểm thử, các chế độ của bộ sinh, `stress.sh`, thu nhỏ test) nằm ở [Quy trình stress test](../../../notebook/stress-testing-workflow/). Mục này chỉ giữ những gì riêng cho hình vẽ trên mặt phẳng.
+
+| Bài | Vét cạn | Trường hợp biên |
+| --- | --- | --- |
+| Point Location (UVa 12310, mở đầu) | cắt mặt phẳng thành các dải đứng, nối các khe thông nhau bằng DSU | 7 |
+| 平面图 (Luogu P4073) | các ô của những dải đứng, rồi tìm cận nhỏ nhất có thể | 8 |
+| Roads (Codeforces 1402B) | thử mọi cặp đầu mút; một checker kiểm tra mọi đáp án hợp lệ | 7 |
+| Fly Hunt (Timus 1848) | mỗi con ruồi với mỗi đa giác | 6 |
+| Water Falls (UVa 833) | đi theo từng giọt nước, xét mọi đoạn | 5 |
+| TOYS, Toy Storage (POJ 2318, 2398) | đếm số tường ở bên trái / so từng cặp đồ chơi | 5 và 6 |
+
+**Cách sinh một hình vẽ.** Các đoạn ngẫu nhiên gần như luôn cắt nhau. Hãy lấy các điểm ngẫu nhiên, dựng một tam giác phân nào đó, rồi xóa bớt cạnh. Với bài đòi hỏi hai phía của mỗi cạnh là hai mặt khác nhau, chỉ xóa một cạnh nếu điều đó vẫn đúng. Đặt nhiều hình vẽ như vậy vào các hộp, và đặt một hộp vào trong một mặt của hình vẽ khác: cách này cho các thành phần lồng nhau.
+
+<CodeFromFile path="solutions/geometry/planar-point-location/pointlocation.gen.cpp" mark="9-17" />
+
+Các dòng được đánh dấu là danh sách trường hợp biên. Các dạng max là một lưới bị bóp méo có đường chéo, một đường zíc zắc gồm các cạnh dài cùng hoạt động một lúc, và 2500 hình vuông, cái sau nằm trong cái trước.
+
+<CodeFromFile path="solutions/geometry/planar-point-location/pointlocation.brute.cpp" />
+
+Bản vét cạn không dùng nửa cạnh, cũng không dùng lượt quét: nó cắt mặt phẳng tại mỗi đỉnh và nối các ô kề nhau ở những chỗ không có cạnh ngăn cách.
+
+Chạy: `bash ../../../scripts/stress.sh pointlocation 500` trong `solutions/geometry/planar-point-location` (Windows: `stress.bat`), hoặc
+`python3 scripts/run_cpp_tests.py templates/geometry/planar-point-location.cpp templates/geometry/planar-point-location.test.cpp solutions/geometry/planar-point-location --max 3` từ thư mục gốc của repo.
+
+**Bộ kiểm thử đã bắt được gì.** Các lỗi được cố ý cài vào lời giải: lỗi 1 (cả 7 trường hợp biên), lỗi 2 (trường hợp 1), lỗi 3 (tất cả), lỗi 4 (tất cả; chỉ trường hợp 4 nếu đã sửa phần đầu mút chung), lỗi 5 (trường hợp 2, 3, 4), lỗi 6 (chỉ trường hợp 3), lỗi 7 (trường hợp 1, 5, 6), hệ số 1000 (trường hợp 4, 5, 7), `long long` (trường hợp 7). Dùng `double` cho tích có hướng thì qua mọi test, và phải như vậy: xem chứng minh [ở trên](#lời-giải-đầy-đủ-của-bài-toán-mở-đầu).
+
+**Khi một test sai,** trước hết hãy in $V - E + F$ và $C + 1$. Nếu chúng khác nhau, các mặt đã sai: xem lại thứ tự quanh các đỉnh. Nếu chúng bằng nhau, hãy in tập sau mỗi sự kiện của một test nhỏ và so với hình vẽ.
+
+**Danh sách trường hợp biên cho định vị điểm:**
+
+- cạnh thẳng đứng; điểm hỏi có cùng $x$ với một đỉnh, phía trên và phía dưới nó;
+- nhiều cạnh bắt đầu hoặc kết thúc tại một đỉnh;
+- điểm hỏi trên một cạnh, trên một đỉnh, trên một đỉnh mà mọi cạnh đều kết thúc ở đó;
+- điểm hỏi ở bên trái và bên phải tất cả, và phía trên tất cả;
+- hai thành phần, một thành phần nằm trong một thành phần, hai thành phần cái này ở trên cái kia trong cùng một mặt;
+- một cạnh có cùng một mặt ở hai phía, một cây (một mặt);
+- tọa độ lớn nhất, và số thập phân sát một cạnh.
+
+Các bộ kiểm thử của trang này gộp lại phủ hết mọi mục.
+
+## Đi sâu hơn
+
+Lớp này bắt đầu với một bài dễ hơn (các tường có thứ tự), rồi dùng cùng lượt quét đó cho các miền đóng, cho nước rơi và cho việc xây đường. Sau đó nó biến các mặt thành một đồ thị, và kết thúc với truy vấn online: dải đứng, một treap bền vững có template đã kiểm thử, và hai cấu trúc kinh điển được mô tả bằng lời.
+
+## Các biến thể
+
+### Các phần có thứ tự: chỉ cần tìm kiếm nhị phân
+
+POJ [2318 TOYS](http://poj.org/problem?id=2318): một cái hộp được chia bởi $n \le 5000$ bức tường đi từ cạnh trên tới cạnh dưới. Chúng không cắt nhau và được cho từ trái sang phải. Với mỗi món trong $m \le 5000$ món đồ chơi, tìm ngăn chứa nó.
+
+"Món đồ chơi ở bên phải tường $i$" đúng với một đoạn đầu của dãy tường, vì các tường không bao giờ đổi thứ tự. Vậy hãy tìm kiếm nhị phân độ dài của đoạn đầu đó, mỗi bước một tích có hướng. Không có sự kiện, không có tập.
+
+<CodeFromFile path="solutions/geometry/planar-point-location/toys.cpp" mark="28-36" />
+
+Trong bài POJ [2398 Toy Storage](http://poj.org/problem?id=2398), các tường chưa được sắp xếp. Hãy sắp xếp chúng theo đầu trên: chúng không cắt nhau, nên khi đó các đầu dưới cũng có thứ tự.
+
+**Bẫy:** dấu. Trong hai bài này góc trên trái có $y$ **lớn hơn**. Hãy cố định một hướng (ở đây là từ đầu dưới lên đầu trên), và kiểm tra dấu bằng tay với một món đồ chơi.
+
+**Chi phí.** $O((n + m) \log n)$ mỗi hộp.
+
+### Miền đóng: biên cũng được tính
+
+Timus [1848 Fly Hunt](https://acm.timus.ru/problem.aspx?space=1&num=1848&locale=en): các đa giác đơn không có điểm chung, ngược chiều kim đồng hồ, tổng cộng $10^5$ đỉnh, và $10^5$ con ruồi. Có bao nhiêu con ruồi nằm trong hoặc trên biên của mỗi đa giác?
+
+Các đa giác không có điểm chung, nên không cần đi quanh các mặt. Cho mỗi cạnh biết đa giác chứa nó và một bit: phần trong có nằm phía trên cạnh không? Với đa giác ngược chiều kim đồng hồ, điều đó đúng với đúng những cạnh được cho từ đầu nhỏ tới đầu lớn. Với mỗi con ruồi:
+
+- nếu nó nằm trên một đỉnh hoặc một cạnh: tính cho đa giác đó;
+- nếu không, nhìn cạnh ngay bên dưới: tính cho đa giác của cạnh nếu phần trong nằm phía trên cạnh.
+
+Ở đây các điểm hỏi **có** nằm trên hình vẽ, nên thứ tự xóa, thêm, hỏi là quan trọng, và phép kiểm tra một điểm mà tại đó chỉ có cạnh kết thúc (đỉnh phải nhất của một đa giác) cũng vậy.
+
+<CodeFromFile path="solutions/geometry/planar-point-location/flyhunt.cpp" mark="64-65,80-84" />
+
+**Chi phí.** $O((n + v) \log (n + v))$ với $v$ đỉnh; nhiều nhất 0,41 giây trên các test lớn của bộ kiểm thử.
+
+### Bắn tia: nước rơi xuống đâu
+
+UVa [833 Water Falls](https://onlinejudge.org/external/8/833.pdf): các đoạn thẳng nghiêng trên không. Nước từ một nguồn rơi thẳng xuống; trên một đoạn, nó chảy tới đầu thấp rồi rơi tiếp. Nước chạm đất ở $x$ nào?
+
+Hỏi "đoạn nào ở ngay bên dưới" một lần cho mỗi nguồn, và một lần cho đầu thấp của mỗi đoạn. Đầu đó nằm trên chính đoạn của nó, nên hãy tìm đoạn nằm **hẳn** bên dưới (`lower_bound` thay cho `upper_bound`). Các đáp án tạo thành một rừng: đoạn $i$ trỏ tới đoạn nằm dưới đầu thấp của nó. Nước luôn đi xuống, nên nếu bạn xử lý các đoạn theo độ cao tăng dần của đầu thấp thì đoạn tiếp theo luôn đã xong.
+
+**Chi phí.** $O((NP + NS) \log (NP + NS))$ mỗi bộ với $NP$ đoạn và $NS$ nguồn.
+
+### Đồ thị đối ngẫu: bức tường lớn nhất phải nhỏ nhất
+
+Luogu [P4073 平面图](https://www.luogu.com.cn/problem/P4073): một hình vẽ liên thông với $n, m \le 10^5$, mỗi cạnh có một trọng số. Với mỗi cặp trong $q \le 10^5$ cặp điểm $(A, B)$: vẽ một đường cong từ $A$ tới $B$ không bao giờ vào mặt ngoài và không đi qua đỉnh nào. Hãy làm cho trọng số lớn nhất mà nó cắt qua càng nhỏ càng tốt.
+
+1. Tìm các mặt, và mặt của mỗi điểm $A$, $B$. Tọa độ các điểm hỏi là bội của $0{,}5$: nhân đôi tất cả.
+2. Dựng **đồ thị đối ngẫu (dual graph)**: một đỉnh cho mỗi mặt bị chặn, và với mỗi cạnh của hình vẽ, một cạnh đối ngẫu giữa hai mặt ở hai phía của nó. Bỏ qua các cạnh kề mặt ngoài.
+3. Đáp án là nút cổ chai (bottleneck) nhỏ nhất giữa hai đỉnh của đồ thị đối ngẫu: trọng số lớn nhất trên đường đi trong một [Cây khung nhỏ nhất](../../graphs/mst/).
+
+Ở bước 3, chạy Kruskal với một DSU hợp theo kích thước và **không nén đường đi**, và lưu trên mỗi liên kết trọng số lúc nó được tạo. Liên kết ở cao hơn được tạo sau, nên trọng số của nó không nhỏ hơn. Để trả lời một truy vấn, leo lên từ hai đỉnh, luôn theo trọng số nhỏ hơn, cho tới khi chúng gặp nhau. Trọng số dùng cuối cùng là đáp án. Độ sâu là $O(\log F)$. Đây là một bản gọn của [Cây tái dựng Kruskal](../../data-structures/kruskal-reconstruction-tree/).
+
+Trong test mẫu, bốn hình vuông đơn vị gặp nhau tại $(2, 2)$, và các cạnh trong có trọng số 1, 2, 3, 4:
+
+| Bước Kruskal | Nối | Các nhóm hình vuông |
+| --- | --- | --- |
+| trọng số 1 | dưới trái, dưới phải | (dưới trái, dưới phải), (trên trái), (trên phải) |
+| trọng số 2 | dưới phải, trên phải | (dưới trái, dưới phải, trên phải), (trên trái) |
+| trọng số 3 | dưới trái, trên trái | cả bốn |
+
+Từ dưới trái tới trên phải: 2. Từ trên trái tới dưới phải: 3. Truy vấn thứ ba bắt đầu ở mặt ngoài: $-1$.
+
+<CodeFromFile path="solutions/geometry/planar-point-location/planegraph.cpp" mark="125-147,168-178" />
+
+**Chi phí.** $O((n + m + q) \log (n + m + q))$; nhiều nhất 0,58 giây trên các test lớn của bộ kiểm thử.
+
+**Bẫy:** hai mặt có thể bị ngăn cách dù cả hai đều bị chặn: hai tam giác chỉ chung một đỉnh. Đường cong không được đi qua đỉnh đó, còn đường vòng là mặt ngoài: $-1$ (trường hợp biên 4 của bộ kiểm thử).
+
+### Roads: nối các đoạn mà không cắt nhau
+
+Codeforces [1402B - Roads](https://codeforces.com/problemset/problem/1402/B): $N \le 10^5$ đoạn thẳng không có điểm chung. Thêm $N - 1$ đoạn giữa các đầu mút của chúng, sao cho mọi thứ liên thông và hai đoạn chỉ gặp nhau tại đầu mút.
+
+Quét như trước. Giữa hai láng giềng trong tập có một vùng trống. Với mỗi vùng, nhớ `last`: đầu mút gần nhất đã thấy trên biên của nó. Khi một đoạn mới bắt đầu tại $p$, nó bắt đầu bên trong một vùng: nối $p$ với `last` của vùng đó.
+
+<PlanarFigure frame={roadsFigure('vi')} lang="vi" />
+
+Điều cần để ý: các đường nét đứt được đánh số theo thứ tự mà lượt quét tạo ra chúng. Mỗi đường đi ngược về điểm gần nhất của vùng mà một đoạn mới bắt đầu trong đó. Đường 4 bắt đầu ở $(5, 1)$ và đi ngược về đầu phải của e, đoạn từ $(2, 3)$ tới $(4, 2)$.
+
+*Vì sao không có gì cắt nhau.* Gọi $e$ và $f$ là các đoạn nằm dưới và nằm trên vùng. Từ lúc `last` được gán, không có đoạn nào bắt đầu hay kết thúc trong vùng này, và hai biên của nó vẫn như cũ. Vậy phần của vùng nằm giữa `last` và $p$ là một hình thang, giới hạn bởi $e$, $f$ và hai đường thẳng đứng (có thể thiếu một trong hai đoạn $e$, $f$). Nó lồi và chứa cả hai điểm, nên nó chứa con đường mới. Điểm $p$ nằm hẳn giữa $e$ và $f$, nên con đường chỉ có thể chạm chúng tại `last`. Sau đó, `last` là $p$ cho các vùng ở cả hai phía của đoạn mới, nên các đường về sau trong những vùng này nằm bên phải $p$. Mỗi đoạn sau đoạn đầu tiên được nối với một đoạn trước đó: liên thông, với $N - 1$ đường.
+
+<CodeFromFile path="solutions/geometry/planar-point-location/roads.cpp" mark="56-69" />
+
+**Bẫy:** khi một đoạn kết thúc, các vùng nằm dưới và nằm trên nó nhập làm một, và đầu mút của nó là `last` mới của vùng đó. Nếu không cập nhật, con đường tiếp theo có thể cắt đoạn vừa kết thúc (các trường hợp biên 1, 3, 4, 5 của bộ kiểm thử).
+
+**Chi phí.** $O(N \log N)$; nhiều nhất 0,36 giây trên các test lớn của bộ kiểm thử, giới hạn là 1,5 giây.
+
+### Các thành phần tách rời: xem kỹ các vòng đi
+
+<PlanarFigure frame={walksFigure('vi')} lang="vi" />
+
+Điều cần để ý: mặt 2 của ví dụ minh họa có hai vòng đi. Vòng phía ngoài ngược chiều kim đồng hồ, hai lần diện tích của nó là 208. Vòng quanh tam giác cùng chiều kim đồng hồ, hai lần diện tích là $-20$. Cộng lại: 188, hai lần diện tích thật của mặt. Tia nét đứt từ đỉnh 6 dừng ở cạnh f, và mặt phía trên f là mặt của vòng phía ngoài.
+
+Template trả về các giá trị này trong `area2`. Để kiểm tra một hình vẽ, hãy dùng công thức Euler với $C$ thành phần có cạnh và $V$ không tính các đỉnh cô lập: $V - E + F = C + 1$. Ở đây $8 - 9 + 4 = 3$.
+
+### Truy vấn online: dải đứng
+
+Bây giờ mỗi truy vấn phải được trả lời trước khi biết truy vấn tiếp theo. Vẽ một đường thẳng đứng qua mỗi đỉnh. Bên trong một **dải đứng (slab)** nằm giữa hai đường kề nhau, các cạnh không thay đổi và có thứ tự cố định.
+
+<PlanarFigure frame={slabFigure('vi')} lang="vi" />
+
+Điều cần để ý: tám đỉnh cho bảy giá trị $x$ khác nhau, và điểm `q4` nằm trong dải giữa $x = 0$ và $x = 2$. Trong dải đó các cạnh từ thấp đến cao là b, f, g, i, d.
+
+Lưu một mảng đã sắp xếp cho mỗi dải. Một truy vấn làm hai lần tìm kiếm nhị phân: tìm dải, rồi tìm vị trí trong dải. Tổng cộng $O(\log m)$, với code rất đơn giản. Cạnh thẳng đứng không nằm trong dải nào, và điểm hỏi có cùng $x$ với một đỉnh cần được xử lý cẩn thận; lưu một danh sách cho mỗi đỉnh theo thứ tự $(x, y)$, như ở mục sau, giải quyết được cả hai.
+
+Vấn đề là bộ nhớ: một cạnh được lưu trong mọi dải mà nó đi qua. Với $m$ cạnh lồng nhau, mỗi cạnh bắt đầu trước và kết thúc sau cạnh kế tiếp, các mảng có tổng cộng $m^2$ phần tử. Với $m = 10^5$ và mỗi phần tử 4 byte, đó là 40 GB. Dải đứng dùng được khi có tới vài nghìn cạnh.
+
+### Truy vấn online: treap bền vững
+
+Hai dải kề nhau chỉ khác nhau ở rất ít cạnh. Vậy hãy lưu danh sách có thứ tự dưới dạng một cây cân bằng và giữ **mọi phiên bản** của nó: đây là dạng [bền vững (persistent)](../../data-structures/persistent-data-structures/) của lượt quét. Sarnak và Tarjan giới thiệu cách này năm 1986 cho chính bài toán này.
+
+- **Dựng:** chạy lượt quét không có truy vấn trên một [Persistent Treap](../../data-structures/persistent-treap/). Thêm hoặc xóa chỉ sao chép các nút trên đường tìm kiếm và trên các đường của phép tách hoặc gộp, kỳ vọng $O(\log m)$. Sau các sự kiện của mỗi đỉnh, lưu gốc.
+- **Truy vấn:** tìm kiếm nhị phân đỉnh cuối cùng $\le q$ theo thứ tự $(x, y)$, lấy gốc của nó, và đi xuống: nếu đoạn của nút đi qua $q$ hoặc nằm dưới $q$ thì ghi nhớ nó và rẽ phải, nếu không thì rẽ trái.
+
+<CodeFromFile path="templates/geometry/persistent-point-location.cpp" mark="58-61,81-98,104-116,118-130" />
+
+- **Dòng 58–61 (`copy`):** các nút không bao giờ bị sửa sau khi được tạo.
+- **Dòng 81–98:** phép thêm chỉ tách cây con nằm dưới nút mới; phép xóa gộp hai con.
+- **Dòng 104–116:** mỗi đỉnh một phiên bản, với thứ tự sự kiện như trước.
+- **Dòng 118–130:** truy vấn, có cả hai phép kiểm tra cho điểm nằm trên hình vẽ.
+
+**Chi phí.** Kỳ vọng $O(m \log m)$ thời gian và bộ nhớ để dựng, kỳ vọng $O(\log m)$ mỗi truy vấn. Đo được với $m = 10^5$: với các đoạn dài cùng hoạt động một lúc, 4,0 triệu nút 16 byte (64 MB, 20 nút mỗi lần cập nhật), dựng mất 0,17 giây và $10^6$ truy vấn mất 1,5 giây; với một lưới bị bóp méo, 2,1 triệu nút, 0,06 giây và 0,4 giây. Mảng các nút lớn lên bằng cách nhân đôi, nên có lúc bản cũ và bản mới cùng tồn tại: chương trình đo với các đoạn dài có lúc dùng tới khoảng 150 MB.
+
+Sarnak và Tarjan chỉ cần bộ nhớ $O(m)$, với một cây khéo hơn chỉ đổi ít con trỏ mỗi lần cập nhật. Trong kỳ thi, sao chép đường đi là đủ.
+
+**Mặt.** Dựng `Subdivision` từ cùng các cạnh đó theo cùng thứ tự. Với truy vấn có kết quả `seg`, mặt là `left[2 * seg]`.
+
+### Bản đồ hình thang
+
+Một cấu trúc online khác, hay được dùng trong thực tế (trapezoidal map). Từ mỗi đầu mút, vẽ một vách đứng lên trên và xuống dưới cho tới đoạn gần nhất.
+
+<PlanarFigure frame={trapFigure('vi')} lang="vi" />
+
+Điều cần để ý: ba đoạn thẳng cùng các vách của chúng chia cái hộp thành 10 hình thang. (Khi các đoạn có chung đầu mút, một số hình là tam giác.) Nói chung có nhiều nhất $3n + 1$ hình thang với $n$ đoạn. Mỗi hình thang bắt đầu ở vách trái của nó. Có một hình bắt đầu ở cạnh trái của hộp, nhiều nhất hai hình ở mỗi đầu trái, và nhiều nhất một hình ở mỗi đầu phải.
+
+**Dựng.** Thêm các đoạn theo **thứ tự ngẫu nhiên**. Giữ các hình thang và một đồ thị tìm kiếm: mỗi câu hỏi là "bên trái hay bên phải đầu mút này?" hoặc "phía trên hay phía dưới đoạn này?", và mỗi lá là một hình thang. Một đoạn mới thay các hình thang mà nó đi qua bằng các hình mới, và thay các lá của chúng bằng những cây nhỏ có câu hỏi mới.
+
+**Chi phí kỳ vọng** (*ý chứng minh*, phân tích ngược). Nhìn bước $i$ theo chiều ngược: bỏ đi một đoạn ngẫu nhiên trong $i$ đoạn. Một hình thang chỉ biến mất nếu một trong nhiều nhất 4 đoạn giới hạn nó bị bỏ, với xác suất nhiều nhất $4 / i$. Có nhiều nhất $3i + 1$ hình thang, nên trung bình có $O(1)$ thay đổi: bộ nhớ kỳ vọng $O(n)$. Với một điểm hỏi cố định, hình thang chứa nó thay đổi ở bước $i$ với xác suất nhiều nhất $4 / i$, và mỗi lần thay đổi thêm nhiều nhất 3 câu hỏi. Tổng không quá $12 (1 + \frac12 + \dots + \frac1n) = O(\log n)$. Việc dựng cần một lần định vị cho mỗi đoạn: kỳ vọng $O(n \log n)$.
+
+Kỳ vọng ở đây lấy theo thứ tự thêm, không theo dữ liệu vào. Trong kỳ thi, treap bền vững ngắn hơn: nó không có con trỏ tới các hình kề bên.
+
+### Hệ phân cấp của Kirkpatrick
+
+Ý tưởng thứ ba cho cận trong trường hợp xấu nhất: $O(\log n)$ mỗi truy vấn với bộ nhớ $O(n)$ (Kirkpatrick, 1983).
+
+Bắt đầu với một tam giác phân của một tam giác lớn. Bỏ đi một tập các đỉnh bậc nhỏ, không có hai đỉnh nào kề nhau, rồi tam giác phân lại các lỗ. Lặp lại cho tới khi chỉ còn tam giác lớn. Mỗi tam giác mới chỉ chồng lên vài tam giác của mức trước: lưu các liên kết này. Một truy vấn bắt đầu ở tam giác lớn và đi xuống từng mức một.
+
+*Vì sao bỏ được một tỉ lệ cố định* (*ý chứng minh*). Một tam giác phân có $n$ đỉnh có ít hơn $3n$ cạnh, nên tổng các bậc nhỏ hơn $6n$, và mỗi bậc ít nhất là 3. Nếu một nửa số đỉnh có bậc ít nhất 9 thì tổng ít nhất là $\frac n2 \cdot 9 + \frac n2 \cdot 3 = 6n$, mâu thuẫn. Vậy có hơn $n / 2$ đỉnh có bậc nhiều nhất 8. Chọn chúng theo kiểu tham lam: mỗi lần chọn cấm nhiều nhất 8 đỉnh khác, nên chọn được ít nhất $n / 18$ đỉnh (ba góc của tam giác lớn phải ở lại, điều đó thay đổi rất ít). Số mức là $O(\log n)$, và một truy vấn xét không quá 8 tam giác mỗi mức.
+
+Các hằng số lớn, nên đây là một kết quả để biết, không phải để cài đặt.
+
+### Bảng chọn biến thể
+
+| Tình huống | Công cụ |
+| --- | --- |
+| các tường có thứ tự cố định | [tìm kiếm nhị phân](#các-phần-có-thứ-tự-chỉ-cần-tìm-kiếm-nhị-phân) |
+| biết trước mọi truy vấn | lượt quét của trang này |
+| cần đáp án trước truy vấn tiếp theo, $m$ tới vài nghìn | [dải đứng](#truy-vấn-online-dải-đứng) |
+| cần đáp án trước truy vấn tiếp theo, $m$ tới $10^5$ | [treap bền vững](#truy-vấn-online-treap-bền-vững) |
+| các đa giác đóng rời nhau | [đa giác chứa cạnh và một bit cho mỗi cạnh](#miền-đóng-biên-cũng-được-tính), không cần các mặt |
+| đường đi giữa các vùng, tường có chi phí | các mặt, rồi [đồ thị đối ngẫu](#đồ-thị-đối-ngẫu-bức-tường-lớn-nhất-phải-nhỏ-nhất) |
+| điểm gần nhất trong $n$ điểm cố định | [Cây k-d](../../data-structures/k-d-tree/); về lý thuyết là [các miền Voronoi](#liên-hệ-và-lịch-sử) |
+
+## Trường hợp đặc biệt và tối ưu
+
+- **Điểm hỏi là bội của một nửa.** Nhân mọi thứ với 2. Nói chung, nhân các đỉnh **và** các điểm hỏi với cùng một hệ số, rồi tính lại cận $8C^2$.
+- **Một tập nhanh.** Với $10^5$ đoạn, set là đủ nhanh. Các đoạn ngắn (một lưới) giữ cho nó nhỏ: khoảng $\sqrt m$ cạnh đang hoạt động thay vì $m$.
+- **Chỉ cần trong hay ngoài.** Nếu bạn chỉ cần "trong hay ngoài một đa giác" thì không cần các mặt: giữ một bit cho mỗi cạnh như trong Fly Hunt, hoặc đếm số cạnh bên dưới.
+- **Các cạnh chạm nhau.** `segments_below` cho phép một đầu mút nằm bên trong một đoạn khác. `Subdivision` thì không: ở đó điểm chạm phải là một đỉnh, và cạnh phải được tách.
+- **Cạnh lặp** tạo ra một mặt có diện tích 0 giữa hai bản sao, và hàm so sánh không xếp được thứ tự cho chúng. Hãy bỏ cạnh trùng trước.
+- **Các hộp.** Nếu mọi cạnh đều nằm ngang hoặc thẳng đứng, lượt quét này chạy được mà không cần tích có hướng: độ cao của một cạnh nằm ngang chính là khóa của nó.
+
+## Liên hệ và lịch sử
+
+**Liên hệ.** Tập xếp theo độ cao chính là tập mà [Đường quét](../sweep-line/#có-cặp-đoạn-nào-cắt-nhau-không-shamoshoey) dùng để phát hiện giao điểm; ở đây đã biết trước là không có. Đếm số mặt mà không có tọa độ nằm ở [Đồ thị phẳng và công thức Euler](../../graphs/planar-graphs/). Kiểm tra với một đa giác nằm ở [Diện tích đa giác và vị trí điểm](../polygon-area-point-location/).
+
+**Điểm gần nhất.** Trong một [biểu đồ Voronoi](../triangulation-voronoi/), mặt chứa $q$ thuộc về điểm gần $q$ nhất, nên định vị điểm trả lời được câu hỏi điểm gần nhất trong $O(\log n)$. Các đỉnh Voronoi là phân số, khiến code chính xác trở nên nặng. Tam giác phân Delaunay có các điểm nguyên ban đầu, nhưng điểm gần nhất không nhất thiết là một đỉnh của tam giác chứa $q$. Điều đúng là: nếu bạn đang đứng ở một điểm không phải điểm gần $q$ nhất thì có một láng giềng Delaunay của nó gần $q$ hơn. Vậy cứ đi tới các láng giềng gần hơn thì sẽ dừng ở điểm gần nhất.
+
+**Lịch sử.** Dobkin và Lipton đưa ra phương pháp dải đứng với thời gian tìm $O(\log n)$ và bộ nhớ $O(n^2)$, rồi đặt câu hỏi liệu có thể tìm trong $O(\log n)$ với bộ nhớ $O(n)$ không. Lipton và Tarjan đạt cả hai cận bằng một phương pháp phức tạp. Kirkpatrick (1983) đạt cùng các cận đó bằng hệ phân cấp đơn giản của mình, còn Sarnak và Tarjan (1986) bằng cây tìm kiếm bền vững. Bản đồ hình thang ngẫu nhiên đã trở thành phương pháp chuẩn trong sách giáo khoa.
+
+## Tự kiểm tra
+
+1. Tập chứa, từ thấp đến cao, các đoạn u, v, w. Tại một điểm hỏi, các tích có hướng là $5$, $0$ và $-3$. `upper_bound` và `lower_bound` trả về gì, và mỗi phép tìm trả lời câu hỏi nào?
+
+<Hint title="Đáp án">
+`upper_bound` trả về w, và phần tử đứng trước nó là v, có tích có hướng bằng 0: điểm nằm trên v. `lower_bound` trả về v, đoạn đầu tiên không nằm hẳn bên dưới, và phần tử đứng trước nó là u: đoạn đầu tiên nằm hẳn bên dưới điểm.
+</Hint>
+
+2. Một hình vẽ liên thông có 7 đỉnh và 10 cạnh. Nó có bao nhiêu mặt, và bao nhiêu vòng đi?
+
+<Hint title="Đáp án">
+$F = E - V + C + 1 = 10 - 7 + 2 = 5$. Một thành phần: mỗi mặt một vòng đi, nên có 5 vòng, trong đó 4 vòng có diện tích dương.
+</Hint>
+
+3. **Tìm lỗi.** Một thí sinh dời các điểm hỏi thay vì xếp theo $(x, y)$: `q.x += 1e-9`, và dùng `double`. Tọa độ tới $10^9$. Chuyện gì xảy ra?
+
+<Hint title="Đáp án">
+Không có gì: gần $10^9$, hai giá trị `double` kề nhau cách nhau khoảng $10^{-7}$, nên phép cộng bị mất. Khi đó các điểm hỏi nằm dưới và nằm trên một đỉnh có cùng $x$ được quyết định bởi thứ tự của các khóa bằng nhau. Cặp $(x, y)$ không cần con số nhỏ nào.
+</Hint>
+
+4. **Phương pháp còn đúng không?** Bây giờ hai đoạn có thể cắt nhau, nhưng mọi điểm hỏi đều ở bên trái mọi giao điểm.
+
+<Hint title="Đáp án">
+Còn, nếu bạn dừng lượt quét sau điểm hỏi cuối cùng. Chứng minh chỉ dùng việc hai đoạn đang hoạt động chưa đổi thứ tự cho tới lúc này. Nhưng hàm so sánh không được chạy trên các cặp ở phía sau một giao điểm, nên cũng không được thêm các đoạn bắt đầu sau đó.
+</Hint>
+
+5. Cả $m$ cạnh nằm trên một đường gấp khúc đi từ trái sang phải. Tập có nhiều nhất bao nhiêu phần tử, và có bao nhiêu mặt?
+
+<Hint title="Đáp án">
+Nếu $x$ tăng dọc theo đường gấp khúc thì mỗi lúc tập chỉ có một cạnh. Có một mặt, là mặt ngoài: đường gấp khúc không khép kín chu trình nào, và vòng đi duy nhất của nó có diện tích 0.
+</Hint>
+
+6. **Đề nào hợp với kỹ thuật này?** (a) "Cho bản đồ các nước có biên giới thẳng và $10^5$ thành phố, in nước của mỗi thành phố." (b) "Cho một đa giác lồi và $10^5$ điểm, những điểm nào nằm bên trong?" (c) "Cho $10^5$ cửa hàng, tìm cửa hàng gần nhất cho mỗi khách." (d) "Các hòn đảo là đa giác, và đảo có thể chứa hồ có đảo bên trong. Đếm số thành phố trên mỗi đảo." (e) "Đếm số giao điểm của $10^5$ đoạn nằm ngang và thẳng đứng." (f) "Mỗi điểm hỏi được mã hóa bằng đáp án trước; in thửa ruộng chứa nó."
+
+<Hint title="Đáp án">
+(a) có, lượt quét với các mặt. (b) không phải trang này: tìm kiếm nhị phân trong đa giác lồi ([Diện tích đa giác và vị trí điểm](../polygon-area-point-location/#điểm-trong-đa-giác-lồi-trong-olog-n)). (c) nên dùng [Cây k-d](../../data-structures/k-d-tree/). (d) có, với các thành phần lồng nhau. (e) không phải trang này: [Đường quét](../sweep-line/) với cây Fenwick. (f) có, [online](#truy-vấn-online-treap-bền-vững).
+</Hint>
+
+## Thang bài
+
+Mỗi ghi chú nêu mục mà bài đó luyện. Bài Codeforces có kèm điểm độ khó, các bài Luogu được xếp theo nhãn độ khó của chúng; các bài còn lại được xếp theo cảm nhận.
+
+<ProblemList
+	title="Dễ"
+	problems={[
+		{ judge: 'POJ', name: '2318 TOYS', url: 'http://poj.org/problem?id=2318', note: 'các tường đã sắp xếp trong một cái hộp: mỗi món đồ chơi một lần tìm kiếm nhị phân với tích có hướng, đã giải ở trên (Các phần có thứ tự)' },
+		{ judge: 'POJ', name: '2398 Toy Storage', url: 'http://poj.org/problem?id=2398', note: 'vẫn cái hộp đó với các tường chưa sắp xếp, rồi đếm các ngăn theo số đồ chơi (Các phần có thứ tự)' },
+	]}
+/>
+
+<ProblemList
+	title="Trung bình"
+	problems={[
+		{ judge: 'Timus', name: '1848 Fly Hunt', url: 'https://acm.timus.ru/problem.aspx?space=1&num=1848&locale=en', note: 'các đa giác rời nhau có tính cả biên: mỗi cạnh lưu đa giác chứa nó và một bit, điểm hỏi nằm trên cạnh và đỉnh, đã giải ở trên (Miền đóng)' },
+		{ judge: 'UVa', name: '833 Water Falls', url: 'https://onlinejudge.org/external/8/833.pdf', note: 'đoạn nằm hẳn bên dưới mỗi điểm, rồi đi theo các lần rơi từ thấp lên cao (Bắn tia)' },
+	]}
+/>
+
+<ProblemList
+	title="Khó"
+	problems={[
+		{ judge: 'UVa', name: '12310 Point Location', url: 'https://onlinejudge.org/external/123/12310.pdf', note: 'bài toán mở đầu, đã giải đầy đủ ở trên: các mặt, các thành phần lồng nhau, số thập phân' },
+		{ judge: 'Luogu', name: 'P4073 平面图 (tiếng Trung)', url: 'https://www.luogu.com.cn/problem/P4073', note: 'các mặt, định vị điểm và nút cổ chai nhỏ nhất trong đồ thị đối ngẫu, đã giải ở trên (Đồ thị đối ngẫu)', verified: true },
+		{ judge: 'Luogu', name: 'P3249 矿区 (tiếng Trung)', url: 'https://www.luogu.com.cn/problem/P3249', note: 'tổng trên mọi mặt nằm trong một đa giác ghép từ các cạnh: cây khung của đồ thị đối ngẫu và tổng theo cây con, gợi ý ở dưới (Các mặt)', verified: true },
+		{ judge: 'Codeforces', name: '1402B - Roads', url: 'https://codeforces.com/problemset/problem/1402/B', rating: 2900, note: 'nối các đoạn không cắt nhau bằng cùng tập có thứ tự đó: nhớ đầu mút gần nhất của mỗi vùng, đã giải ở trên (Roads)' },
+	]}
+/>
+
+Với *矿区* (P3249):
+
+<Hint n={1}>
+Đi quanh các mặt; hình vẽ liên thông, nên không có lồng nhau. Lấy một cây khung bất kỳ của đồ thị đối ngẫu với gốc là mặt ngoài. Với mỗi mặt, tính tổng diện tích và tổng bình phương diện tích trong cây con của nó.
+</Hint>
+
+<Hint n={2}>
+Đi quanh đa giác của truy vấn ngược chiều kim đồng hồ, và chỉ xét các cạnh có cạnh đối ngẫu nằm trong cây. Nếu mặt bên trái là con, cộng cây con của nó; nếu mặt bên phải là con, trừ cây con của mặt bên phải. Mọi thứ ngoài đa giác triệt tiêu.
+</Hint>
+
+<Hint n={3}>
+Làm việc với hai lần diện tích: đáp án là $\sum (2s)^2$ chia cho $2 \sum 2s$. Đề bảo đảm $\sum s^2$ không quá $2^{63} - 1$, nên $\sum (2s)^2$ cần một kiểu rộng hơn.
+</Hint>
+
+## Tóm tắt và ghi nhớ khi thi
+
+<Aside type="tip" title="Định vị điểm trong phân hoạch phẳng: ghi nhớ khi thi">
+
+<MemoryHook title="Định vị điểm" icon="pin">Thả một viên đá từ điểm đó. Bức tường đầu tiên nó chạm vào biết căn phòng nào ở phía trên.</MemoryHook>
+
+**Điều cốt lõi:**
+
+- Các đoạn không cắt nhau giữ nguyên thứ tự từ thấp đến cao: một tập có thứ tự, một lượt quét.
+- Mọi thứ xếp theo $(x, y)$; tại cùng một điểm: xóa, thêm, hỏi.
+- Nửa cạnh $2i$ đi tới đầu lớn: mặt bên trái nó là mặt phía trên cạnh $i$.
+- Các vòng đi có diện tích $> 0$ là các mặt; các vòng còn lại đi quanh một thành phần: tìm cạnh bên dưới đỉnh nhỏ nhất của nó.
+
+**Dấu hiệu nhận biết:** "các vùng của một bản đồ, nhiều điểm", "đoạn đầu tiên khi đi thẳng xuống", "các đoạn không cắt nhau", "vẽ một đường cong cắt qua các bức tường".
+
+**Đoạn code cần thuộc:**
+
+```cpp
+bool operator()(int i, int j) const {  // segment i is below segment j; every segment has a < b
+    const Seg &e = (*s)[i], &f = (*s)[j];
+    if (f.a < e.a) {
+        ll c = cross(f.a, f.b, e.a);
+        return (c != 0 ? c : cross(f.a, f.b, e.b)) < 0;
+    }
+    ll c = cross(e.a, e.b, f.a);
+    return (c != 0 ? c : cross(e.a, e.b, f.b)) > 0;
+}
+// events {point, REMOVE < INSERT < QUERY, id}, sorted
+auto it = active.upper_bound(p);              // the first segment above p
+int below = it == active.begin() ? -1 : *prev(it);
+```
+
+**Trước khi nộp:**
+
+- sự kiện theo $(x, y)$, rồi xóa, thêm, hỏi ([lỗi 1, 2](#lỗi-thường-gặp));
+- tích có hướng thứ hai ở đầu mút chung ([lỗi 3](#lỗi-thường-gặp));
+- hình vẽ có thật sự liên thông không? Nếu không chắc, hãy đặt các thành phần vào đúng mặt, theo thứ tự ([lỗi 5, 6](#lỗi-thường-gặp));
+- nhân các số thập phân, tính lại cận $8C^2$ ([lỗi 8](#lỗi-thường-gặp));
+- điểm hỏi có thể nằm trên hình vẽ không? Khi đó đáp án phải là gì?
+
+**Giới hạn ↔ độ phức tạp:** $m, q$ tới vài $10^5$ offline → quét; $m \le 10^5$ online → treap bền vững; $m \le 2000$ online → dải đứng; $mq \le 10^8$ → xét mọi cạnh.
+
+</Aside>
+
+<TeacherNote>
+**Tiết 45 phút.**
+
+1. (5 phút) Ví dụ minh họa trên bảng, chưa cần quét: viên đá rơi xuống đâu?
+2. (5 phút) TOYS: thứ tự cố định, một lần tìm kiếm nhị phân.
+3. (10 phút) Đường thẳng di chuyển: ai vào, ai ra, và vì sao hai đoạn không bao giờ đổi chỗ.
+4. (10 phút) Hàm so sánh, trước hết không có trường hợp bằng nhau, rồi tới hai đoạn từ cùng một đỉnh.
+5. (10 phút) Cùng $x$: phép nghiêng hình bằng hình ảnh (nghiêng bảng một chút), xóa trước khi thêm.
+6. (5 phút) Code của vòng lặp sự kiện.
+
+**Bài tập về nhà:** POJ [2318](http://poj.org/problem?id=2318), rồi Timus [1848](https://acm.timus.ru/problem.aspx?space=1&num=1848&locale=en).
+
+**Tiết 90 phút.** 45 phút ở trên, rồi:
+
+7. (20 phút) Nửa cạnh: dùng ngón tay đi quanh các mặt của ví dụ minh họa; diện tích có dấu.
+8. (10 phút) Tam giác nằm rời: thêm một câu hỏi "cái gì ở bên dưới".
+9. (15 phút) Đồ thị đối ngẫu với test mẫu của P4073.
+
+**Bài tập về nhà:** UVa [12310](https://onlinejudge.org/external/123/12310.pdf); học sinh khá thử Codeforces [1402B](https://codeforces.com/problemset/problem/1402/B).
+
+**Ví dụ trên bảng:** tám đỉnh của ví dụ minh họa: có một đầu trái chung, một cạnh thẳng đứng, một thành phần nằm rời và một điểm hỏi ở ngoài.
+
+**Câu hỏi gợi mở:** "Chính xác thì khi nào hai đoạn có thể đổi thứ tự?" "Tập trông thế nào ngay trước và ngay sau một đỉnh?" "Vì sao test mẫu của 12310 không làm lộ việc thiếu bước lồng nhau?"
+
+**Lỗi học sinh hay mắc:** Lỗi thường gặp 1, 2 và 5. Học sinh còn hay thử lưu giá trị $y$ trong tập; các độ cao thay đổi liên tục, chỉ có thứ tự là không đổi.
+</TeacherNote>
+
+## Tài liệu tham khảo và bước tiếp theo
+
+**Tài liệu tham khảo (đã đối chiếu):**
+
+- N. Sarnak, R. E. Tarjan, [*Planar point location using persistent search trees*](https://www.cs.princeton.edu/research/techreps/533), Communications of the ACM 29(7), tr. 669–679, 1986 (Nguồn gốc): $O(\log n)$ mỗi truy vấn, bộ nhớ $O(n)$.
+- D. G. Kirkpatrick, [*Optimal search in planar subdivisions*](https://www.cs.ubc.ca/sites/default/files/tr/1981/TR-81-13.pdf), SIAM Journal on Computing 12(1), tr. 28–35, 1983 (Nguồn gốc, liên kết dẫn tới báo cáo kỹ thuật): hệ phân cấp, và các kết quả trước đó được dùng cho phần lịch sử ở trên.
+- D. Mount, [*Trapezoidal Maps*](https://www.cs.umd.edu/class/spring2026/cmsc754/Lects/lect08-trap-map.pdf), bài giảng của môn CMSC 754, University of Maryland (Tham khảo): kích thước và chi phí kỳ vọng của bản đồ hình thang.
+- M. de Berg, O. Cheong, M. van Kreveld, M. Overmars, *Computational Geometry: Algorithms and Applications*, chương 6 (Tham khảo): bản đồ hình thang, và thứ tự theo $(x, y)$ cho dữ liệu suy biến.
+- [MIT 6.854, bài giảng về cấu trúc dữ liệu bền vững](https://courses.csail.mit.edu/6.854/13/Notes/n2-persistent.html) (Tham khảo): định vị điểm là ứng dụng chính.
+- [CP-Algorithms: Point location in O(log n)](https://cp-algorithms.com/geometry/point-location.html) (Tham khảo): một lượt quét offline giữ các cạnh thẳng đứng trong một tập riêng; hãy so với một thứ tự duy nhất của trang này.
+
+**Tài liệu trong repo:**
+
+- Template: [planar-point-location.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/planar-point-location.cpp), [persistent-point-location.cpp](https://github.com/mtuann/competitive-programming-cpp/blob/main/templates/geometry/persistent-point-location.cpp) (mỗi tệp kèm một `.test.cpp`)
+- Ghi chú: [Point Location](../../../practice/ladders/geometry/planar-point-location/pointlocation/), [平面图](../../../practice/ladders/geometry/planar-point-location/planegraph/), [Roads](../../../practice/ladders/geometry/planar-point-location/roads/), [Fly Hunt](../../../practice/ladders/geometry/planar-point-location/flyhunt/), [Water Falls](../../../practice/ladders/geometry/planar-point-location/waterfalls/), [TOYS](../../../practice/ladders/geometry/planar-point-location/toys/), [Toy Storage](../../../practice/ladders/geometry/planar-point-location/toystorage/)
+- [Hot sheet: Định vị điểm trong phân hoạch phẳng](../../../notebook/planar-point-location-hot-sheet/), [Tóm tắt: Hình học](../../../notebook/geometry-cheatsheet/), [Quy trình stress test](../../../notebook/stress-testing-workflow/)
+
+**Học gì tiếp theo:** [Đồ thị phẳng và công thức Euler](../../graphs/planar-graphs/) cho lát cắt nhỏ nhất trong đồ thị đối ngẫu, [Tam giác phân và Voronoi](../triangulation-voronoi/) cho các hình vẽ tạo từ các điểm, và [Persistent Treap](../../data-structures/persistent-treap/) cho thêm các phiên bản của một cây.
